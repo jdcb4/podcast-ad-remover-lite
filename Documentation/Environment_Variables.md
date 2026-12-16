@@ -2,6 +2,8 @@
 
 ## Installation variables
 
+The [cloud prototype](CLOUD_PROTOTYPE.md) sets `CLOUD_AUDIO=true` in Dockerfile.cloud. Keep it paired with that image. The ordinary build defaults to false. Transcription reads its own provider, model and optional route from SQLite and uses the chosen provider’s existing credential. The cloud queue runs one episode at a time and has a separate 48-request transcription limit per job.
+
 The image listens on port 8000 and stores its database and media under `/data`. Preserve the volume and session secret across upgrades. `configurator/` provides a browser-only Docker/Compose builder; it sends no inputs to a server. The optional in-app setup wizard covers the application URL, text analysis, transcription and default removal/retention choices, and can be dismissed or rerun from System.
 
 Provider keys are optional at startup. Configure analysis before processing. Environment credentials take precedence over a saved key. Exactly one credential and model are used per provider; no key rotation or model fallback occurs. Custom endpoints never inherit cloud credentials.
@@ -62,7 +64,7 @@ In Docker, set `BASE_URL` or the System Settings public application URL to a hos
 - **Users & access:** dashboard/feed authentication, IP allowlist, users, access requests, feed tokens and API tokens/limits. Existing ownership behavior is unchanged.
 - **Notifications:** Apprise destinations and event toggles. **Logs:** existing viewer.
 
-These Settings pages are database-backed. Variables such as `WHISPER_MODEL` seed new database settings; changing them does not overwrite an existing saved choice. Runtime environment settings such as `PROCESSOR_ENABLED`, network trust and hard download limits remain installation-level controls. Provider credentials explicitly use environment precedence. Do not assume every environment value either seeds once or overrides every saved setting. The retired `SPONSORBLOCK_ENABLED`, Piper settings and `INSTALL_TTS` build argument are unsupported. YouTube RSS extraction still uses yt-dlp and Deno.
+These Settings pages are database-backed. Variables such as `WHISPER_MODEL` seed new database settings; changing them does not overwrite an existing saved choice. Runtime environment settings such as `PROCESSOR_ENABLED`, network trust and hard download limits remain installation-level controls. Provider credentials explicitly use environment precedence. Do not assume every environment value either seeds once or overrides every saved setting. The retired `SPONSORBLOCK_ENABLED`, Piper settings and `INSTALL_TTS` build argument are unsupported. YouTube acquisition is retired.
 
 ## Speech catalog discovery
 

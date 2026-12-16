@@ -10,7 +10,7 @@ Podcast Ad Remover downloads podcast episodes, processes them to remove ads or p
 - Gemini, OpenAI, Anthropic, OpenRouter or a custom OpenAI-compatible endpoint for segment detection.
 - Gemini, OpenAI, OpenRouter or custom API speech for optional spoken title intros and audio summaries.
 - Apprise for optional admin notifications.
-- Pinned yt-dlp/yt-dlp-ejs and Deno for public YouTube source extraction.
+- RSS-only sources. [Cloud prototype](CLOUD_PROTOTYPE.md) uses Dockerfile.cloud, app/core/cloud_stt.py and app/core/mp3_frames.py.
 - Tailwind CSS compiled with npm.
 - Docker for normal deployment.
 

@@ -1,15 +1,15 @@
 import httpx
 import asyncio
 from typing import List, Dict, Optional
-from app.core.sources import is_youtube_input, resolve_source
+from app.core.sources import resolve_source
 
 class PodcastSearcher:
     BASE_URL = "https://itunes.apple.com/search"
 
     @staticmethod
     async def search(term: str, limit: int = 10) -> List[Dict]:
-        """Resolve direct YouTube sources or search podcasts through iTunes."""
-        if is_youtube_input(term) or term.strip().lower().startswith(('https://', 'http://')):
+        """Resolve RSS URLs or search podcasts through iTunes."""
+        if term.strip().lower().startswith(('https://', 'http://')):
             source = await asyncio.to_thread(resolve_source, term.strip())
             return [source.search_result()]
         params = {

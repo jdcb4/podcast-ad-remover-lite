@@ -87,7 +87,9 @@ class AudioProcessor:
 
     @staticmethod
     def get_duration(file_path: str) -> float:
-        """Get duration in seconds using ffprobe."""
+        if settings.CLOUD_AUDIO:
+            from app.core.mp3_frames import duration
+            return duration(file_path)
         cmd = [
             "ffprobe", 
             "-v", "error", 
@@ -114,6 +116,9 @@ class AudioProcessor:
         Remove specified segments from audio.
         Logic: Calculate 'keep' segments and concatenate them.
         """
+        if settings.CLOUD_AUDIO:
+            from app.core.mp3_frames import edit
+            return edit(input_path, output_path, remove_segments, warning_tones)
         if not remove_segments:
             probe = AudioProcessor._run_ffmpeg([
                 "ffprobe", "-v", "error", "-select_streams", "a:0",
@@ -212,6 +217,9 @@ class AudioProcessor:
         if not input_paths:
             return
             
+        if settings.CLOUD_AUDIO:
+            from app.core.mp3_frames import prepend
+            return prepend(output_path, input_paths)
         logger.info(f"Concatenating {len(input_paths)} files to {output_path}...")
         
         # Build filter complex

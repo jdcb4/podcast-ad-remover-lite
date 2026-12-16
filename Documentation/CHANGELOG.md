@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add an experimental self-hosted cloud audio image with provider-specific timed transcription, MP3 frame editing, AAC conversion and independent speech and analysis choices. See [configuration and rollback](CLOUD_PROTOTYPE.md).
+- Retire YouTube acquisition and remove yt-dlp, EJS and Deno from this branch. Keep historical database records.
+
 ## 2.1.1 - 2026-10-17
 
 - Increase the default provider request timeout from two to five minutes. Keep existing explicit timeout overrides.

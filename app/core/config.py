@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     TRUST_PROXY_HEADERS: bool = False
     
     # Processing
+    CLOUD_AUDIO: bool = False
     PROCESSOR_ENABLED: bool = True
     CHECK_INTERVAL_MINUTES: int = 60
     WHISPER_MODEL: str = "base"

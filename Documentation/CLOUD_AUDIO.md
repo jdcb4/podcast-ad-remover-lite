@@ -1,5 +1,7 @@
 # Cloud audio investigation · 17 December 2026
 
+See [the implemented RSS-only prototype and full-episode results](CLOUD_PROTOTYPE.md). The following investigation predates the self-hosting and YouTube decisions.
+
 **Recommendation** — keep FastAPI, SQLite, the editor and RSS publisher. Move inference to APIs, copy compressed MP3 frames for the common path and make conversion an exceptional job. Ship a small core with no Whisper, CUDA or FFmpeg requirement. Provide an optional compatible media worker for installations that need full source and enhancement coverage. This is research against dev c90a97c, with no runtime, release or data migration changes.
 
 ## What the workload costs

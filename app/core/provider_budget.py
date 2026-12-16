@@ -29,9 +29,12 @@ def provider_request(provider: str, model: str, *, gemini_free_tier=False, input
                 quota_id = reserve(conn, model, input_tokens)
             if claim:
                 job_id, token = claim
-                updated = conn.execute("""UPDATE jobs SET provider_call_count=provider_call_count+1
+                transcription = provider.endswith("_stt")
+                counter = "stt_call_count" if transcription else "provider_call_count"
+                limit = 48 if transcription else settings.MAX_PROVIDER_CALLS_PER_JOB
+                updated = conn.execute(f"""UPDATE jobs SET {counter}={counter}+1
                 WHERE id=? AND locked_by=? AND status='running' AND cancel_requested=0
-                AND provider_call_count < ?""", (job_id, token, settings.MAX_PROVIDER_CALLS_PER_JOB))
+                AND {counter} < ?""", (job_id, token, limit))
                 if not updated.rowcount:
                     raise ProviderBudgetExceeded('Provider request budget exhausted or processing cancelled; review the job before retrying')
                 call_id = conn.execute('INSERT INTO provider_calls(job_id,provider,model) VALUES(?,?,?)', (job_id, provider, model)).lastrowid

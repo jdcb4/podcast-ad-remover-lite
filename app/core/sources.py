@@ -17,14 +17,6 @@ import httpx
 
 from app.core.config import settings
 from app.core.feed import FeedManager
-from app.core.youtube import (
-    YouTubeResolvedSource,
-    classify_youtube_url,
-    discover_youtube_entries,
-    download_youtube_audio,
-    looks_like_youtube_url,
-    resolve_youtube_source,
-)
 from app.core.url_utils import is_audio_content_type, validate_http_url, validate_redirect_target
 
 
@@ -174,59 +166,14 @@ class RssSourceAdapter:
             raise
 
 
-class YouTubeSourceAdapter:
-    source_types = frozenset({"youtube_channel", "youtube_playlist"})
-
-    def resolve(self, url: str) -> ResolvedSource:
-        resolved: YouTubeResolvedSource = resolve_youtube_source(url)
-        return ResolvedSource(
-            source_type=resolved.source_type,
-            external_id=resolved.external_id,
-            canonical_url=resolved.canonical_url,
-            title=resolved.title,
-            slug=resolved.slug,
-            image_url=resolved.image_url,
-            description=resolved.description,
-        )
-
-    async def discover(self, source_type: str, canonical_url: str) -> SourceDiscovery:
-        result = await asyncio.to_thread(discover_youtube_entries, source_type, canonical_url)
-        return SourceDiscovery(entries=result.entries, truncated=result.truncated)
-
-    async def download(
-        self,
-        media_url: str,
-        episode_dir: str,
-        *,
-        progress_callback: Callable[[int], None] | None = None,
-        cancellation_callback: Callable[[], bool] | None = None,
-    ) -> str:
-        return await asyncio.to_thread(
-            download_youtube_audio,
-            media_url,
-            episode_dir,
-            progress_callback=progress_callback,
-            cancellation_callback=cancellation_callback,
-        )
-
-
 RSS_SOURCE_ADAPTER = RssSourceAdapter()
-YOUTUBE_SOURCE_ADAPTER = YouTubeSourceAdapter()
 
 
 def get_source_adapter(source_type: str) -> SourceAdapter:
-    if source_type in RSS_SOURCE_ADAPTER.source_types:
+    if source_type == 'rss':
         return RSS_SOURCE_ADAPTER
-    if source_type in YOUTUBE_SOURCE_ADAPTER.source_types:
-        return YOUTUBE_SOURCE_ADAPTER
-    raise ValueError(f"Unsupported subscription source type: {source_type}")
+    raise ValueError("Only RSS sources can be processed in this build")
 
 
 def resolve_source(url: str) -> ResolvedSource:
-    reference = classify_youtube_url(url)
-    adapter = YOUTUBE_SOURCE_ADAPTER if reference is not None else RSS_SOURCE_ADAPTER
-    return adapter.resolve(url)
-
-
-def is_youtube_input(value: str) -> bool:
-    return looks_like_youtube_url(value)
+    return RSS_SOURCE_ADAPTER.resolve(url)

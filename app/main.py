@@ -126,7 +126,8 @@ async def lifespan(app: FastAPI):
         logger.error(f"Error checking/updating app settings on startup: {e}")
     
     from app.core.cuda_setup import startup as cuda_startup
-    cuda_startup()
+    if not settings.CLOUD_AUDIO:
+        cuda_startup()
 
     if settings.PROCESSOR_ENABLED:
         # Start background scheduler in a separate process

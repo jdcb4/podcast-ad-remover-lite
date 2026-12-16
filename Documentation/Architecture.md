@@ -69,8 +69,8 @@ Supporting modules include:
 - `app/core/artwork.py`: safe source-image retrieval and cached ad-free artwork generation.
 - `app/core/rss_gen.py`: generated feed output.
 - `app/core/feed.py`: feed parsing.
-- `app/core/sources.py`: formal RSS/YouTube adapter boundary for source resolution, discovery, and media download.
-- `app/core/youtube.py`: strict public YouTube URL handling, bounded discovery, and audio-only yt-dlp downloads.
+- `app/core/sources.py`: RSS adapter boundary for source resolution, discovery, and media download.
+- [Cloud audio](CLOUD_PROTOTYPE.md) replaces only the media path and transcript acquisition. The existing web and worker process model remains.
 - `app/core/subscription_settings.py`: effective per-podcast setting resolution.
 
 ### Text Analysis Providers
@@ -102,12 +102,7 @@ Former Piper installations migrate to unconfigured speech, retain requested spee
 user_subscriptions(user_id, subscription_id, added_at)
 ```
 
-Subscriptions carry a source type and canonical external identity. Existing rows remain `rss`.
-YouTube channel aliases resolve to a canonical channel ID and explicit playlists to their list ID,
-preventing duplicate global subscriptions. `source_items` records provider membership independently
-of retained episode media, so an old video newly added to a playlist queues only if inside its configured window, and removed playlist
-members are not deleted or rediscovered. YouTube output retention uses discovery time while RSS and
-the generated feed continue to expose original publication/upload dates.
+New subscriptions use RSS. Legacy source identity and source_items rows are retained for database continuity. Non-RSS sources are excluded from discovery, processing claims and automatic episode retention.
 
 The dashboard defaults logged-in users to a "My Podcasts" view backed by `user_subscriptions`, with a Library view for all global podcasts. Adding an existing podcast from search or the Library only adds that global podcast to the user's list.
 

@@ -4,7 +4,7 @@
 
 Podcast Ad Remover is a self-hosted app that downloads podcast episodes, removes ads and other content you choose, and publishes replacement RSS feeds. Subscribe in your usual podcast player and let PAR handle new episodes.
 
-Transcription runs locally with faster-whisper. Your chosen AI model classifies the episode timeline, and PAR cuts the categories you want to skip. Choose your model, removal preferences and where your library lives.
+**Cloud audio prototype** · For the self-hosted build with API transcription and MP3 frame editing, see [Build and test locally](Documentation/CLOUD_PROTOTYPE.md). The standard Dockerfile still uses local faster-whisper. Your chosen AI model classifies the episode timeline, and PAR cuts the categories you want to skip. Choose your model, removal preferences and where your library lives.
 
 > Version 2.0 simplifies processing and configuration. Existing users should read the [V2 release notes](Documentation/V2_RELEASE_NOTES.md) and [upgrade guide](Documentation/V2_UPGRADE.md) before updating. The Docker `latest` tag is the stable release channel.
 
@@ -13,7 +13,7 @@ Transcription runs locally with faster-whisper. Your chosen AI model classifies 
 - **Keep your podcast player.** Subscribe to individual shows, combine My Pods into a personal Unified Feed, or browse the shared Library.
 - **Choose what to remove.** Set global or per-show preferences for ads, promos, intros, outros and non-editorial non-speech. Review transcripts and processing reports when you want to inspect an edit.
 - **Transcribe faster with NVIDIA CUDA.** A compatible NVIDIA GPU can make local transcription significantly faster than CPU processing. Use **Transcription → Set up / retest GPU acceleration** after granting Docker GPU access. CPU remains supported; CUDA is optional and experimental. See [GPU setup and requirements](Documentation/CUDA.md).
-- **Bring your subscriptions.** Search for podcasts, add RSS feeds or public YouTube channels/playlists, and import OPML exports such as Pocket Casts. Select podcasts in My Podcasts or Library to export PAR replacement feeds as OPML for your podcast app.
+- **Bring your subscriptions.** Search for podcasts, add RSS feeds, and import OPML exports such as Pocket Casts. Select podcasts in My Podcasts or Library to export PAR replacement feeds as OPML for your podcast app.
 - **Make episodes easier to browse.** Add optional descriptions, spoken titles and summaries, artwork badges and cut tones; customize feed names with a prefix or suffix.
 - **Listen in the browser.** Play or pause episodes, seek through the audio and download a copy with separate controls.
 - **Control your library.** Set retention, pause individual feeds or all processing, retry episodes and process a show's archive. Finished audio can live on a separate disk or NAS.
@@ -73,7 +73,7 @@ These changes can affect existing configurations even though the migration prese
 
 | Task | Options |
 | --- | --- |
-| Transcription | Local faster-whisper on CPU or an optional compatible NVIDIA GPU. |
+| Transcription | Local faster-whisper in the standard build. OpenRouter, OpenAI or Gemini in the cloud audio build. |
 | Analysis | Gemini, OpenAI, Anthropic, OpenRouter or a custom OpenAI-compatible endpoint with native structured outputs. |
 | Optional speech | Gemini, OpenAI, OpenRouter or a custom compatible speech endpoint. |
 
@@ -81,7 +81,7 @@ Choose one model and credential per task. Custom analysis endpoints and external
 
 Dashboard login, public subscription browsing, feed/audio protection and API access are separate settings. Protected feed URLs are bearer secrets. Keep them, provider keys and backups private. See [Security](SECURITY.md).
 
-YouTube support covers public channels and explicit playlists. Use sources you are permitted to download and process.
+This branch accepts RSS sources only. Use sources you are permitted to download and process.
 
 ## Documentation and development
 

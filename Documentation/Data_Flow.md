@@ -7,20 +7,20 @@ The browser-only configurator creates installation files locally. On first insta
 OPML/text import first parses and checks duplicates without contacting feeds. The user selects entries; adding validates each feed and rechecks the library, returns per-entry success/failure, and leaves existing ownership/settings intact. Unlike the single-add path, import does not request an immediate episode check. New shows use normal global defaults and scheduled processing. See [API.md](API.md#import-opml-or-a-feed-list).
 
 ## 1. Subscription & Polling
-1.  **User** searches for a podcast or pastes a direct RSS, YouTube channel, or explicit YouTube playlist URL.
+1.  **User** searches for a podcast or pastes a direct RSS URL.
 2.  **System** saves one global podcast row to `subscriptions`, or reuses the existing global row if the feed is already known. New rows inherit the current global content-removal, retention and default-feature groups. Podcast-specific instructions are always used when nonempty.
 3.  **System** adds the podcast to the user's `user_subscriptions` list. New podcasts record the first adding user as `subscriptions.owner_user_id`.
 4.  **Scheduler** wakes up (e.g., every hour) and iterates active subscriptions.
-5.  **Source adapter** fetches RSS entries or performs bounded YouTube discovery (50 recent channel entries or 500 flat playlist members).
+5.  **Source adapter** fetches RSS entries.
 6.  **System** compares remote episodes with `episodes` table (by GUID).
-7.  **System** queues new or unprocessed episodes inside the effective latest-episode window for both RSS and YouTube. The web form can inherit the global limit or save an explicit override; API single-add counts save an override. Zero queues no automatic downloads. YouTube counts eligible entries in source order, skips duplicate IDs and excluded Shorts/live items, and leaves entries outside the window unprocessed. Increasing the limit can queue known unprocessed videos. Existing queued/manual/completed/ignored work is not cancelled or reset by discovery.
+7.  **System** queues new or unprocessed episodes inside the effective latest-episode window for RSS. The web form can inherit the global limit or save an explicit override; API single-add counts save an override. Zero queues no automatic downloads. Existing queued/manual/completed/ignored work is not cancelled or reset by discovery.
 8.  **System** prepares queued episodes for processing. New Complete Timeline jobs freeze their prompt, schema, selected model and removal choices without credentials. V2 migration upgrades queued/retryable legacy snapshots before processing.
 
 ## 2. Episode Processing Pipeline
-For each queued episode:
+The [cloud prototype](CLOUD_PROTOTYPE.md) replaces local transcription and rendering. The standard build follows the steps below.
 
 1.  **Download**:
-    - Fetch RSS audio from its enclosure, or use pinned yt-dlp to download a YouTube video's best audio-only format.
+    - Fetch RSS audio from its enclosure.
     - Claim a durable job with a unique token and scratch reservation. Save new artifacts under `/data/podcasts/{podcast_slug}/episode-{database_id}/attempt-{unique_token}/`; keep prior published paths intact.
 
 2.  **Transcribe (faster-whisper)**:

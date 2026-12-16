@@ -2,17 +2,31 @@
 {% from '_settings.html' import toggle, text %}
 {% block admin_content %}
 <h1>{{ {'ai_transcription':'Transcription','ai_voice':'Voice','ai_text':'Text analysis'}[ai_section] }}</h1>
-<p class="settings-intro">{% if ai_section=='ai_transcription' %}Transcription turns episode audio into timestamped text for ad analysis. Larger models can improve accuracy but use more memory and time; CPU precision controls the speed and memory trade-off.{% elif ai_section=='ai_voice' %}Voice settings generate optional spoken titles and summaries. Choose a speech provider, model and voice, then enable the additions in Podcast defaults. API charges may apply.{% else %}Text analysis classifies the episode transcript and generates summaries. Choose one provider and a model that supports structured output; environment API keys take precedence over saved keys.{% endif %}</p>
+<p class="settings-intro">{% if ai_section=='ai_transcription' %}{% if cloud_audio %}Episode audio is sent to the selected transcription provider. Analysis and speech use their own settings. Charges may apply.{% else %}Transcription turns episode audio into timestamped text for ad analysis. Larger models can improve accuracy but use more memory and time; CPU precision controls the speed and memory trade-off.{% endif %}{% elif ai_section=='ai_voice' %}Voice settings generate optional spoken titles and summaries. Choose a speech provider, model and voice, then enable the additions in Podcast defaults. API charges may apply.{% else %}Text analysis classifies the episode transcript and generates summaries. Choose one provider and a model that supports structured output; environment API keys take precedence over saved keys.{% endif %}</p>
 <form action="/admin/ai/update" method="post" id="aiForm">
 <div class="setting-row"><span>Settings</span><button class="btn-primary" type="submit">Save</button></div>
 <input type="hidden" name="section" value="{{ ai_section }}"><input type="hidden" name="redirect_to" value="{{ request.url.path }}">
 {% if ai_section == 'ai_transcription' %}<h2>Transcription settings</h2>
+{% if cloud_audio %}
+{% if not speech_credentials.get(settings.stt_provider) %}<p class="alert-warning">Queue waiting for a transcription API key.</p>{% endif %}
+<label class="setting-row"><span>Provider</span><select class="select" name="stt_provider" id="stt-provider">
+{% for value,label in [('openrouter','OpenRouter'),('openai','OpenAI'),('gemini','Gemini')] %}
+<option value="{{ value }}" {% if settings.stt_provider == value %}selected{% endif %}>{{ label }}</option>
+{% endfor %}</select></label>
+<label class="setting-row"><span>Model ID</span><input class="input" name="stt_model" id="stt-model" list="stt-models" value="{{ settings.stt_model }}" required></label>
+<datalist id="stt-models"></datalist>
+<label class="setting-row" id="stt-route-row"><span>OpenRouter provider slug</span><input class="input" id="stt-route" name="stt_route" value="{{ settings.stt_route }}" placeholder="Automatic routing"></label>
+<p class="settings-help" id="stt-help"></p>
+<label class="setting-row"><span>API key</span><input class="input" name="stt_credential" type="password" autocomplete="new-password"></label>
+<p class="settings-help">Keys are shared across stages for the same provider. Leave blank to keep the saved key. Environment keys take precedence.</p>
+{% else %}
 <label class="setting-row"><span>Model</span><select class="select" name="whisper_model">{% for model in ['tiny','base','small','medium','large'] %}<option {% if settings.whisper_model==model %}selected{% endif %}>{{ model }}</option>{% endfor %}</select></label>
 <label class="setting-row"><span>Device</span><select class="select" name="whisper_device"><option value="cpu" {% if settings.whisper_device!='cuda' %}selected{% endif %}>CPU</option><option value="cuda" {% if settings.whisper_device=='cuda' %}selected{% endif %}>NVIDIA GPU</option></select></label>
 <label class="setting-row"><span>CPU precision</span><select class="select" name="whisper_compute_type">{% for precision in cpu_compute_types %}<option {% if settings.whisper_compute_type==precision %}selected{% endif %}>{{ precision }}</option>{% endfor %}</select></label>
 <section class="settings-section"><h2>GPU acceleration</h2><p class="settings-help">An NVIDIA GPU can speed up transcription. It needs host GPU access and CUDA libraries; set up or test acceleration below. If GPU execution is unavailable, transcription falls back to the CPU.</p><dl class="gpu-status"><div class="setting-row"><dt>Currently transcribing with</dt><dd id="cuda-effective">{{ cuda_status.get('effective_device','cpu')|upper }} ({{ cuda_status.get('effective_compute_type','float32') }})</dd></div><div class="setting-row"><dt>GPU setup status</dt><dd id="cuda-phase">{{ cuda_status.get('phase','idle') }}</dd></div><div class="setting-row"><dt>Details</dt><dd id="cuda-message" role="status">{{ cuda_status.get('message','') }}</dd></div></dl><p id="cuda-download"></p>
 {% if cuda_status.get('supported') %}<label class="setting-row"><span>GPU precision</span><select class="select" name="whisper_cuda_compute_type">{% for precision in cuda_status.get('supported',[]) %}<option {% if settings.whisper_cuda_compute_type==precision %}selected{% endif %}>{{ precision }}</option>{% endfor %}</select></label>{% endif %}
 <div class="setting-row"><span>GPU setup</span><button class="btn-secondary" type="button" id="setup-gpu">Set up / test GPU</button></div></section>
+{% endif %}
 {% elif ai_section == 'ai_voice' %}
 {% if settings.tts_provider == 'unconfigured' %}<p class="alert-warning">Speech needs configuration. Podcasts continue processing without optional speech.</p>{% endif %}
 <label class="setting-row"><span>Provider</span><select class="select" name="tts_provider" id="speech-provider">{% for value,label in [('unconfigured','Not configured'),('gemini','Gemini'),('openai','OpenAI'),('openrouter','OpenRouter'),('custom','Custom OpenAI-compatible')] %}<option data-credential="{{ 'true' if speech_credentials.get(value) else 'false' }}" value="{{ value }}" {% if settings.tts_provider==value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
@@ -38,5 +52,6 @@
 {% endif %}
 
 </form>
-{% if ai_section=='ai_transcription' %}<script src="/static/js/cuda-setup.js?v={{ static_asset_version('js/cuda-setup.js') }}" defer></script>{% endif %}
+{% if ai_section=='ai_transcription' and cloud_audio %}<script src="/static/js/cloud-stt.js?v={{ static_asset_version('js/cloud-stt.js') }}" defer></script>
+{% elif ai_section=='ai_transcription' %}<script src="/static/js/cuda-setup.js?v={{ static_asset_version('js/cuda-setup.js') }}" defer></script>{% endif %}
 {% endblock %}

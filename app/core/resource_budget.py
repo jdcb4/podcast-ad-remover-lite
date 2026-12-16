@@ -5,6 +5,10 @@ from app.core.config import settings
 
 
 def estimated_scratch(duration: float | None, source_bytes: int = 0) -> int:
+    if settings.CLOUD_AUDIO:
+        # One source, output, possible intro assembly and one compressed slice.
+        expected = source_bytes or int(max(0, duration or 3600) * 40000)
+        return 32 * 1024 * 1024 + 3 * expected
     # Two 16kHz mono PCM copies plus source/output space, bounded below for short clips.
     return max(64 * 1024 * 1024, int(max(0, duration or 3600) * 128000) + source_bytes * 2)
 

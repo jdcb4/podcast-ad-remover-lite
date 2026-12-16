@@ -536,82 +536,6 @@ class SubscriptionRepository:
             conn.commit()
 
 
-class SourceItemRepository:
-    """Track provider membership independently of retained episode rows."""
-
-    def get(self, subscription_id: int, external_id: str) -> dict | None:
-        with get_db_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM source_items WHERE subscription_id = ? AND external_id = ?",
-                (subscription_id, external_id),
-            ).fetchone()
-            return dict(row) if row else None
-
-    def count(self, subscription_id: int) -> int:
-        with get_db_connection() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS count FROM source_items WHERE subscription_id = ?",
-                (subscription_id,),
-            ).fetchone()
-            return int(row["count"] if row else 0)
-
-    def begin_reconciliation(self, subscription_id: int) -> None:
-        with get_db_connection() as conn:
-            conn.execute(
-                "UPDATE source_items SET is_present = 0 WHERE subscription_id = ?",
-                (subscription_id,),
-            )
-            conn.commit()
-
-    def observe(
-        self,
-        subscription_id: int,
-        external_id: str,
-        canonical_url: str,
-    ) -> tuple[dict, bool]:
-        with get_db_connection() as conn:
-            existing = conn.execute(
-                "SELECT * FROM source_items WHERE subscription_id = ? AND external_id = ?",
-                (subscription_id, external_id),
-            ).fetchone()
-            conn.execute(
-                """
-                INSERT INTO source_items
-                    (subscription_id, external_id, canonical_url, is_present)
-                VALUES (?, ?, ?, 1)
-                ON CONFLICT(subscription_id, external_id) DO UPDATE SET
-                    canonical_url = excluded.canonical_url,
-                    last_seen_at = CURRENT_TIMESTAMP,
-                    is_present = 1
-                """,
-                (subscription_id, external_id, canonical_url),
-            )
-            row = conn.execute(
-                "SELECT * FROM source_items WHERE subscription_id = ? AND external_id = ?",
-                (subscription_id, external_id),
-            ).fetchone()
-            conn.commit()
-            return dict(row), existing is None
-
-    def set_eligibility(
-        self,
-        subscription_id: int,
-        external_id: str,
-        eligibility: str,
-        exclusion_reason: str | None = None,
-    ) -> None:
-        with get_db_connection() as conn:
-            conn.execute(
-                """
-                UPDATE source_items
-                SET eligibility = ?, exclusion_reason = ?
-                WHERE subscription_id = ? AND external_id = ?
-                """,
-                (eligibility, exclusion_reason, subscription_id, external_id),
-            )
-            conn.commit()
-
-
 class StaleAttempt(RuntimeError):
     """A cancelled/replaced worker must not write episode state."""
 
@@ -1390,7 +1314,7 @@ class JobRepository:
                   AND (j.next_run_at IS NULL OR j.next_run_at <= CURRENT_TIMESTAMP)
                   AND (j.archive_batch_id IS NULL OR EXISTS (SELECT 1 FROM archive_batches b WHERE b.id=j.archive_batch_id AND b.status='active'))
                   AND e.status IN ('pending', 'failed', 'rate_limited')
-                  AND s.is_active = 1 AND s.processing_paused=0
+                  AND s.is_active = 1 AND s.processing_paused=0 AND s.source_type='rss'
                   AND s.deletion_status IS NULL
                 ORDER BY j.priority ASC, j.archive_batch_id ASC, j.archive_position ASC, j.created_at ASC, j.id ASC
                 LIMIT ?

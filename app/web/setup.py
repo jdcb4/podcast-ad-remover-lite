@@ -6,6 +6,7 @@ from fastapi.responses import RedirectResponse
 from app.web.auth import require_admin
 from app.infra.database import get_db_connection
 from app.core.url_utils import validate_http_url
+from app.core.config import settings as runtime_settings
 from app.core.provider_settings import MODEL_FIELDS, credential
 
 router = APIRouter()
@@ -115,6 +116,8 @@ async def save_setup(request: Request, step: int = Form(1), action: str = Form('
             error = provider_configuration_error({**values, **draft['changes'], **updates})
             if error:
                 raise ValueError(error)
+        elif step == 3 and runtime_settings.CLOUD_AUDIO:
+            pass  # The transcription page owns cloud credentials.
         elif step == 3:
             model, device = str(form.get('whisper_model','base')), str(form.get('whisper_device','cpu'))
             if model not in {'tiny','base','small','medium','large'} or device not in {'cpu','cuda'}:

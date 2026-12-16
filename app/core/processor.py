@@ -15,15 +15,10 @@ from app.core.reports import render_ad_report
 from app.core.config import settings
 from app.core.models import Episode
 from app.core.time_utils import now_utc
-from app.infra.repository import EpisodeRepository, SubscriptionRepository, SourceItemRepository, JobRepository, StaleAttempt
+from app.infra.repository import EpisodeRepository, SubscriptionRepository, JobRepository, StaleAttempt
 from app.core.ai_services import Transcriber, AdDetector, RateLimitError, PermanentProviderError, AnalysisError
 from app.core.audio import AudioProcessor, EmptyAudioResult
 from app.core.rss_gen import RSSGenerator
-from app.core.youtube import (
-    YouTubeDownloadCancelled,
-    hydrate_youtube_entry,
-    video_id_from_url,
-)
 from app.core.sources import get_source_adapter
 from app.core.notifications import (
     EVENT_BREAKING_ERROR,
@@ -44,7 +39,6 @@ class Processor:
     def __init__(self):
         self.ep_repo = EpisodeRepository()
         self.sub_repo = SubscriptionRepository()
-        self.source_item_repo = SourceItemRepository()
         self.job_repo = JobRepository()
         self.transcriber = Transcriber()
         self.ad_detector = AdDetector()
@@ -183,16 +177,10 @@ class Processor:
                 source_type = getattr(sub, "source_type", "rss")
                 if not isinstance(source_type, str):
                     source_type = "rss"
+                if source_type != "rss":
+                    continue
                 source_adapter = get_source_adapter(source_type)
                 actual_limit = sub.retention_limit if sub.retention_limit is not None else limit
-                if source_type in {"youtube_channel", "youtube_playlist"}:
-                    await self._check_youtube_source(
-                        sub,
-                        source_adapter,
-                        limit=actual_limit,
-                    )
-                    continue
-
                 # Use subscription limit if set, else default. 
                 # Limit of 0 is valid (means skip initial downloads)
                 logger.info(f"Checking {sub.title} (Sub Limit: {sub.retention_limit}, Ref Limit: {limit}, Final Limit: {actual_limit})...")
@@ -231,70 +219,6 @@ class Processor:
             except Exception as e:
                 logger.error("Error checking feed for podcast %s (%s)", sub.id, type(e).__name__)
                 self.sub_repo.record_check_error(sub.id, "Feed check failed; check the source URL and availability.")
-
-    async def _check_youtube_source(self, sub, source_adapter, limit: int) -> None:
-        """Apply the effective RSS-style window on every YouTube discovery pass."""
-        discovery = await source_adapter.discover(sub.source_type, sub.feed_url)
-        if sub.source_type == "youtube_playlist" and not discovery.truncated:
-            self.source_item_repo.begin_reconciliation(sub.id)
-
-        eligible_count = 0
-        seen = set()
-        for flat_entry in discovery.entries:
-            external_id = str(flat_entry.get("id") or "").strip()
-            if not external_id or external_id in seen:
-                continue
-            seen.add(external_id)
-            canonical_url = f"https://www.youtube.com/watch?v={external_id}"
-            observed, is_new = self.source_item_repo.observe(sub.id, external_id, canonical_url)
-
-            if observed.get("eligibility") == "eligible":
-                # Known items still occupy their place in the window. Increasing
-                # the limit can queue unprocessed rows; completed/ignored/failed
-                # rows and their existing jobs are left alone, just as with RSS.
-                if eligible_count < limit:
-                    self.ep_repo.update_status_by_guid(
-                        sub.id, external_id, 'pending', condition_status='unprocessed',
-                        expected_feed_url=sub.feed_url,
-                    )
-                eligible_count += 1
-                continue
-
-            should_hydrate = is_new or observed.get("eligibility") in {"unknown", "transient"}
-            if not should_hydrate:
-                continue
-            if "/shorts/" in str(flat_entry.get("url") or ""):
-                self.source_item_repo.set_eligibility(sub.id, external_id, "excluded", "short")
-                continue
-            episode_data, exclusion_reason, transient = await asyncio.to_thread(
-                hydrate_youtube_entry,
-                external_id,
-            )
-            if not episode_data:
-                self.source_item_repo.set_eligibility(
-                    sub.id,
-                    external_id,
-                    "transient" if transient else "excluded",
-                    exclusion_reason,
-                )
-                continue
-
-            self.source_item_repo.set_eligibility(sub.id, external_id, "eligible")
-            episode_data["subscription_id"] = sub.id
-            episode_data["_source_feed_url"] = sub.feed_url
-            should_queue = eligible_count < limit
-            eligible_count += 1
-            episode_data["status"] = "pending" if should_queue else "unprocessed"
-            if self.ep_repo.create_or_ignore(episode_data):
-                if should_queue:
-                    logger.info("New YouTube episode queued: %s", episode_data["title"])
-            elif should_queue:
-                self.ep_repo.update_status_by_guid(
-                    sub.id, episode_data['guid'], 'pending', condition_status='unprocessed',
-                    expected_feed_url=sub.feed_url,
-                )
-
-        self.sub_repo.record_check_success(sub.id, truncated=discovery.truncated)
 
     async def delete_episode(self, episode_id: int, *, automatic: bool = False):
         """Ignore an episode, wait for its worker, then remove artifacts safely."""
@@ -445,6 +369,11 @@ class Processor:
             db_settings = get_global_settings()
             limit = db_settings.get('concurrent_downloads', 2)
             if not limit or limit < 1: limit = 2
+            if settings.CLOUD_AUDIO:
+                from app.core.provider_settings import credential
+                if not credential(db_settings.get('stt_provider', 'openrouter'), db_settings):
+                    return
+                limit = 1
 
             repaired_jobs = self.job_repo.repair_missing_active_jobs()
             if repaired_jobs:
@@ -555,6 +484,15 @@ class Processor:
         units, notes = timeline.prepare_timeline(transcript, duration)
         metadata = {'podcast_name': sub.title, 'episode_title': ep.title,
                     'publication_date': str(ep.pub_date) if ep.pub_date else None}
+        if settings.CLOUD_AUDIO:
+            # Freeze this derived prompt in the same cache identity as the model.
+            snapshot = {**snapshot, 'prompt_version': snapshot['prompt_version'] + '-compact-1',
+                        'prompt': snapshot['prompt'] + (
+                            "\nCheck the first and last IDs of every Ad or Promo against their neighbors. "
+                            "End at the last pitch or offer. A return to editorial discussion, including "
+                            "discussion of advertising, stays Content. Teasing the next segment of this "
+                            "same episode stays Content. Do not label a teaser as a cross-promotion."
+                        )}
         key = timeline.cache_key(fingerprint, transcript, duration, snapshot)
         cache_path = self._attempt_dir / 'analysis-cache.json'
         cache_paths = [cache_path]
@@ -643,6 +581,7 @@ class Processor:
             
             input_path = os.path.join(episode_dir, "original.mp3")
             transcript_path = None
+            explicit_reuse = skip_transcription
             resume = Path(ep_dict['resume_directory']) if ep_dict.get('resume_directory') else None
             if resume and resume.resolve() == resume and resume.is_relative_to(episode_root) and resume.is_dir():
                 # Copy only finalized reusable inputs into the new owned stage. A stale
@@ -655,7 +594,7 @@ class Processor:
                         input_path = str(self._attempt_dir / cached_source.name)
                         await asyncio.to_thread(shutil.copyfile, cached_source, input_path)
                         if await asyncio.to_thread(source_fingerprint, input_path) == cache['sha256']:
-                            for name in ('transcript.json', 'analysis-cache.json'):
+                            for name in ('transcript.json', 'analysis-cache.json', 'stt-cache.json'):
                                 if (resume / name).is_file():
                                     await asyncio.to_thread(shutil.copyfile, resume / name, self._attempt_dir / name)
                             if (self._attempt_dir / 'transcript.json').is_file():
@@ -696,29 +635,33 @@ class Processor:
                 if not self._check_cancellation(ep): return
                 logger.info(f"Downloading {ep.title}...")
                 source_adapter = get_source_adapter(sub.source_type)
-                try:
-                    input_path = await source_adapter.download(
-                        ep.original_url,
-                        episode_dir,
-                        progress_callback=lambda percent: self.ep_repo.update_progress(
-                            ep.id, "downloading", percent
-                        ),
-                        cancellation_callback=lambda: not self._check_cancellation(ep),
-                    )
-                except YouTubeDownloadCancelled:
-                    self._acknowledge_cancellation(ep)
-                    return
-                if sub.source_type in {"youtube_channel", "youtube_playlist"}:
-                    self.ep_repo.update_source_media_path(ep.id, input_path)
+                input_path = await source_adapter.download(
+                    ep.original_url, episode_dir,
+                    progress_callback=lambda percent: self.ep_repo.update_progress(
+                        ep.id, "downloading", percent
+                    ),
+                    cancellation_callback=lambda: not self._check_cancellation(ep),
+                )
 
                 file_size_mb = os.path.getsize(input_path) / (1024 * 1024)
                 logger.info(f"Download complete: {file_size_mb:.2f} MB")
             
+            if settings.CLOUD_AUDIO:
+                from app.core.mp3_frames import prepare
+                try:
+                    await asyncio.to_thread(prepare, input_path)
+                except ValueError as exc:
+                    raise PermanentProviderError(str(exc)) from exc
             fingerprint = await asyncio.to_thread(source_fingerprint, input_path)
             if transcript:
                 provenance = transcript.get('_source', {}) if isinstance(transcript, dict) else {}
                 from app.core.transcription_settings import provenance_matches
-                if not skip_transcription and (provenance.get('sha256') != fingerprint or provenance.get('whisper_model') != global_settings.get('whisper_model', settings.WHISPER_MODEL) or not provenance_matches(provenance, global_settings)):
+                if settings.CLOUD_AUDIO and not explicit_reuse:
+                    from app.core.cloud_stt import identity
+                    if (provenance.get('sha256') != fingerprint or
+                            any(provenance.get(k) != v for k, v in identity(global_settings).items())):
+                        transcript = None
+                elif not skip_transcription and (provenance.get('sha256') != fingerprint or provenance.get('whisper_model') != global_settings.get('whisper_model', settings.WHISPER_MODEL) or not provenance_matches(provenance, global_settings)):
                     logger.info("Source or transcription settings changed; transcribing again")
                     transcript = None
             self.ep_repo.update_source_media_path(ep.id, input_path)
@@ -768,9 +711,15 @@ class Processor:
                     self.ep_repo.update_progress(ep.id, step, percent)
 
                 try:
-                    transcript = await asyncio.to_thread(
-                        self.transcriber.transcribe, input_path, progress_callback=transcribe_progress
-                    )
+                    if settings.CLOUD_AUDIO:
+                        from app.core.cloud_stt import transcribe
+                        transcript = await asyncio.to_thread(
+                            transcribe, input_path, global_settings, transcribe_progress, fingerprint=fingerprint
+                        )
+                    else:
+                        transcript = await asyncio.to_thread(
+                            self.transcriber.transcribe, input_path, progress_callback=transcribe_progress
+                        )
                 except Exception as e:
                     # Catch cancellation exception from thread
                     if "CancelledByUser" in str(e) or cancellation_state['is_cancelled']:
@@ -790,12 +739,17 @@ class Processor:
                 self.ep_repo.transcription_seconds = duration
                 logger.info(f"Transcription complete in {duration:.1f}s")
                 
-                transcript['_source'] = {'sha256': fingerprint, 'whisper_model': global_settings.get('whisper_model', settings.WHISPER_MODEL), **transcript.pop('_execution', {'device': 'cpu', 'compute_type': 'float32'})}
+                execution = transcript.pop('_execution', {'device': 'cpu', 'compute_type': 'float32'})
+                if not settings.CLOUD_AUDIO:
+                    execution.setdefault('whisper_model', global_settings.get('whisper_model', settings.WHISPER_MODEL))
+                transcript['_source'] = {'sha256': fingerprint, **execution}
                 # Save Transcript (Prefer JSON now)
                 transcript_path = os.path.join(episode_dir, "transcript.json")
                 async with aiofiles.open(transcript_path, "w", encoding="utf-8") as f:
                     await f.write(json.dumps(transcript))
-                
+                if settings.CLOUD_AUDIO:
+                    (self._attempt_dir / 'stt-cache.json').unlink(missing_ok=True)
+
             if transcript_path != os.path.join(episode_dir, 'transcript.json'):
                 transcript_path = os.path.join(episode_dir, 'transcript.json')
                 async with aiofiles.open(transcript_path, 'w', encoding='utf-8') as handle:
@@ -844,7 +798,7 @@ class Processor:
             output_path = os.path.join(episode_dir, "processed.mp3")
             
             await asyncio.to_thread(require_scratch, ep.duration, os.path.getsize(input_path))
-            logger.info("Removing ads with FFmpeg...")
+            logger.info("Rendering edited audio...")
             tone_options = {position: bool(global_settings.get('cut_tone_enabled'))
                             for position in ('start', 'middle', 'end')}
             audio_options = {'warning_tones': tone_options} if any(
@@ -1226,7 +1180,7 @@ class Processor:
                     CROSS JOIN app_settings a
                     WHERE e.status = 'completed' 
                       AND e.is_manual_download = 1
-                      AND s.keep_whole_show=0 AND s.processing_paused=0
+                      AND s.source_type='rss' AND s.keep_whole_show=0 AND s.processing_paused=0
                       AND datetime(e.processed_at) < datetime(
                           'now',
                           '-' || CASE
@@ -1249,20 +1203,15 @@ class Processor:
                            SELECT e.id, e.title, e.subscription_id,
                                   ROW_NUMBER() OVER (
                                       PARTITION BY e.subscription_id
-                                      ORDER BY CASE
-                                          WHEN s2.source_type IN ('youtube_channel', 'youtube_playlist')
-                                              THEN COALESCE(e.discovered_at, e.pub_date)
-                                          ELSE e.pub_date
-                                      END DESC
+                                      ORDER BY e.pub_date DESC
                                   ) as rn
                            FROM episodes e
-                           JOIN subscriptions s2 ON s2.id = e.subscription_id
                            WHERE status='completed' 
                              AND (is_manual_download IS NULL OR is_manual_download=0)
                         ) t
                         JOIN subscriptions s ON t.subscription_id = s.id
                         CROSS JOIN app_settings a
-                        WHERE s.keep_whole_show=0 AND s.processing_paused=0 AND t.rn > CASE
+                        WHERE s.source_type='rss' AND s.keep_whole_show=0 AND s.processing_paused=0 AND t.rn > CASE
                             WHEN s.inherit_retention = 1
                                 THEN COALESCE(a.default_retention_limit, 1)
                             ELSE COALESCE(s.retention_limit, 1)

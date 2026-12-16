@@ -9,15 +9,17 @@
 <input type="hidden" name="processing_paused" value="false">
 {{ toggle('processing_paused','Pause all processing',settings.processing_paused) }}
 <p class="settings-help">Running episodes finish. New processing and automatic episode cleanup wait until resumed. Published feeds remain available.</p>
-{{ number('concurrent_downloads','Concurrent downloads',settings.concurrent_downloads, min=1,max=10) }}
+{% if not cloud_audio %}{{ number('concurrent_downloads','Concurrent downloads',settings.concurrent_downloads, min=1,max=10) }}{% endif %}
 {{ number('check_interval_minutes','Check for new episodes',settings.check_interval_minutes,'minutes',min=1) }}
 {{ number('retention_days','File retention',settings.retention_days,'days',min=0) }}
 {{ text('app_external_url','Public application URL',settings.app_external_url,'url') }}
 <section class="settings-section"><h2>Resource limits</h2>
+{% if not cloud_audio %}
 {{ number('whisper_cpu_threads','Transcription CPU threads',settings.whisper_cpu_threads,min=0,max=64) }}
 {{ number('ffmpeg_threads','FFmpeg threads',settings.ffmpeg_threads,min=0,max=64) }}
 <p class="text-sm text-text-muted">Zero uses automatic threading.</p>
 {{ toggle('unload_whisper_after_job','Unload transcription model when idle',settings.unload_whisper_after_job) }}
+{% else %}<p>Cloud audio processes one episode at a time.</p>{% endif %}
 {{ number('download_max_redirects','Download redirect limit',settings.download_max_redirects,min=0,max=50) }}
 </section></form>
 <div class="setting-row"><span>Setup wizard</span><a href="/admin/setup" class="btn-secondary">Run setup wizard</a></div>

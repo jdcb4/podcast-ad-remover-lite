@@ -44,11 +44,9 @@ boolean-py==5.0
 brotli==1.2.0 ; implementation_name == 'cpython' and sys_platform != 'ios'
     # via
     #   -c constraints.txt
-    #   yt-dlp
 brotlicffi==1.2.0.2 ; implementation_name != 'cpython'
     # via
     #   -c constraints.txt
-    #   yt-dlp
 cachecontrol==0.14.4
     # via
     #   -c constraints.txt
@@ -60,7 +58,6 @@ certifi==2026.7.22
     #   httpcore
     #   httpx
     #   requests
-    #   yt-dlp
 cffi==2.1.1 ; implementation_name != 'cpython'
     # via
     #   -c constraints.txt
@@ -218,7 +215,6 @@ msgpack==1.2.2
 mutagen==1.48.1
     # via
     #   -c constraints.txt
-    #   yt-dlp
 numpy==2.4.6 ; python_full_version < '3.12'
     # via
     #   -c constraints.txt
@@ -302,7 +298,6 @@ pycparser==3.0 ; implementation_name != 'PyPy' and implementation_name != 'cpyth
 pycryptodomex==3.23.0
     # via
     #   -c constraints.txt
-    #   yt-dlp
 pydantic==2.13.5
     # via
     #   -c constraints.txt
@@ -359,7 +354,6 @@ requests==2.34.2
     #   cachecontrol
     #   pip-audit
     #   requests-oauthlib
-    #   yt-dlp
 requests-oauthlib==2.0.0
     # via
     #   -c constraints.txt
@@ -435,7 +429,6 @@ urllib3==2.8.0
     # via
     #   -c constraints.txt
     #   requests
-    #   yt-dlp
 uvicorn==0.52.4
     # via
     #   -c constraints.txt
@@ -452,13 +445,3 @@ websockets==17.1
     # via
     #   -c constraints.txt
     #   uvicorn
-    #   yt-dlp
-yt-dlp==2026.7.4
-    # via
-    #   -c constraints.txt
-    #   -r requirements.txt
-yt-dlp-ejs==0.8.0
-    # via
-    #   -c constraints.txt
-    #   -r requirements.txt
-    #   yt-dlp

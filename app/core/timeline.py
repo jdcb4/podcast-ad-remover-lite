@@ -205,6 +205,14 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
 
 
 def source_message(units: list[dict], duration: float, metadata: dict) -> str:
+    from app.core.config import settings
+    if settings.CLOUD_AUDIO:
+        return json.dumps({
+            **metadata, "duration_seconds": round(duration, 2),
+            "columns": ["id", "start_seconds", "end_seconds", "text (null = GAP)"],
+            "timeline": [[u["id"], round(u["start"], 2), round(u["end"], 2), u["text"] or None]
+                         for u in units],
+        }, ensure_ascii=False, separators=(",", ":"))
     return json.dumps({**metadata, "duration_seconds": duration,
                        "gap_evidence": "GAP means no transcript text, not measured silence. Infer purpose from context only.",
                        "timeline": [{k: (round(v, 6) if isinstance(v, float) else v) for k, v in u.items() if k not in {"source_index", "source_indices"}} for u in units]},

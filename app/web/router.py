@@ -65,6 +65,7 @@ TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates")
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 from app.core.provider_settings import credential as provider_credential
 from app.core.speech import speech_ready
+templates.env.globals["cloud_audio"] = runtime_settings.CLOUD_AUDIO
 templates.env.globals["speech_ready"] = speech_ready
 templates.env.globals["processing_is_paused"] = lambda: bool(get_global_settings().get("processing_paused"))
 
@@ -565,6 +566,11 @@ async def update_system_settings(
         ffmpeg_threads = current.get("ffmpeg_threads")
         unload_whisper_after_job = current.get("unload_whisper_after_job")
         app_external_url = current.get("app_external_url")
+    if runtime_settings.CLOUD_AUDIO:
+        concurrent_downloads = current.get("concurrent_downloads")
+        whisper_cpu_threads = current.get("whisper_cpu_threads")
+        ffmpeg_threads = current.get("ffmpeg_threads")
+        unload_whisper_after_job = current.get("unload_whisper_after_job")
     if section is not None and section != "access":
         auth_enabled = current.get("auth_enabled")
         ip_allowlist = current.get("ip_allowlist")
@@ -779,8 +785,9 @@ def _render_admin_ai(request: Request, ai_section: str):
             "pending_requests_count": get_pending_requests_count(),
             "active_tab": ai_section,
             "ai_section": ai_section,
-            "cuda_status": cuda_state() if ai_section == "ai_transcription" else {},
-            "cpu_compute_types": supported_compute_types() if ai_section == "ai_transcription" else [],
+            "cloud_audio": settings.CLOUD_AUDIO,
+            "cuda_status": cuda_state() if ai_section == "ai_transcription" and not settings.CLOUD_AUDIO else {},
+            "cpu_compute_types": supported_compute_types() if ai_section == "ai_transcription" and not settings.CLOUD_AUDIO else [],
             "model_defaults": MODEL_DEFAULTS,
             "speech_voices": __import__("app.core.speech", fromlist=["VOICES"]).VOICES,
             "env_keys": env_keys,
@@ -814,6 +821,8 @@ async def cuda_status(admin_user=Depends(require_admin)):
 
 @router.post("/admin/ai/cuda/setup")
 async def cuda_setup(request: Request, admin_user=Depends(require_admin)):
+    if runtime_settings.CLOUD_AUDIO:
+        raise HTTPException(404, "GPU setup is unavailable in cloud audio mode")
     from app.core.cuda_setup import start_setup, preferences
     from app.web.auth_utils import is_same_origin_request
     if not is_same_origin_request(request, preferences().get('app_external_url')):
@@ -827,6 +836,10 @@ async def cuda_setup(request: Request, admin_user=Depends(require_admin)):
 async def update_ai_settings(
     request: Request,
     section: str = Form("ai_text"),
+    stt_provider: str = Form(None),
+    stt_model: str = Form(None),
+    stt_route: str = Form(""),
+    stt_credential: str = Form(""),
     whisper_model: str = Form(None),
     whisper_compute_type: str = Form(None),
     whisper_device: str = Form(None),
@@ -892,6 +905,23 @@ async def update_ai_settings(
             from app.web.auth_utils import is_same_origin_request
             if not is_same_origin_request(request, current.get('app_external_url')):
                 raise HTTPException(status_code=403, detail="Cross-origin transcription changes are not allowed")
+            if runtime_settings.CLOUD_AUDIO:
+                from app.core.cloud_stt import identity
+                try:
+                    meta = identity(dict(stt_provider=stt_provider, stt_model=(stt_model or "").strip(),
+                                         stt_route=(stt_route or "").strip().lower()))
+                except ValueError as error:
+                    raise HTTPException(400, str(error)) from error
+                if stt_credential and stt_credential.strip():
+                    field = stt_provider + "_api_key"
+                    conn.execute(f"UPDATE app_settings SET {field}=? WHERE id=1", (stt_credential.strip(),))
+                    if stt_provider == 'gemini':
+                        conn.execute("UPDATE app_settings SET gemini_api_keys=NULL WHERE id=1")
+                conn.execute("""UPDATE app_settings SET stt_provider=?, stt_model=?, stt_route=?,
+                                updated_at=CURRENT_TIMESTAMP WHERE id=1""",
+                             (stt_provider, meta["stt_model"], meta["stt_route"]))
+                conn.commit()
+                return RedirectResponse('/admin/ai/transcription', status_code=303)
             precision = whisper_compute_type if whisper_compute_type is not None else current.get("whisper_compute_type", "float32")
             if precision not in supported_compute_types():
                 raise HTTPException(status_code=400, detail="Unsupported CPU precision for this hardware")

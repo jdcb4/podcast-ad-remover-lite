@@ -73,16 +73,16 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count", [0, 2, 10])
-async def test_create_youtube_subscription_persists_requested_limit(monkeypatch, count):
+async def test_create_rss_subscription_persists_requested_limit(monkeypatch, count):
     repo = FakeSubscriptionRepository()
     processor = FakeProcessor()
     monkeypatch.setattr(subscriptions, "repo", repo)
     monkeypatch.setattr(subscriptions, "get_processor", lambda: processor)
     monkeypatch.setattr(subscriptions, "resolve_source", lambda url: SimpleNamespace(
-        source_type="youtube_channel", external_id="UC_TEST", canonical_url=url,
+        source_type="rss", external_id=None, canonical_url=url,
         title="Test", slug="test", image_url=None, description=""))
     await subscriptions.create_subscription(
-        SubscriptionCreate(feed_url="https://www.youtube.com/@example"),
+        SubscriptionCreate(feed_url="https://example.org/rss"),
         initial_count=count, user=object())
     assert repo.created["retention_limit"] == count
     assert repo.created["inherit_retention"] is False

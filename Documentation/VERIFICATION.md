@@ -118,18 +118,9 @@ npm run verify:docker
 
 This runs the standard check and builds a local image tagged `podcast-ad-remover:verify`.
 
-## Opt-In Live YouTube Smoke Test
+## Cloud audio prototype
 
-The deterministic suite mocks YouTube; SponsorBlock is removed and must not be called. To verify the currently pinned extractor
-against live public sources, supply a channel, explicit playlist, and short public video fixture:
-
-```bash
-python scripts/youtube_smoke_test.py --channel "https://www.youtube.com/@handle" --playlist "https://www.youtube.com/playlist?list=LIST_ID" --download-video "https://www.youtube.com/watch?v=VIDEO_ID"
-```
-
-The script resolves both sources and downloads best audio-only into a temporary directory. It uses
-no cookies or captions and deletes the fixture when complete. This network-dependent test is kept
-outside `npm run verify` so upstream availability cannot make the deterministic gate flaky.
+See [the prototype guide](CLOUD_PROTOTYPE.md) for the separate image and isolated qualification. The offline suite includes tests/test_cloud_audio.py. Paid provider probes are manual.
 
 ## Custom OpenAI-Compatible Endpoint Checks
 
@@ -357,6 +348,6 @@ filesystem before deleting originals. See [STORAGE.md](STORAGE.md).
 
 The frontend audit now uses scripts/audit_frontend.py with the explicitly approved build-only exception documented in SECURITY.md. It reports that exception visibly; other moderate-or-higher advisories and audit errors remain blocking.
 
-`tests/test_podcast_titles.py` covers defaults, validation, disabled-field preservation, old-form compatibility, individual RSS names, unchanged Unified Feed/library names and migration backups/idempotency. YouTube source tests cover inherited/explicit/zero windows, a 40-video catch-up, duplicate IDs, repeat checks, excluded entries and increased limits.
+`tests/test_podcast_titles.py` covers defaults, validation, disabled-field preservation, old-form compatibility, individual RSS names, unchanged Unified Feed/library names and migration backups/idempotency.
 
 `tests/test_pause_stats_feeds.py` covers persistent pause/queue and automatic-deletion guards, admin permissions, personal/global feed selection and token isolation, and durable membership-at-completion statistics. Feed discovery fixtures explicitly set pause state. Use the project Python 3.11 environment for the standard verification gate.

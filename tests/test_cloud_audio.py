@@ -1,0 +1,293 @@
+import json
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.middleware.sessions import SessionMiddleware
+
+from app.core import cloud_stt as stt
+from app.core.config import settings
+from app.core.mp3_frames import MP3, render
+from app.core.provider_budget import (
+    current_claim,
+    provider_request,
+    ProviderBudgetExceeded,
+)
+from app.infra.database import init_db, get_db_connection
+
+
+def fixture(path, count=2400):
+    frame = b"\xff\xfb\x90\x64" + bytes(413)
+    path.write_bytes(b"ID3\x04" + bytes(6) + frame * count + b"TAG" + bytes(125))
+    return MP3(path)
+
+
+def test_frame_ranges_and_limits(tmp_path):
+    audio = fixture(tmp_path / "x")
+    windows = list(audio.windows(40, 450000, 5))
+    assert len(windows) > 2 and windows[-1][1] == audio.count
+    for i, (a, b) in enumerate(windows):
+        out = tmp_path / f"{i}.mp3"
+        assert not render(out, [(audio, a, b)])
+        assert out.stat().st_size <= 450000
+        assert MP3(out).count == b - a
+    audio.path.write_bytes(b"not an audio file")
+    with pytest.raises(ValueError):
+        MP3(audio.path)
+
+
+def test_resume_and_split(tmp_path, monkeypatch):
+    audio = fixture(tmp_path / "a.mp3", 6000)
+    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "test")
+    calls = []
+
+    def send(client, clip, key, meta):
+        duration = MP3(clip).duration
+        calls.append(duration)
+        if duration > 120:
+            raise stt.ShortenWindow()
+        return dict(
+            segments=[
+                dict(start=0, end=3, text="hello"),
+                dict(start=duration - 4, end=duration, text="bye"),
+            ]
+        )
+
+    monkeypatch.setattr(stt, "request", send)
+    out = stt.transcribe(audio.path, {}, fingerprint="a")
+    assert len(calls) == 3
+    assert out["segments"][-1]["end"] == pytest.approx(audio.duration)
+    stt.transcribe(audio.path, {}, fingerprint="b")
+    assert len(calls) == 6
+
+
+@pytest.mark.parametrize(
+    "provider,model",
+    [
+        ("openrouter", stt.TURBO),
+        ("openai", "whisper-1"),
+        ("openai", "gpt-4o-transcribe-diarize"),
+        ("gemini", "gemini-3.8-flash"),
+    ],
+)
+def test_provider_contract(tmp_path, provider, model):
+    clip = fixture(tmp_path / "sample", 2).path
+    rows = [dict(start=0, end=1, text="Hello")]
+
+    def check(req):
+        if provider == "gemini":
+            assert req.headers["x-goog-api-key"] == "test"
+            assert req.url.host == "generativelanguage.googleapis.com"
+            return httpx.Response(
+                200,
+                json=dict(
+                    candidates=[
+                        dict(
+                            finishReason="STOP",
+                            content=dict(parts=[dict(text=json.dumps(rows))]),
+                        )
+                    ]
+                ),
+            )
+        assert req.headers["authorization"] == "Bearer test"
+        assert req.url.host == httpx.URL(stt.ENDPOINTS[provider]).host
+        assert (b"deepinfra" in req.content) == (provider == "openrouter")
+        assert (b"diarized_json" in req.content) == model.endswith("diarize")
+        return httpx.Response(200, json=dict(segments=rows))
+
+    with httpx.Client(transport=httpx.MockTransport(check)) as c:
+        result = stt.request(
+            c, clip, "test", stt.identity(dict(stt_provider=provider, stt_model=model))
+        )
+    assert stt.normalize(result, 1) == rows
+
+
+def test_bad_responses():
+    with pytest.raises(stt.ShortenWindow):
+        stt.normalize(dict(usage={"seconds": 30}), 75)
+    with pytest.raises(stt.ShortenWindow):
+        stt.normalize(dict(text="untimed"), 75)
+    with pytest.raises(ValueError):
+        stt.normalize(dict(segments=[dict(start=0, end=float("nan"), text="oops")]), 75)
+    with pytest.raises(stt.RateLimitError):
+        stt.checked(httpx.Response(429), "openrouter")
+    with pytest.raises(stt.PermanentProviderError):
+        stt.checked(httpx.Response(401), "openai")
+
+
+def test_cloud_settings_preserve_analysis_and_voice(isolated_data_dir, monkeypatch):
+    from app.web import router as web
+
+    monkeypatch.setattr(settings, "CLOUD_AUDIO", True)
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="test-only")
+    app.include_router(web.router)
+    init_db()
+    with get_db_connection() as db:
+        db.execute(
+            "UPDATE app_settings SET active_ai_provider='custom', custom_llm_model='existing',tts_provider='gemini'"
+        )
+        db.commit()
+    with TestClient(app) as client:
+        page = client.get("/admin/ai/transcription")
+        assert (
+            page.status_code == 200
+            and "stt_provider" in page.text
+            and "GPU acceleration" not in page.text
+        )
+        form = dict(
+            section="ai_transcription",
+            stt_provider="openai",
+            stt_model="whisper-1",
+            stt_credential="test-placeholder",
+        )
+        assert (
+            client.post(
+                "/admin/ai/update", data=form, follow_redirects=False
+            ).status_code
+            == 303
+        )
+        assert (
+            client.post(
+                "/admin/ai/update", data={**form, "stt_model": "bad"}
+            ).status_code
+            == 400
+        )
+        assert "test-placeholder" not in client.get("/admin/ai/transcription").text
+    init_db()
+    with get_db_connection() as db:
+        assert tuple(
+            db.execute(
+                "SELECT stt_provider,stt_model,stt_route,active_ai_provider,custom_llm_model,tts_provider FROM app_settings"
+            ).fetchone()
+        ) == ("openai", "whisper-1", "", "custom", "existing", "gemini")
+
+
+def test_stt_separate_claim_limit(isolated_data_dir):
+    from app.infra.repository import JobRepository
+
+    init_db()
+    with get_db_connection() as db:
+        db.execute(
+            "INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(90,'https://example.org/feed','Show','show')"
+        )
+        db.execute(
+            "INSERT INTO episodes(id,subscription_id,guid,title,original_url,status) VALUES(90,90,'a','Episode','https://example.org/source','pending')"
+        )
+        db.commit()
+    jobs = JobRepository()
+    jobs.enqueue(90)
+    item = jobs.claim_due(1)[0]
+    token = current_claim.set((item["job_id"], item["claim_token"]))
+    try:
+        with provider_request("openrouter_stt", stt.TURBO):
+            pass
+        with get_db_connection() as db:
+            assert tuple(
+                db.execute(
+                    "SELECT stt_call_count,provider_call_count FROM jobs"
+                ).fetchone()
+            ) == (1, 0)
+            db.execute("UPDATE jobs SET stt_call_count=48")
+            db.commit()
+        with (
+            pytest.raises(ProviderBudgetExceeded),
+            provider_request("openrouter_stt", stt.TURBO),
+        ):
+            pass
+    finally:
+        current_claim.reset(token)
+
+
+def test_upgrade_from_previous_schema_keeps_data_and_backup(
+    isolated_data_dir, monkeypatch
+):
+    from app.infra import database
+    import sqlite3
+
+    with monkeypatch.context() as prior:
+        prior.setattr(
+            database,
+            "FORMAL_MIGRATIONS",
+            [
+                m
+                for m in database.FORMAL_MIGRATIONS
+                if m[0] != "20261217_0028_cloud_transcription"
+            ],
+        )
+        init_db()
+        with get_db_connection() as db:
+            db.execute(
+                "UPDATE app_settings SET active_ai_provider='custom',custom_llm_model='existing'"
+            )
+            db.execute(
+                "INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(90,'https://example.org/feed','Show','show')"
+            )
+            db.execute(
+                "INSERT INTO episodes(id,subscription_id,guid,title,original_url,status) VALUES(90,90,'test','Episode','https://example.org/source','completed')"
+            )
+            db.commit()
+    init_db()
+    init_db()
+    with get_db_connection() as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert tuple(
+            db.execute(
+                "SELECT stt_provider,stt_model,stt_route,custom_llm_model FROM app_settings"
+            ).fetchone()
+        ) == ("openrouter", stt.TURBO, "deepinfra", "existing")
+        assert (
+            db.execute("SELECT status FROM episodes WHERE id=90").fetchone()[0]
+            == "completed"
+        )
+    backups = list(
+        (isolated_data_dir / "backups").glob("podcasts-before-migration-*.db")
+    )
+    assert len(backups) == 1
+    with sqlite3.connect(backups[0]) as old:
+        assert "stt_route" not in [
+            r[1] for r in old.execute("pragma table_info(app_settings)")
+        ]
+        assert (
+            old.execute("SELECT guid FROM episodes WHERE id=90").fetchone()[0] == "test"
+        )
+
+
+def test_deepinfra_recovers_gap_and_reuses_paid_slices(tmp_path, monkeypatch):
+    audio = fixture(tmp_path / "audio.mp3")
+    calls = []
+
+    def send(client, clip, key, meta):
+        calls.append(meta["stt_route"])
+        if len(calls) == 1:
+            return dict(
+                segments=[
+                    dict(start=0, end=10, text="before"),
+                    dict(start=26, end=audio.duration, text="after"),
+                ]
+            )
+        return dict(
+            words=[dict(start=i, end=i + 0.5, word=str(i)) for i in (0, 4, 5, 6, 7, 20)]
+        )
+
+    monkeypatch.setattr(stt, "request", send)
+    for _ in range(2):
+        result = stt.transcribe(
+            audio.path, dict(openrouter_api_key="placeholder"), fingerprint="test"
+        )
+        assert result["text"] == "before 4 5 6 7 after"
+        assert result["_execution"]["uploads"][1]["gap_repair"]
+    assert calls == ["deepinfra", "deepinfra"]
+
+
+def test_zero_duration_word_kept_with_phrase():
+    rows = stt.normalize(
+        dict(
+            words=[
+                dict(start=0, end=1, word="Hello"),
+                dict(start=1, end=1, word="there"),
+            ]
+        ),
+        2,
+    )
+    assert rows == [dict(start=0, end=1, text="Hello there")]
