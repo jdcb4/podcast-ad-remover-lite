@@ -108,6 +108,7 @@ Normal work integrates into `dev`, the GitHub default branch. Dev images publish
 - `Documentation/AUDIT_STATUS.md`: current assessment status and links to historical audit evidence.
 - `Documentation/DECISIONS.md`: lightweight decision log.
 - `Documentation/ROADMAP.md`: improvement candidates and future direction.
+- [Cloud audio investigation](CLOUD_AUDIO.md) covers measured costs, an offline MP3 frame-copy experiment and migration options. Research only.
 - `Documentation/RESOURCE_AUDIT.md`: current resource guidance and links to dated measurements; Piper removal does not remove shared transcription dependencies.
 - `Documentation/LOCAL_LLM_EVALUATION.md`: archived local-model and transcript-chunking research findings.
 - `Documentation/LOCAL_LLM_EVALUATION_REPORT.html`: self-contained pass/fail and exact detection comparison.
