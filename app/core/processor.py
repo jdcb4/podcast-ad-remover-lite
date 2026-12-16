@@ -1,4 +1,6 @@
 import asyncio
+from concurrent.futures import Future
+from threading import Thread
 import copy
 from uuid import uuid4
 import os
@@ -29,14 +31,16 @@ from app.core.notifications import (
 logger = logging.getLogger(__name__)
 
 class Processor:
-    _is_background_worker = False
     _manual_processor = None
-    _active_task_ids = set()
-    _queue_lock = asyncio.Lock()  # Prevent race conditions in process_queue
     DELETION_ACK_TIMEOUT_SECONDS = 10.0
     DELETION_POLL_INTERVAL_SECONDS = 0.1
 
     def __init__(self):
+        # Web handlers construct their own Processor even in a single interpreter.
+        self._is_background_worker = False
+        self._stopping = False
+        self._active_task_ids = set()
+        self._queue_lock = asyncio.Lock()
         self.ep_repo = EpisodeRepository()
         self.sub_repo = SubscriptionRepository()
         self.job_repo = JobRepository()
@@ -356,14 +360,14 @@ class Processor:
 
     async def process_queue(self):
         """Process pending episodes concurrently up to the configured limit."""
-        if settings.PROCESSOR_ENABLED and not Processor._is_background_worker:
+        if self._stopping or (settings.PROCESSOR_ENABLED and not self._is_background_worker):
             return
         if not settings.PROCESSOR_ENABLED and Processor._manual_processor is None:
             Processor._manual_processor = self
         if not settings.PROCESSOR_ENABLED and Processor._manual_processor is not self:
             return await Processor._manual_processor.process_queue()
         # Use lock to prevent race conditions from multiple callers WITHIN this process
-        async with Processor._queue_lock:
+        async with self._queue_lock:
             # 1. Fetch limit from settings
             from app.core.utils import get_global_settings
             db_settings = get_global_settings()
@@ -398,11 +402,11 @@ class Processor:
                 ep_id = ep_dict['id']
                 
                 # Skip if already in our in-process tracking (for this process)
-                if ep_id in Processor._active_task_ids:
+                if ep_id in self._active_task_ids:
                     continue
                     
                 # Add to in-process set and launch
-                Processor._active_task_ids.add(ep_id)
+                self._active_task_ids.add(ep_id)
                 
                 # Start background task
                 asyncio.create_task(self._process_single_episode_task(ep_dict))
@@ -457,12 +461,12 @@ class Processor:
             self.job_repo.acknowledge(ep_dict['job_id'], ep_dict['claim_token'])
             await asyncio.to_thread(self._finalize_episode_deletion, ep_id)
             # Ensure ID is removed from active set
-            Processor._active_task_ids.discard(ep_id)
+            self._active_task_ids.discard(ep_id)
             try:
                 from app.core.utils import get_global_settings
                 global_settings = get_global_settings()
                 if (
-                    not Processor._active_task_ids
+                    not self._active_task_ids
                     and global_settings.get("unload_whisper_after_job")
                     and self.job_repo.count_claimable() == 0
                 ):
@@ -470,7 +474,8 @@ class Processor:
             except Exception as e:
                 logger.warning(f"Failed to unload Whisper model after job: {e}")
             # Proactively check queue again after finishing to keep pipeline full
-            asyncio.create_task(self.process_queue())
+            if not self._stopping:
+                asyncio.create_task(self.process_queue())
 
     async def _heartbeat_claim(self, claim):
         while True:
@@ -1311,12 +1316,59 @@ def setup_background_logging():
     root.addHandler(fh)
     root.addHandler(sh)
 
+async def run_worker(stop):
+    """Run one scheduler and heartbeat on the worker's private event loop."""
+    from app.core.worker_health import record_heartbeat
+
+    processor = Processor()
+    processor._is_background_worker = True
+
+    async def heartbeat():
+        worker_id = f'{os.getpid()}:{uuid4().hex}'
+        while True:
+            await asyncio.to_thread(record_heartbeat, worker_id)
+            await asyncio.sleep(10)
+
+    tasks = [asyncio.create_task(heartbeat()), asyncio.create_task(processor.run_loop())]
+    try:
+        done, _ = await asyncio.wait([*tasks, stop], return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            if task is not stop:
+                task.result()
+    finally:
+        # asyncio.run also cancels in-flight episode tasks. Their finally blocks
+        # release fenced claims and must not start more work during shutdown.
+        processor._stopping = True
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+class ProcessorThread(Thread):
+    """Keep blocking SQLite and feed work off Uvicorn's event loop."""
+
+    def __init__(self):
+        super().__init__(name="PodcastProcessor", daemon=True)
+        self.stop_requested = Future()
+
+    def run(self):
+        async def start():
+            if not self.stop_requested.done():
+                await run_worker(asyncio.wrap_future(self.stop_requested))
+
+        try:
+            asyncio.run(start())
+        except Exception:
+            logger.exception("In-process scheduler failed")
+
+    def request_stop(self):
+        self.stop_requested.cancel()
+
+
 def start_processor_process():
-    """Entry point for the background processor process."""
-    import os
+    """Standalone worker for the standard image and the isolation option."""
     import signal
-    import asyncio
-    
+
     # 0. Setup logging for the new process
     setup_background_logging()
     
@@ -1326,49 +1378,14 @@ def start_processor_process():
     except Exception as e:
         print(f"Failed to set background priority: {e}")
 
-    # 2. Setup isolated event loop
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    
-    Processor._is_background_worker = True
-    processor = Processor()
-    
-    # 3. Handle stop signals gracefully
-    stop_event = asyncio.Event()
-    
-    def handle_stop():
-        print("Background processor receiving stop signal...")
-        stop_event.set()
-        
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            loop.add_signal_handler(sig, handle_stop)
-        except NotImplementedError:
-             # Signal handlers not supported on Windows in loop, but we are on Mac
-             pass
+    async def start():
+        loop = asyncio.get_running_loop()
+        stop = loop.create_future()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, stop.cancel)
+            except NotImplementedError:
+                pass  # Windows uses process termination instead.
+        await run_worker(stop)
 
-    async def heartbeat_worker():
-        from app.core.worker_health import record_heartbeat
-        worker_id = f'{os.getpid()}:{uuid4().hex}'
-        while True:
-            await asyncio.to_thread(record_heartbeat, worker_id)
-            await asyncio.sleep(10)
-
-    async def run_until_stopped():
-        heartbeat = asyncio.create_task(heartbeat_worker())
-        runner = asyncio.create_task(processor.run_loop())
-        stop = asyncio.create_task(stop_event.wait())
-        try:
-            done, _ = await asyncio.wait({runner, stop, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                if task is not stop:
-                    task.result()  # A failed loop/heartbeat exits for parent supervision.
-        finally:
-            for task in (heartbeat, runner, stop):
-                task.cancel()
-            await asyncio.gather(heartbeat, runner, stop, return_exceptions=True)
-
-    try:
-        loop.run_until_complete(run_until_stopped())
-    finally:
-        loop.close()
+    asyncio.run(start())

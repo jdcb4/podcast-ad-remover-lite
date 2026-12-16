@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     TRUST_PROXY_HEADERS: bool = False
     
     # Processing
+    PROCESSOR_IN_PROCESS: bool = False
     CLOUD_AUDIO: bool = False
     PROCESSOR_ENABLED: bool = True
     CHECK_INTERVAL_MINUTES: int = 60

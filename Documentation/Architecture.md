@@ -16,7 +16,7 @@ See [CUDA.md](CUDA.md) for constraints, recovery and the required hardware quali
 
 Podcast Ad Remover is a Dockerized FastAPI application that subscribes to podcast RSS feeds, downloads episodes, processes the audio to remove ads or promotional segments, and republishes replacement RSS feeds for podcast clients.
 
-The application is intentionally simple: one web app, one SQLite database, local filesystem storage under `/data`, and a separate processor process launched by the app at startup.
+The application is intentionally simple: one web app, one SQLite database, local filesystem storage under `/data`, and one supervised scheduler launched at startup.
 
 ## Technology Stack
 
@@ -41,7 +41,7 @@ values use dark. There is no system-theme mode or account setting. Disabled stor
 switching for the current page, and storage events synchronize other tabs on the same origin.
 Semantic Tailwind colors and shared CSS variables cover server templates and dynamic controls.
 
-`app/main.py` creates the FastAPI app, configures middleware and routes, and starts the background processor process.
+`app/main.py` creates the FastAPI app, configures middleware and routes, and starts the background processor.
 
 Key areas:
 - `app/web/router.py`: HTML UI routes and admin actions.
@@ -70,7 +70,7 @@ Supporting modules include:
 - `app/core/rss_gen.py`: generated feed output.
 - `app/core/feed.py`: feed parsing.
 - `app/core/sources.py`: RSS adapter boundary for source resolution, discovery, and media download.
-- [Cloud audio](CLOUD_PROTOTYPE.md) replaces only the media path and transcript acquisition. The existing web and worker process model remains.
+- [Cloud audio](CLOUD_PROTOTYPE.md) uses remote transcription and a dedicated scheduler thread with its own event loop. The standard image and cloud installations with `PROCESSOR_IN_PROCESS=false` use a spawned child process. The web and scheduler instances keep separate queue locks and task sets. SQLite coordinates claims in either mode.
 - `app/core/subscription_settings.py`: effective per-podcast setting resolution.
 
 ### Text Analysis Providers
@@ -198,12 +198,12 @@ transaction switches artifact pointers and marks publication pending. RSS writer
 complete query/write under a cross-process lock and fsync/replace the XML atomically. A feed error
 leaves audio intact; the processor retries only publication. See `RECOVERY.md` for manual recovery.
 
-The processor writes a persisted heartbeat and actual scheduler deadlines. The web parent
-supervises its child; `/health` combines database readiness and worker liveness. Use one web worker
+The processor writes a persisted heartbeat and actual scheduler deadlines. The web app
+supervises its worker; `/health` combines database readiness and worker liveness. Use one web worker
 per data directory. `PROCESSOR_ENABLED=false` disables scheduled work and explicitly reports it;
 manual actions share one bounded in-process runner.
 
-Subscription deletion uses a durable two-phase lifecycle because the web app and processor run in separate processes. The first SQLite transaction sets `subscriptions.is_active = 0`, records `deletion_status = pending`, marks every episode ignored, cancels queued/retry jobs, and leaves running jobs locked until their workers acknowledge cancellation. Job repair and claiming only consider active subscriptions that are not being deleted.
+Subscription deletion uses a durable two-phase lifecycle because the web app and processor can run in separate processes. The first SQLite transaction sets `subscriptions.is_active = 0`, records `deletion_status = pending`, marks every episode ignored, cancels queued/retry jobs, and leaves running jobs locked until their workers acknowledge cancellation. Job repair and claiming only consider active subscriptions that are not being deleted.
 
 After a bounded asynchronous wait, cleanup is claimed through the subscription row and runs outside the FastAPI event loop. It removes the contained podcast directory and feed file, regenerates the unified feed once, and then removes the subscription, episode, and job rows. Failures leave the inactive subscription in `deletion_status = failed`; the processor loop retries failed or interrupted cleanup idempotently. A stale `cleaning` claim can be reclaimed after five minutes.
 

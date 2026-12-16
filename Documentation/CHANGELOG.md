@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run the cloud scheduler in a dedicated thread by default. Set `PROCESSOR_IN_PROCESS=false` to restore process isolation. See the [paired trials](CLOUD_TRIALS.md).
+
 - Add an experimental self-hosted cloud audio image with provider-specific timed transcription, MP3 frame editing, AAC conversion and independent speech and analysis choices. See [configuration and rollback](CLOUD_PROTOTYPE.md).
 - Retire YouTube acquisition and remove yt-dlp, EJS and Deno from this branch. Keep historical database records.
 

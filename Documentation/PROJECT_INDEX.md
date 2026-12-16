@@ -16,7 +16,7 @@ Podcast Ad Remover downloads podcast episodes, processes them to remove ads or p
 
 ## Important Folders
 
-- `app/main.py`: application entry point and processor process startup.
+- `app/main.py`: application entry point and processor startup.
 - `app/core/`: podcast, audio, AI, RSS, search, and processing logic.
 - `app/core/subscription_settings.py`: resolves content-removal, retention and enhancement inheritance; retired workflow/guidance fields are compatibility-only.
 - `app/core/timeline.py`: versioned classification, transcript/gap boundaries and deterministic cut preferences.
@@ -108,6 +108,7 @@ Normal work integrates into `dev`, the GitHub default branch. Dev images publish
 - `Documentation/AUDIT_STATUS.md`: current assessment status and links to historical audit evidence.
 - `Documentation/DECISIONS.md`: lightweight decision log.
 - `Documentation/ROADMAP.md`: improvement candidates and future direction.
+- [Cloud trials](CLOUD_TRIALS.md) compares scheduler memory, streaming latency and paired full-episode cuts.
 - [Cloud audio investigation](CLOUD_AUDIO.md) covers measured costs, an offline MP3 frame-copy experiment and migration options. Research only.
 - `Documentation/RESOURCE_AUDIT.md`: current resource guidance and links to dated measurements; Piper removal does not remove shared transcription dependencies.
 - `Documentation/LOCAL_LLM_EVALUATION.md`: archived local-model and transcript-chunking research findings.

@@ -28,7 +28,8 @@ If an old Gemini environment variable contains comma-separated keys, only its fi
 | `DATA_DIR` | Directory for internal data (DB, temp) | `/data` |
 | `LOG_LEVEL` | Logging level | `INFO` |
 | `SESSION_SECRET_KEY` | Session signing key. Set a unique value before enabling dashboard or feed authentication. | `super-secret-session-key-change-me` |
-| `PROCESSOR_ENABLED` | Start the background feed polling and episode-processing process. Set `false` for an isolated web-only clone that must still run startup and database migrations. | `true` |
+| `PROCESSOR_IN_PROCESS` | Run the cloud scheduler on a dedicated thread in the web process. Set to `false` for separate process isolation. Ignored outside cloud mode or when scheduling is disabled. | `true` in Dockerfile.cloud, otherwise `false` |
+| `PROCESSOR_ENABLED` | Start the background feed polling and episode-processing worker. Set `false` for an isolated web-only clone that must still run startup and database migrations. | `true` |
 | `CHECK_INTERVAL_MINUTES` | How often to check for new episodes | `60` |
 | `WHISPER_MODEL` | First-startup Whisper model seed; existing database settings take precedence | `base` |
 | `HOST` | Legacy startup setting; Docker binding is controlled by its Uvicorn command | `0.0.0.0` |

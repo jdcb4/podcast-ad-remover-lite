@@ -2,6 +2,8 @@
 
 This experimental build runs the web app, SQLite, the job queue, media storage, editing and RSS on one home server. Transcription, classification and optional speech go to independently selected APIs. It uses the existing Python application. There is no new hosted service or production deployment.
 
+The cloud image runs one Uvicorn process with a supervised scheduler thread. Keep one web worker per library. Use `-e PROCESSOR_IN_PROCESS=false` to recover process isolation if playback suffers. This switch needs no database migration. See [full episode and memory trials](CLOUD_TRIALS.md).
+
 ## Try an isolated instance
 
 Run from this worktree in PowerShell with Docker Desktop running. The normal Dockerfile builds the older local-transcription path. The commands below use a fresh temporary container with no library mounts. Closing it discards its test data.
@@ -58,11 +60,11 @@ Important differences observed in the trials:
 
 ## Resource trade-offs
 
-The Linux image measured 315.4 MB of uncompressed Docker layers versus 1,337.6 MB at baseline. The running web app and idle worker used 106.9 MiB in a fresh cgroup. The two-job Gemini harness peaked at 200.1 MiB including cache under one CPU and a 256 MiB limit. That harness includes a local fixture server but excludes Uvicorn. Measure a complete busy instance with listeners before sizing a permanent installation.
+The Linux image measured 315.4 MB of uncompressed Docker layers versus 1,337.6 MB at baseline. In the first build the running web app and idle worker used 106.9 MiB in a fresh cgroup. The two-job Gemini harness peaked at 200.1 MiB including cache under one CPU and a 256 MiB limit. That harness includes a local fixture server but excludes Uvicorn. Measure a complete busy instance with listeners before sizing a permanent installation.
 
 | Candidate | Observed footprint or effect | Recommendation |
 |---|---|---|
-| Separate scheduler process | Earlier web-only measurement was about 62 MiB versus 107 MiB with the worker | Test an in-process scheduler first if idle memory matters. It trades process isolation for memory. |
+| Separate scheduler process | Paired trials averaged 103 MiB idle versus 61 MiB on a thread | Default to the thread for cloud audio. Monitor playback latency. |
 | OpenAI Python client | About 21 MiB installed, shared by several text providers | Keep for now. An httpx implementation would need to preserve structured output, errors and usage. |
 | Anthropic SDK | About 17 MiB installed, lazily imported | Optional removal if unused. |
 | Artwork processing | Pillow and native libraries about 22 MiB | Retain unless willing to lose artwork validation and watermarking. |

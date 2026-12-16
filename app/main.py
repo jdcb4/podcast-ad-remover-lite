@@ -6,7 +6,7 @@ import logging
 
 from app.core.config import is_default_session_secret, settings
 from app.infra.database import init_db
-from app.core.processor import Processor
+from app.core.processor import Processor, ProcessorThread
 
 # Configure logging
 from logging.handlers import RotatingFileHandler
@@ -63,7 +63,7 @@ async def supervise_processor(app, factory):
             delay = 5
             continue
         child.join(timeout=0)
-        logger.error('Processor exited (%s); restarting', child.exitcode)
+        logger.error('Processor stopped; restarting')
         replacement = factory()
         replacement.start()
         app.state.processor_process = replacement
@@ -130,23 +130,21 @@ async def lifespan(app: FastAPI):
         cuda_startup()
 
     if settings.PROCESSOR_ENABLED:
-        # Start background scheduler in a separate process
-        from app.core.processor import start_processor_process
-        import multiprocessing
+        if settings.PROCESSOR_IN_PROCESS and settings.CLOUD_AUDIO:
+            processor_factory = ProcessorThread
+        else:
+            from app.core.processor import start_processor_process
+            import multiprocessing
 
-        # Use spawn start method for consistency across platforms (especially Mac)
-        try:
-            multiprocessing.set_start_method('spawn', force=True)
-        except RuntimeError:
-            pass
-
-        def processor_factory():
-            return multiprocessing.Process(target=start_processor_process, name="PodcastProcessor", daemon=True)
+            def processor_factory():
+                return multiprocessing.get_context('spawn').Process(
+                    target=start_processor_process, name="PodcastProcessor", daemon=True
+                )
         p = processor_factory()
         p.start()
         app.state.processor_process = p
         app.state.processor_supervisor = asyncio.create_task(supervise_processor(app, processor_factory))
-        logger.info(f"Background processor started in separate process (PID: {p.pid})")
+        logger.info("Started background processor %s", p.name)
     else:
         logger.warning("Background processor is disabled by PROCESSOR_ENABLED=false")
     
@@ -174,8 +172,14 @@ async def lifespan(app: FastAPI):
         child = getattr(app.state, 'processor_process', None)
         if child is not None:
             logger.info("Stopping background processor...")
-            child.terminate()
-            child.join(timeout=5)
+            if isinstance(child, ProcessorThread):
+                child.request_stop()
+                await asyncio.to_thread(child.join, timeout=5)
+                if child.is_alive():
+                    logger.warning("Worker is still draining pending I/O at shutdown")
+            else:
+                child.terminate()
+                child.join(timeout=5)
             del app.state.processor_process
 
 from app.api import subscriptions
