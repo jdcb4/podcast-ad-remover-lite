@@ -42,7 +42,12 @@ jobs:
         run: npm ci
 
       - name: Run verification
-        run: npm run verify:docker
+        # The pinned Python base image is public. Ignore stale runner registry credentials.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/lite-docker
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          npm run verify:docker
 
       - name: Rehearse 2.1.1 upgrade and rollback with synthetic data
         run: python scripts/rehearse_lite.py

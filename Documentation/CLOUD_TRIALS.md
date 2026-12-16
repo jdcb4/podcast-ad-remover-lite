@@ -58,3 +58,14 @@ The 28 current-prompt outputs were rendered with the MP3 frame editor. All passe
 ### Cost for this workload
 
 Reported transcription cost was $0.061414. Both Luna passes together cost $0.069472. Total reported cost was **US$0.131**. Scaling one current-prompt pass by 335.51 / 4.972 hours gives **$4.14/month with free Gemini** or **$6.57/month with Luna Medium** including $2.43 for analysis. Excludes optional speech, funding fees, taxes and extra reprocessing. This sample averaged 21 minutes versus the library's 48 minutes. Longer context, speech density, reasoning use, routing and free quotas can change costs. See [monthly volume and alternate rates](CLOUD_AUDIO.md) for the broader model.
+
+## Long episode rehearsal
+
+Lite 27b71d9 processed a synthetic three-hour 173 MB MP3 on one CPU. Three clients made repeated 64 KiB range requests during the job. The offline fixture supplied local timed transcription results for ten slices and a synthetic analysis response. The real downloader, queue, frame editor and RSS publisher ran. Both trials published successfully.
+
+| Memory limit | HTTP 206 responses | Median ms | p95 ms | Maximum ms |
+|---|---:|---:|---:|---:|
+| 256 MiB | 484 | 15 | 57 | 2664 |
+| 512 MiB | 464 | 17 | 60 | 597 |
+
+The 512 MiB trial sampled up to 115 MiB anonymous memory and 380 MiB file cache. Total cgroup memory approached the limit in both runs. Do not infer a safe hard cap from these results. The client and fixture ran inside the container. These tests exercise local capacity, not real provider latency, quality, context limits or cost. Preserve the current memory limit at cutover and measure representative workloads before reducing it.
