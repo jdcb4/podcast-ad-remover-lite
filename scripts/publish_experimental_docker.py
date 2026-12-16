@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REPOSITORY = "jdcb4/podcast-ad-remover"
+DEFAULT_REPOSITORY = "jdcb4/podcast-ad-remover-lite"
 TAG_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 

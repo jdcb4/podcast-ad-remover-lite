@@ -57,7 +57,7 @@ def test_single_tone_switch_round_trip(client):
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg required')
 @pytest.mark.parametrize('start,middle,end', list(itertools.product((False, True), repeat=3)))
-def test_actual_audio_marks_only_removed_intervals(tmp_path, start, middle, end):
+def test_actual_audio_marks_only_removed_intervals(local_audio_backend, tmp_path, start, middle, end):
     source, output = tmp_path / 'source.wav', tmp_path / 'output.mp3'
     with wave.open(str(source), 'wb') as handle:
         handle.setparams((1, 2, 22050, 0, 'NONE', 'not compressed'))

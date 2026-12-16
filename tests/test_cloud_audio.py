@@ -129,6 +129,8 @@ def test_cloud_settings_preserve_analysis_and_voice(isolated_data_dir, monkeypat
         )
         db.commit()
     with TestClient(app) as client:
+        assert client.get("/admin/ai/cuda/status").status_code == 404
+        assert client.post("/admin/ai/cuda/setup").status_code == 404
         page = client.get("/admin/ai/transcription")
         assert (
             page.status_code == 200

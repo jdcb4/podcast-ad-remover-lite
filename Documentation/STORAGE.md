@@ -25,8 +25,7 @@ services:
 ```
 
 This is a fragment to merge into your existing Compose service, not a complete
-installation. Keep its other settings and current appdata mount. The static
-configurator can generate the complete configuration with a separate audio mount.
+installation. Keep its other settings and current appdata mount.
 Do not point media at appdata itself or the existing `/data/podcasts` tree.
 A local directory such as `/data/media` also works if you want logical separation
 without a second mount. Do not run two PAR installations against the same data.
@@ -66,7 +65,7 @@ retention and deletion remove registered media as well as local episode artifact
 
 ## New processing and outages
 
-Download, transcription and FFmpeg work stay local. Finished output is copied to a
+Downloads and editing stay local. Audio is sent for transcription. Finished output is copied to a
 temporary file on media storage, verified and renamed there before the episode
 commit. The local finished copy is then removed; if cleanup fails it is retained
 for a later verified cleanup. Original downloads are still removed after success.

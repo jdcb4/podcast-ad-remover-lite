@@ -195,7 +195,7 @@ from tests.test_processing_recovery import fixture_analysis
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg required')
 @pytest.mark.parametrize('failure', [None, 'stage', 'commit'])
-def test_pipeline_publishes_to_media_and_keeps_metadata_local(storage, tmp_path, monkeypatch, failure):
+def test_pipeline_publishes_to_media_and_keeps_metadata_local(local_audio_backend, storage, tmp_path, monkeypatch, failure):
     media.enable()
     source = tmp_path / 'fixture.mp3'
     subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=frequency=440:duration=4',str(source)],check=True,timeout=30)

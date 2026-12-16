@@ -18,8 +18,7 @@ alternatives for development reference only; these are not settings in the app.
 
 The 18 original PCM WAV files live in `app/web/static/audio/warning-tones/` and ship with the app
 under the repository's MIT license. They are 22.05 kHz mono, 16 bit. No third-party sound license,
-network download, synthesis, model or TTS engine is needed during processing. FFmpeg resamples
-and splices the existing files into its normal cutting pass.
+network download, synthesis, model or TTS engine is needed during processing. LAME converts each cue for insertion at frame boundaries.
 
 `python -m app.core.warning_tones` regenerates the bundled assets during development only.
 Commit both the generator source and resulting WAVs when changing sounds. Audio previews use those
@@ -27,4 +26,4 @@ same WAVs, with no autoplay and no JavaScript dependency.
 
 ## Migration and rollback
 
-See [V2_IMPLEMENTATION.md](V2_IMPLEMENTATION.md). Restore the matching pre-upgrade database and image for rollback; preserve `/data` and original media.
+See [deployment](Deployment.md). Restore the matching pre-upgrade database and image for rollback; preserve `/data` and original media.

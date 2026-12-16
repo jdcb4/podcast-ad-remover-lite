@@ -4,20 +4,23 @@ FROM python:3.11-slim@sha256:9534e5a8e315485d4061ed659af0fd78a284c015f9b73661b41
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# Install runtime system dependencies. FFmpeg is required for audio processing.
+# Install runtime system dependencies. LAME only converts short speech and tones.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
+    lame faad \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 # Install Python dependencies
 COPY requirements.txt requirements-build.txt constraints.txt ./
+ENV CLOUD_AUDIO=true PROCESSOR_IN_PROCESS=true
 RUN python -m pip install --no-cache-dir --upgrade -r requirements-build.txt \
     && pip install --no-cache-dir -r requirements.txt
 
 # Copy application code
-COPY . .
+COPY app ./app
+COPY scripts/container_smoke.py scripts/backup_database.py scripts/migration_dry_run.py scripts/publish_pending_feeds.py ./scripts/
+COPY package.json ./
 
 # Create data directories
 RUN mkdir -p /data/db /data/podcasts /data/feeds /data/models

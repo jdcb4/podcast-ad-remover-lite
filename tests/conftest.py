@@ -124,3 +124,14 @@ def dst_timezone():
     period.
     """
     yield from _tz_fixture("America/New_York", assert_dst_active)
+
+
+@pytest.fixture
+def local_audio_backend(monkeypatch):
+    """Exercise inherited local adapters and their synthetic Whisper/FFmpeg doubles."""
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(
+        get_supported_compute_types=lambda device, index: {"float32", "int8"}
+    ))
+    monkeypatch.setattr(settings, "CLOUD_AUDIO", False)

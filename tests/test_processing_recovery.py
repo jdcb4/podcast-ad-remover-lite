@@ -114,7 +114,7 @@ def test_storage_identity_does_not_depend_on_feed_guid(episodes):
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg required')
-async def test_pipeline_preserves_publication_on_feed_failure_and_failed_reprocess(episodes, tmp_path, monkeypatch):
+async def test_pipeline_preserves_publication_on_feed_failure_and_failed_reprocess(local_audio_backend, episodes, tmp_path, monkeypatch):
     repo, jobs = episodes
     source = tmp_path / 'fixture.mp3'
     subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=frequency=440:duration=4',str(source)], check=True, timeout=30)
@@ -173,7 +173,7 @@ async def test_pipeline_preserves_publication_on_feed_failure_and_failed_reproce
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg required')
-async def test_retry_reuses_verified_transcription_and_analysis(episodes, tmp_path, monkeypatch):
+async def test_retry_reuses_verified_transcription_and_analysis(local_audio_backend, episodes, tmp_path, monkeypatch):
     repo, jobs = episodes
     from app.core.audio import AudioProcessor
     source = tmp_path / 'source.mp3'

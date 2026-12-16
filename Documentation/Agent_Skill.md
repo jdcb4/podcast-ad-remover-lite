@@ -4,9 +4,7 @@ The portable `podcast-ad-remover` skill teaches an HTTP-capable agent to browse 
 
 ## Get it
 
-Download **PAR agent skill** from your release channel's install configurator. The Pages deployment workflow packages the skill and the exact API guide from the published revision. Dev and stable packages remain separate. This becomes available when that revision is published; a local build alone does not update Pages.
-
-From a source checkout, build the same archive:
+From a source checkout, build the archive:
 
 ```bash
 python scripts/package_agent_skill.py dist/podcast-ad-remover-skill.zip

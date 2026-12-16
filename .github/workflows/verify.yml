@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -40,4 +42,7 @@ jobs:
         run: npm ci
 
       - name: Run verification
-        run: npm run verify
+        run: npm run verify:docker
+
+      - name: Rehearse 2.1.1 upgrade and rollback with synthetic data
+        run: python scripts/rehearse_lite.py

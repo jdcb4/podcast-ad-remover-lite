@@ -8,7 +8,7 @@ web
 Self-hosting administrators and podcast listeners managing shared podcasts and personal subscriptions.
 
 ## Product Purpose
-Download podcasts and YouTube audio, transcribe locally, classify the complete episode, remove selected
+Download RSS episodes, transcribe through a selected provider, classify the complete episode, remove selected
 content and publish replacement feeds. Keep installation and routine management approachable.
 
 ## Capabilities and Constraints

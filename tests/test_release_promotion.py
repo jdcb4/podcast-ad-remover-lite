@@ -8,7 +8,7 @@ from scripts import promote_release as promotion
 
 REVISION = 'a' * 40
 DIGEST = 'sha256:' + 'b' * 64
-REPOSITORY = 'jdcb4/podcast-ad-remover'
+REPOSITORY = 'jdcb4/podcast-ad-remover-lite'
 SOURCE = REPOSITORY + '@' + DIGEST
 
 
@@ -132,13 +132,12 @@ def test_release_push_requires_source_and_never_builds(monkeypatch):
         release.main()
 
 
-def test_failed_promotion_never_dispatches_installer(monkeypatch):
-    from scripts import publish_docker as release, publish_configurator
+def test_failed_promotion_propagates(monkeypatch):
+    from scripts import publish_docker as release
     monkeypatch.setattr(release.sys, 'argv', ['publish_docker.py', '--push', '--skip-verify', '--source-image', SOURCE])
     monkeypatch.setattr(release, 'git_output', lambda *a: 'main' if a[0] == 'branch' else '' if a[0] == 'status' else REVISION)
     def fail(*args, **kwargs):
         raise SystemExit('Mismatch')
     monkeypatch.setattr(promotion, 'promote', fail)
-    monkeypatch.setattr(publish_configurator, 'dispatch', lambda *a: pytest.fail('Premature installer publication'))
     with pytest.raises(SystemExit, match='Mismatch'):
         release.main()

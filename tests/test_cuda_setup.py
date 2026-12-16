@@ -75,7 +75,7 @@ def test_requested_gpu_revalidated_with_flag_off(configured, monkeypatch):
     assert setup.ready(setup.preferences())
 
 
-def test_admin_settings_validation_and_other_page_preservation(configured):
+def test_admin_settings_validation_and_other_page_preservation(local_audio_backend, configured):
     from app.web import router as web
     app = FastAPI(); app.add_middleware(SessionMiddleware, secret_key='test-only')
     app.include_router(web.router)
@@ -100,7 +100,7 @@ def test_admin_settings_validation_and_other_page_preservation(configured):
         assert client.post('/admin/ai/cuda/setup').status_code == 401
 
 
-def test_gpu_failure_retries_cpu_once_and_quarantines(configured, monkeypatch):
+def test_gpu_failure_retries_cpu_once_and_quarantines(local_audio_backend, configured, monkeypatch):
     from app.core.ai_services import Transcriber
     from app.core import cuda_client
     assert setup.start_setup(); configured.pop()()

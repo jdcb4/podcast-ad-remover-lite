@@ -203,7 +203,7 @@ def test_ai_section_update_preserves_other_sections_and_saved_secrets(
             "/admin/ai/update",
             data={
                 "section": "ai_transcription",
-                "whisper_model": "small",
+                "stt_provider": "openai", "stt_model": "whisper-1",
                 "redirect_to": "/admin/ai/transcription",
             },
             follow_redirects=False,
@@ -212,7 +212,7 @@ def test_ai_section_update_preserves_other_sections_and_saved_secrets(
     assert response.status_code == 303
     with get_db_connection() as conn:
         row = conn.execute("SELECT * FROM app_settings WHERE id = 1").fetchone()
-    assert row["whisper_model"] == "small"
+    assert row["stt_model"] == "whisper-1"
     assert row["active_ai_provider"] == "openai"
     assert row["openai_api_key"] == "saved-openai-key"
     assert row["openai_model"] == '["gpt-test"]'

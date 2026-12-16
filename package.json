@@ -1,7 +1,7 @@
 {
-  "name": "podcast-ad-remover",
-  "version": "2.1.1",
-  "description": "Self-hosted podcast processing app that downloads episodes, removes ads with local transcription and LLM analysis, and publishes replacement RSS feeds.",
+  "name": "podcast-ad-remover-lite",
+  "version": "0.1.0",
+  "description": "Self-hosted podcast RSS with cloud transcription and local frame editing.",
   "private": true,
   "scripts": {
     "test": "npm run verify",
@@ -19,16 +19,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jdcb4/podcast-ad-remover.git"
+    "url": "git+https://github.com/jdcb4/podcast-ad-remover-lite.git"
   },
   "keywords": [],
   "author": "",
   "license": "MIT",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/jdcb4/podcast-ad-remover/issues"
+    "url": "https://github.com/jdcb4/podcast-ad-remover-lite/issues"
   },
-  "homepage": "https://github.com/jdcb4/podcast-ad-remover#readme",
+  "homepage": "https://github.com/jdcb4/podcast-ad-remover-lite#readme",
   "devDependencies": {
     "autoprefixer": "^10.4.23",
     "jsdom": "^30.0.1",

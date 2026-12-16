@@ -1,21 +1,21 @@
+name: podcast-ad-remover-lite
 services:
   app:
     build: .
-    image: jdcb4/podcast-ad-remover:local
-    restart: unless-stopped
+    image: podcast-ad-remover-lite:local
     ports:
-      - '8000:8000'
+      - "127.0.0.1:${LITE_PORT:-18177}:8000"
     volumes:
-      - ./data:/data
-      - .:/app
+      - lite-data:/data
     environment:
-      - SESSION_SECRET_KEY=${SESSION_SECRET_KEY:?Set a persistent random SESSION_SECRET_KEY in .env}
-      - BASE_URL=${BASE_URL:-http://localhost:8000}
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - CUDA_SETUP=${CUDA_SETUP:-false}
-      - COOKIE_SECURE=${COOKIE_SECURE:-false}
-      - TRUST_PROXY_HEADERS=${TRUST_PROXY_HEADERS:-false}
+      SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?Set a fresh random session secret}
+      BASE_URL: ${BASE_URL:-http://127.0.0.1:18177}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      PROCESSOR_ENABLED: ${PROCESSOR_ENABLED:-true}
+      PROCESSOR_IN_PROCESS: ${PROCESSOR_IN_PROCESS:-true}
+      ALLOW_PRIVATE_FEEDS: ${ALLOW_PRIVATE_FEEDS:-false}
+volumes:
+  lite-data:

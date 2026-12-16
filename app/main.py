@@ -73,7 +73,7 @@ async def supervise_processor(app, factory):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
-    logger.info("Starting Podcast Ad Remover...")
+    logger.info("Starting Podcast Ad Remover Lite...")
     init_db()
     logger.info(f"Database initialized at {settings.DB_PATH}")
     try:
@@ -193,7 +193,7 @@ from starlette.middleware.sessions import SessionMiddleware
 import secrets
 
 app = FastAPI(
-    title="Podcast Ad Remover",
+    title="Podcast Ad Remover Lite",
     lifespan=lifespan,
     debug=settings.ENVIRONMENT != "production",  # Disable debug in production
     docs_url="/api/docs" if settings.ENVIRONMENT != "production" else None,  # Hide docs in production

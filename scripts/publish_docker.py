@@ -19,7 +19,7 @@ except ImportError:
     from docker_build import build_image
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REPOSITORY = "jdcb4/podcast-ad-remover"
+DEFAULT_REPOSITORY = "jdcb4/podcast-ad-remover-lite"
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCTION_BRANCH = "main"
 
@@ -104,9 +104,6 @@ def main() -> int:
                 docker=executable('docker'), git=executable('git'), gh=executable('gh'), push=args.push)
     else:
         build_image(args.platform, [version_tag, latest_tag], [], False)
-    if args.push and args.repository == DEFAULT_REPOSITORY:
-        from publish_configurator import dispatch
-        dispatch('stable', git_output('rev-parse', 'HEAD'), version_tag)
     print(f"\n{'Promoted' if args.push else 'Validated promotion for' if args.source_image else 'Built locally'}: {version_tag}, {latest_tag}")
     return 0
 

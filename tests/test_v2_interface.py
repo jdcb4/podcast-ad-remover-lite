@@ -121,10 +121,11 @@ def test_setup_error_retains_values_and_ai_can_be_skipped(client):
     assert result.status_code == 400 and 'value="my-model"' in result.text
     result = client.post('/admin/setup', data={'step':2,'action':'skip'}, follow_redirects=False)
     assert result.headers['location'].endswith('step=3')
-    client.post('/admin/setup', data={'step':3,'whisper_model':'small','whisper_device':'cpu'})
+    assert 'Transcription' in client.get('/admin/setup?step=3').text
+    client.post('/admin/setup', data={'step':3})
     client.post('/admin/setup', data={'step':4,'retention':'standard'})
     client.post('/admin/setup', data={'action':'finish'})
-    assert web.get_global_settings()['whisper_model'] == 'small'
+    assert web.get_global_settings()['stt_model'] == 'openai/whisper-large-v3-turbo'
     assert web.get_global_settings()['default_retention_limit'] == 1
 
 

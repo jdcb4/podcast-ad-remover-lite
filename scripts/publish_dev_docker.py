@@ -18,7 +18,7 @@ except ImportError:
     from docker_build import build_image
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REPOSITORY = "jdcb4/podcast-ad-remover"
+DEFAULT_REPOSITORY = "jdcb4/podcast-ad-remover-lite"
 DEV_BRANCH = "dev"
 
 

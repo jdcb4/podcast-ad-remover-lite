@@ -5,7 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Podcast Ad Remover</title>
+    <title>Podcast Ad Remover Lite</title>
     <script src="/static/js/theme.js?v={{ static_asset_version('js/theme.js') }}"></script>
     <link rel="icon" type="image/png" href="/static/favicon.png">
 
@@ -21,11 +21,11 @@
 </head>
 
 <body class="bg-surface-base text-text-primary min-h-screen font-sans antialiased">
-    <div class="mobile-appbar"><button type="button" data-toggle-sidebar aria-label="Open navigation" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><a href="/">Podcast Ad Remover</a></div>
+    <div class="mobile-appbar"><button type="button" data-toggle-sidebar aria-label="Open navigation" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><a href="/">Podcast Ad Remover Lite</a></div>
     <button class="sidebar-backdrop" data-close-sidebar aria-label="Close settings navigation" hidden tabindex="-1"></button>
     <aside class="app-sidebar" aria-label="Settings and account navigation">
       <button class="sidebar-close" type="button" data-close-sidebar aria-label="Close navigation">{{ icon('close') }}</button>
-      <a class="brand" href="/">Podcast Ad Remover</a>
+      <a class="brand" href="/">Podcast Ad Remover Lite</a>
       {% if user %}<a href="/#add" class="btn-primary sidebar-primary" data-add-podcast>{{ icon('add') }}Add podcast</a>{% endif %}
       <nav class="primary-navigation"><a class="sidebar-primary" href="/?view=mine">{{ icon('podcasts') }}My Pods</a><a class="sidebar-primary" href="/?view=library">{{ icon('library') }}Library</a><a class="sidebar-primary" href="/stats">{{ icon('stats') }}Stats</a>
       {% if user and user.is_admin %}<a class="sidebar-primary" href="/admin/queue">{{ icon('tasks') }}Tasks</a><a class="sidebar-primary" href="/admin/ai/transcription">{{ icon('settings') }}Settings</a>

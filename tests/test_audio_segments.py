@@ -26,7 +26,7 @@ def test_calculate_keep_segments_keeps_whole_file_when_nothing_valid_is_removed(
     assert AudioProcessor._calculate_keep_segments(42.0, [{"start": 5, "end": 5}]) == [(0.0, 42.0)]
 
 
-def test_remove_segments_uses_calculated_keep_segments_in_filter(monkeypatch):
+def test_remove_segments_uses_calculated_keep_segments_in_filter(local_audio_backend, monkeypatch):
     captured = {}
 
     def fake_run(cmd, **kwargs):

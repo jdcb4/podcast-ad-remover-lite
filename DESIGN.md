@@ -30,8 +30,6 @@ typography:
   mobile-title:
     fontFamily: "Inter, system-ui, sans-serif"
     fontSize: "15px"
-  configurator-body:
-    fontFamily: "system-ui, sans-serif"
 rounded:
   artwork: "6px"
   navigation: "8px"
@@ -92,13 +90,11 @@ Primary and primary-deep form the existing diagonal primary-button gradient. Lin
 
 **The Theme Rule.** Use semantic surface, text and status variables for new application content; verify both themes.
 
-The standalone installation configurator deliberately has its own dark-only palette in `configurator/style.css`: canvas `#15151b`, controls `#22222d`, text `#e9e9f1` and filled actions `#8060c5`. It is an independent installation page with no app shell or theme switch. Do not silently substitute these values for app tokens. Its palette is implementation-specific rather than a new shared theme.
 
 ## Typography
 
 The application loads Inter in `base.html`; the applied body utility resolves to Inter with system-ui and sans-serif fallbacks. The base CSS also includes platform-specific fallbacks. There is no newly introduced display face. Normal body copy uses the browser/Tailwind base size; compact settings labels use the smaller label role. Settings page titles use the headline role, while phone podcast titles use mobile-title and wrap freely.
 
-The configurator intentionally uses system-ui without loading Inter. Its installation heading uses `clamp(2rem,5vw,2.9rem)`, line-height `1.15` and letter-spacing `-.04em`; this isolated heading treatment is not a shared app display token. Existing Tailwind display/fluid scale definitions are not evidence that new settings pages should use them.
 
 ## Layout
 
@@ -108,7 +104,7 @@ At 900px and below, the sidebar becomes a settings-and-account drawer; an app ba
 
 Settings rows have a 58px minimum height, 12px vertical padding and a fine bottom divider. Direct text/select controls occupy 22rem, capped at 58%; below 900px they occupy 55%. At 480px and below, those rows stack the label over a full-width control. Numeric controls and switches retain their compact inline relationship.
 
-Phone podcast rows use 48px square artwork, a flexible wrapping title and a 44px square manage action. The configurator independently caps its column at 780px and stacks fields at 520px; these breakpoints serve its installation form, not app navigation.
+Phone podcast rows use 48px square artwork, a flexible wrapping title and a 44px square manage action.
 
 **The Compact Control Rule.** Keep each setting visibly labeled, align repeated controls, and disclose advanced options instead of filling the page with helper prose.
 
@@ -157,7 +153,6 @@ Unavailable speech switches retain their saved preferences and show disabled con
 
 - Don't add a second permanent administration rail.
 - Don't introduce invented status metrics or decorative live badges.
-- Don't turn the standalone configurator palette into the app theme.
 - Don't treat legacy display utilities or overlay wrappers as new shared patterns.
 
 ## October 2026 settings refinement

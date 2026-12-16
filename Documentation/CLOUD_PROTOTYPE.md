@@ -1,19 +1,6 @@
-# Self-hosted cloud audio prototype
+# Lite providers and media processing
 
-This experimental build runs the web app, SQLite, the job queue, media storage, editing and RSS on one home server. Transcription, classification and optional speech go to independently selected APIs. It uses the existing Python application. There is no new hosted service or production deployment.
-
-The cloud image runs one Uvicorn process with a supervised scheduler thread. Keep one web worker per library. Use `-e PROCESSOR_IN_PROCESS=false` to recover process isolation if playback suffers. This switch needs no database migration. See [full episode and memory trials](CLOUD_TRIALS.md).
-
-## Try an isolated instance
-
-Run from this worktree in PowerShell with Docker Desktop running. The normal Dockerfile builds the older local-transcription path. The commands below use a fresh temporary container with no library mounts. Closing it discards its test data.
-
-```powershell
-docker build -f Dockerfile.cloud -t par-prototype:cloud .
-docker run --rm --name par-audio-preview -p 127.0.0.1:18177:8000 -e BASE_URL=http://127.0.0.1:18177 -e SESSION_SECRET_KEY=$([guid]::NewGuid().ToString()) par-prototype:cloud
-```
-
-Open [the preview](http://127.0.0.1:18177) while the container is running. Configure analysis before adding a public test RSS feed. API usage can cost money and the transcription provider receives audio, including private content if you add private feeds. No credentials are bundled.
+See [setup](../README.md) for a new library and [deployment](Deployment.md) for upgrades.
 
 | Settings page | Configuration |
 |---|---|

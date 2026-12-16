@@ -17,7 +17,7 @@ from test_processing_recovery import episodes
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('previous_retries,delay', list(enumerate((5, 10, 20, 40, 80, 180, None))))
-async def test_analysis_timeout_schedules_durable_retries_then_notifies(episodes, monkeypatch, previous_retries, delay):
+async def test_analysis_timeout_schedules_durable_retries_then_notifies(local_audio_backend, episodes, monkeypatch, previous_retries, delay):
     repo, jobs = episodes
     with get_db_connection() as conn:
         conn.execute('UPDATE episodes SET retry_count=? WHERE id=90', (previous_retries,))

@@ -9,7 +9,7 @@ from app.core.audio import AudioProcessor
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg required for real audio checks')
 @pytest.mark.parametrize('extension,codec', [('mp3', 'libmp3lame'), ('m4a', 'aac'), ('ogg', 'libopus')])
 @pytest.mark.parametrize('cuts', [[], [{'start': 1, 'end': 3}]])
-def test_real_audio_always_publishes_playable_mp3(tmp_path, extension, codec, cuts):
+def test_real_audio_always_publishes_playable_mp3(local_audio_backend, tmp_path, extension, codec, cuts):
     source, output = tmp_path / ('input.' + extension), tmp_path / 'processed.mp3'
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
                     '-c:a', codec, str(source)], check=True, capture_output=True, timeout=30)

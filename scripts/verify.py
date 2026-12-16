@@ -33,7 +33,7 @@ def main() -> int:
     parser.add_argument(
         "--docker",
         action="store_true",
-        help="Also build the Docker image locally as podcast-ad-remover:verify.",
+        help="Also build the Docker image locally as podcast-ad-remover-lite:verify.",
     )
     args = parser.parse_args()
 
@@ -45,9 +45,12 @@ def main() -> int:
 
     if args.docker:
         run(
-            [executable("docker"), "build", "-t", "podcast-ad-remover:verify", "."],
+            [executable("docker"), "build", "-t", "podcast-ad-remover-lite:verify", "."],
             "Docker image build",
         )
+
+        run(["docker", "run", "--rm", "--network", "none", "podcast-ad-remover-lite:verify",
+             "python", "scripts/container_smoke.py"], "Offline Lite smoke test")
 
     print("\nVerification completed.")
     return 0

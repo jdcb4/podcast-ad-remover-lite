@@ -17,7 +17,7 @@ from test_processing_recovery import episodes
 from test_gemini_quota import provider, error, MODEL
 
 
-def test_no_retained_segments_never_invokes_ffmpeg(monkeypatch):
+def test_no_retained_segments_never_invokes_ffmpeg(local_audio_backend, monkeypatch):
     monkeypatch.setattr(AudioProcessor, 'get_duration', lambda _: 10)
     monkeypatch.setattr(AudioProcessor, '_run_ffmpeg', lambda *a, **k: pytest.fail('FFmpeg called with no retained audio'))
     with pytest.raises(EmptyAudioResult, match='Skipped/non-episode'):
@@ -25,7 +25,7 @@ def test_no_retained_segments_never_invokes_ffmpeg(monkeypatch):
                                        warning_tones={'start': True, 'middle': True, 'end': True})
 
 
-def test_failed_source_probe_is_not_a_non_episode(monkeypatch):
+def test_failed_source_probe_is_not_a_non_episode(local_audio_backend, monkeypatch):
     monkeypatch.setattr(AudioProcessor, 'get_duration', lambda _: 0)
     with pytest.raises(ValueError, match='Source audio') as caught:
         AudioProcessor.remove_segments('source', 'output', [{'start': 0, 'end': 10}])
@@ -35,7 +35,7 @@ def test_failed_source_probe_is_not_a_non_episode(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('workflow', ['complete_timeline'])
 @pytest.mark.parametrize('previous_publication', [False, True])
-async def test_empty_removal_is_terminal_and_excluded_from_both_feeds(isolated_data_dir, monkeypatch, workflow, previous_publication):
+async def test_empty_removal_is_terminal_and_excluded_from_both_feeds(local_audio_backend, isolated_data_dir, monkeypatch, workflow, previous_publication):
     init_db()
     old_audio = Path(settings.PODCASTS_DIR) / 'show' / 'prior.mp3'
     old_audio.parent.mkdir()
@@ -94,7 +94,7 @@ def test_stale_worker_cannot_skip_replacement_job(episodes):
 
 
 @pytest.mark.asyncio
-async def test_exhausted_cascade_schedules_job_without_permanent_failure(episodes, monkeypatch):
+async def test_exhausted_cascade_schedules_job_without_permanent_failure(local_audio_backend, episodes, monkeypatch):
     repo, jobs = episodes
     claim = jobs.claim_due(1)[0]
     quota.record_error(MODEL, error(message='daily quota exceeded'))

@@ -815,6 +815,8 @@ async def admin_ai_text_analysis(request: Request):
 
 @router.get("/admin/ai/cuda/status")
 async def cuda_status(admin_user=Depends(require_admin)):
+    if runtime_settings.CLOUD_AUDIO:
+        raise HTTPException(404, "GPU status is unavailable in Lite")
     from app.core.cuda_runtime import state
     return state()
 
