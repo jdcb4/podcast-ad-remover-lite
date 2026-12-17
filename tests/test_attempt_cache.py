@@ -25,6 +25,7 @@ def test_retry_only_exposes_verified_media(tmp_path: Path, corrupt: bool) -> Non
         assert restored is None
         assert not list(current.iterdir())
     else:
+        assert restored is not None
         assert restored == current / audio.name
         assert restored.read_bytes() == b"original"
         assert read_transcript(current / "transcript.json") == {"segments": []}

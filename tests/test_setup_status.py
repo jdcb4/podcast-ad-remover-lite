@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import pytest
+
 from app.core.config import settings
 from app.infra.database import get_db_connection, init_db
 from app.web.views import get_setup_status
@@ -22,7 +26,9 @@ def set_auth_state(*, dashboard: bool, feed: bool, app_external_url: str | None 
         conn.commit()
 
 
-def test_setup_status_warns_when_https_auth_uses_insecure_cookie(isolated_data_dir, monkeypatch):
+def test_setup_status_warns_when_https_auth_uses_insecure_cookie(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     set_auth_state(dashboard=True, feed=False, app_external_url="https://podcasts.example.com")
     monkeypatch.setattr(settings, "COOKIE_SECURE", False)
@@ -44,7 +50,9 @@ def test_setup_status_warns_when_https_auth_uses_insecure_cookie(isolated_data_d
     ]
 
 
-def test_setup_status_does_not_warn_for_lan_http_auth(isolated_data_dir, monkeypatch):
+def test_setup_status_does_not_warn_for_lan_http_auth(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     set_auth_state(dashboard=True, feed=False, app_external_url="http://podcasts.local:8000")
     monkeypatch.setattr(settings, "COOKIE_SECURE", False)
@@ -63,7 +71,9 @@ def test_setup_status_does_not_warn_for_lan_http_auth(isolated_data_dir, monkeyp
     assert setup_status["security_warnings"] == []
 
 
-def test_setup_status_warns_when_session_secret_is_default(isolated_data_dir, monkeypatch):
+def test_setup_status_warns_when_session_secret_is_default(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     set_auth_state(dashboard=False, feed=False, app_external_url="http://podcasts.local:8000")
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "super-secret-session-key-change-me")

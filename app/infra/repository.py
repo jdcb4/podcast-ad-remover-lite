@@ -22,7 +22,7 @@ class EpisodeRepository:
     def __init__(self, attempt: tuple[int, str] | None = None):
         self.attempt = attempt
         self.pending_metadata = {}
-        self.transcription_seconds = None
+        self.transcription_seconds: float | None = None
 
     def record_work_directory(self, episode_id: int, directory: str) -> None:
         if self.attempt is None:

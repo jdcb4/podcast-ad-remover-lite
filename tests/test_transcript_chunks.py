@@ -26,7 +26,7 @@ def segment(start, end, text):
 
 
 @pytest.fixture
-def transcribe_chunks(tmp_path, monkeypatch):
+def transcribe_chunks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def run(chunks, duration=1300, fail_at=None):
         original = copy.deepcopy(chunks)
         paths = [tmp_path / f"chunk-{i}.wav" for i in range(len(chunks))]

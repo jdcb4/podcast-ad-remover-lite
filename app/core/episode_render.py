@@ -118,7 +118,7 @@ class EpisodeRenderer:
             return await self._speech(text, "summary.mp3", validate=True)
         return None
 
-    def _prepend(self, clips: list[str]) -> None:
+    def prepend(self, clips: list[str]) -> None:
         # Commit only a fully assembled file. A partial concat must never replace clean audio.
         candidate = self.directory / "with-intros.mp3"
         try:
@@ -148,7 +148,7 @@ class EpisodeRenderer:
             if summary:
                 clips.append(summary)
             if clips:
-                await asyncio.to_thread(self._prepend, clips)
+                await asyncio.to_thread(self.prepend, clips)
         except RateLimitError:
             raise
         except Exception as exc:

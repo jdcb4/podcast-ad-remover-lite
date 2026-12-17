@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from app.core import podcast_operations as ops
@@ -6,7 +8,7 @@ from app.infra.repository import EpisodeRepository, JobRepository
 
 
 @pytest.fixture
-def show(isolated_data_dir, monkeypatch):
+def show(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     with get_db_connection() as conn:
         sid = conn.execute(
@@ -86,7 +88,9 @@ def test_no_eligible_confirmation_with_real_error_handler(show):
 
 
 @pytest.mark.parametrize("same_url", [True, False])
-def test_feed_preview_rejections_with_real_error_handler(show, monkeypatch, same_url):
+def test_feed_preview_rejections_with_real_error_handler(
+    show, monkeypatch: pytest.MonkeyPatch, same_url
+):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -367,7 +371,7 @@ def test_api_permissions_and_batch_roundtrip(show):
     assert client.get(path + "/archive-batches", headers=headers).json()[0]["status"] == "paused"
 
 
-def test_history_pagination_and_loop(monkeypatch):
+def test_history_pagination_and_loop(monkeypatch: pytest.MonkeyPatch):
     def feed(guid, next_url=""):
         link = f'<atom:link rel="next" href="{next_url}"/>' if next_url else ""
         return f'<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Show</title>{link}<item><title>{guid}</title><guid>{guid}</guid><enclosure url="https://example.org/{guid}.mp3" type="audio/mpeg" length="1"/></item></channel></rss>'.encode()

@@ -1,8 +1,10 @@
+from pathlib import Path
+
 from app.infra.database import init_db
 from app.infra.repository import FeedTokenRepository
 
 
-def test_feed_token_validates_and_revokes(isolated_data_dir):
+def test_feed_token_validates_and_revokes(isolated_data_dir: Path):
     init_db()
     repo = FeedTokenRepository()
 
@@ -17,7 +19,7 @@ def test_feed_token_validates_and_revokes(isolated_data_dir):
     assert repo.validate(token) is False
 
 
-def test_feed_tokens_can_be_listed_and_revoked_by_id(isolated_data_dir):
+def test_feed_tokens_can_be_listed_and_revoked_by_id(isolated_data_dir: Path):
     init_db()
     repo = FeedTokenRepository()
 

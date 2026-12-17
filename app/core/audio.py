@@ -3,13 +3,11 @@ import os
 import subprocess
 from typing import Dict, List
 
+from app.core.audio_edits import EmptyAudioResult as EmptyAudioResult
+from app.core.audio_edits import calculate_keep_segments
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-
-
-class EmptyAudioResult(ValueError):
-    """Removal deliberately retained no episode audio."""
 
 
 class AudioProcessor:
@@ -53,42 +51,6 @@ class AudioProcessor:
     def _thread_args(ffmpeg_threads: int = 0) -> List[str]:
         threads = AudioProcessor._bounded_int(ffmpeg_threads, 0, 0, 64)
         return ["-threads", str(threads)] if threads > 0 else []
-
-    @staticmethod
-    def _calculate_keep_segments(
-        total_duration: float, remove_segments: List[Dict[str, float]]
-    ) -> List[tuple[float, float]]:
-        """Convert remove segments into clamped, ordered keep segments."""
-        if total_duration <= 0:
-            return []
-
-        current_time = 0.0
-        keep_segments = []
-
-        normalized_remove_segments = []
-        for segment in remove_segments:
-            try:
-                start = max(0.0, float(segment["start"]))
-                end = min(total_duration, float(segment["end"]))
-            except (KeyError, TypeError, ValueError):
-                logger.warning(f"Skipping invalid remove segment: {segment}")
-                continue
-
-            if end <= start:
-                logger.warning(f"Skipping empty remove segment: {segment}")
-                continue
-
-            normalized_remove_segments.append((start, end))
-
-        for start, end in sorted(normalized_remove_segments, key=lambda item: item[0]):
-            if start > current_time:
-                keep_segments.append((current_time, start))
-            current_time = max(current_time, end)
-
-        if current_time < total_duration:
-            keep_segments.append((current_time, total_duration))
-
-        return keep_segments
 
     @staticmethod
     def get_duration(file_path: str) -> float:
@@ -169,7 +131,7 @@ class AudioProcessor:
         total_duration = AudioProcessor.get_duration(input_path)
         if total_duration <= 0:
             raise ValueError("Source audio failed duration validation")
-        keep_segments = AudioProcessor._calculate_keep_segments(total_duration, remove_segments)
+        keep_segments = calculate_keep_segments(total_duration, remove_segments)
 
         logger.info(f"Keeping segments: {keep_segments}")
 

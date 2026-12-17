@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -8,7 +9,7 @@ from app.infra.database import init_db
 
 
 @pytest.fixture
-def worker(isolated_data_dir, monkeypatch):
+def worker(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     # Exercise real pipe/process/lock cleanup without requiring an NVIDIA device.
     real_popen = subprocess.Popen
@@ -50,14 +51,14 @@ def test_native_hang_can_be_cancelled(worker):
     assert worker.gpu_lock is None
 
 
-def test_worker_timeout_is_bounded(worker, monkeypatch):
+def test_worker_timeout_is_bounded(worker, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(client, "OPERATION_TIMEOUT", 0.1)
     with pytest.raises(client.GpuFailure, match="limit"):
         worker.request({"action": "hang"})
     assert worker.process is None
 
 
-def test_container_pid_one_is_a_valid_worker_parent(monkeypatch, capsys):
+def test_container_pid_one_is_a_valid_worker_parent(monkeypatch: pytest.MonkeyPatch, capsys):
     import io
     import json
     from types import SimpleNamespace

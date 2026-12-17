@@ -50,9 +50,9 @@ def _label(key):
 
 
 def render(request, step, draft, error=None, entered=None):
-    from app.web.views import _admin_context, templates
+    from app.web.views import admin_context, templates
 
-    context = _admin_context(request, "setup")
+    context = admin_context(request, "setup")
     effective = {**context["settings"], **draft["changes"]}
     context.update(
         step=max(1, min(5, step)),

@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import pytest
+
 from app.core.models import SubscriptionCreate
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import ApiRateLimitRepository, ApiTokenRepository, SubscriptionRepository
@@ -27,7 +31,7 @@ def create_subscription(feed_url: str, title: str, slug: str, *, owner_user_id: 
     )
 
 
-def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir):
+def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir: Path):
     init_db()
 
     with get_db_connection() as conn:
@@ -60,7 +64,7 @@ def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir):
     assert settings["ai_api_unauth_requests_per_minute"] == 10
 
 
-def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data_dir):
+def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data_dir: Path):
     init_db()
     repo = ApiTokenRepository()
 
@@ -90,7 +94,7 @@ def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data
     assert repo.validate(token) is None
 
 
-def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir):
+def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir: Path):
     init_db()
     client = make_client()
 
@@ -100,7 +104,7 @@ def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir):
     assert response.json()["detail"] == "API not enabled"
 
 
-def test_ai_api_requires_valid_token_and_scope(isolated_data_dir):
+def test_ai_api_requires_valid_token_and_scope(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     token = ApiTokenRepository().create("Reader", scopes=["read"])
@@ -118,7 +122,9 @@ def test_ai_api_requires_valid_token_and_scope(isolated_data_dir):
     assert denied.status_code == 403
 
 
-def test_ai_api_rate_limits_authenticated_tokens(isolated_data_dir, monkeypatch):
+def test_ai_api_rate_limits_authenticated_tokens(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     enable_ai_api(per_minute=1, per_day=100)
     token = ApiTokenRepository().create("Limited", scopes=["read"])
@@ -135,7 +141,9 @@ def test_ai_api_rate_limits_authenticated_tokens(isolated_data_dir, monkeypatch)
     assert second.headers["retry-after"]
 
 
-def test_ai_api_rate_limiter_recovers_after_window_changes(isolated_data_dir, monkeypatch):
+def test_ai_api_rate_limiter_recovers_after_window_changes(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     repo = ApiRateLimitRepository()
     times = iter([1000, 1001, 1061])
@@ -146,7 +154,7 @@ def test_ai_api_rate_limiter_recovers_after_window_changes(isolated_data_dir, mo
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is True
 
 
-def test_ai_api_openapi_schema_includes_v1_paths(isolated_data_dir):
+def test_ai_api_openapi_schema_includes_v1_paths(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     client = make_client()
@@ -161,8 +169,8 @@ def test_ai_api_openapi_schema_includes_v1_paths(isolated_data_dir):
 
 
 def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_duplicate(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     init_db()
     enable_ai_api()
@@ -219,7 +227,7 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
     assert [sub["feed_url"] for sub in listed.json()] == [payload["feed_url"]]
 
 
-def test_create_subscription_rejects_invalid_url(isolated_data_dir):
+def test_create_subscription_rejects_invalid_url(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     token = ApiTokenRepository().create("Writer", scopes=["write"])
@@ -235,7 +243,7 @@ def test_create_subscription_rejects_invalid_url(isolated_data_dir):
     assert response.json()["detail"] == "Only HTTP and HTTPS URLs are supported"
 
 
-def test_linked_user_token_reads_entire_library(isolated_data_dir):
+def test_linked_user_token_reads_entire_library(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     first_user_id = create_user("first")
@@ -265,7 +273,7 @@ def test_linked_user_token_reads_entire_library(isolated_data_dir):
     assert other.status_code == 200
 
 
-def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir):
+def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     first_user_id = create_user("first")
@@ -302,7 +310,9 @@ def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir)
     assert other.json()["detail"] == "Only admins and the podcast owner can change podcast settings"
 
 
-def test_linked_user_token_can_process_owned_subscription_only(isolated_data_dir, monkeypatch):
+def test_linked_user_token_can_process_owned_subscription_only(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     enable_ai_api()
     checked = []
@@ -342,7 +352,7 @@ def test_linked_user_token_can_process_owned_subscription_only(isolated_data_dir
     assert other.json()["detail"] == "Only admins and the podcast owner can manage this podcast"
 
 
-def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir):
+def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     admin_user_id = create_user("site-admin", is_admin=True)
@@ -367,7 +377,7 @@ def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir):
     assert status_response.status_code == 200
 
 
-def test_non_admin_linked_token_with_admin_scope_is_denied_system_status(isolated_data_dir):
+def test_non_admin_linked_token_with_admin_scope_is_denied_system_status(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     user_id = create_user("regular")

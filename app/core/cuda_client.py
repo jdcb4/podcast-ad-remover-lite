@@ -37,7 +37,7 @@ class GpuWorker:
         while not self.stopped.wait(1):
             try:
                 if self.process and not self.busy:
-                    from app.core.cuda_setup import preferences
+                    from app.infra.database import load_preferences as preferences
 
                     if (
                         cuda.state().get("probe_requested")

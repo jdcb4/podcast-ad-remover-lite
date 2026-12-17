@@ -13,9 +13,9 @@ router = APIRouter()
 
 @router.get("/admin/system/storage")
 async def storage_page(request: Request, user=Depends(require_admin)):
-    from app.web.views import _admin_context, templates
+    from app.web.views import admin_context, templates
 
-    context = _admin_context(request, "system")
+    context = admin_context(request, "system")
     context["storage"] = await asyncio.to_thread(storage.status)
     return templates.TemplateResponse(request=request, name="admin/storage.html", context=context)
 
@@ -32,9 +32,9 @@ async def storage_action(
     confirmed: bool = Form(False),
     user=Depends(require_admin),
 ):
-    from app.web.views import _admin_context, templates
+    from app.web.views import admin_context, templates
 
-    context = _admin_context(request, "system")
+    context = admin_context(request, "system")
     try:
         if action == "preview":
             context["preview"] = await asyncio.to_thread(storage.preview)

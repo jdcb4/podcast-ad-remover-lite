@@ -8,7 +8,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.core.artwork import effective_artwork_url
 from app.core.permissions import can_manage_subscription as _can_manage_subscription
+from app.core.processor import Processor
+from app.core.speech import speech_ready
 from app.core.time_utils import with_utc_timestamps
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.web.auth import (
     require_admin,
@@ -16,21 +19,18 @@ from app.web.auth import (
 )
 from app.web.template_filters import format_duration
 from app.web.users import _active_users
-
-logger = logging.getLogger(__name__)
-
-from app.core.processor import Processor
-from app.core.speech import speech_ready
-from app.core.utils import get_global_settings
 from app.web.views import (
-    _real_user_id,
-    _reconcile_artwork_and_feeds,
     ep_repo,
     generate_rss_links,
     get_csp_nonce,
+    real_user_id,
+    reconcile_artwork_and_feeds,
     sub_repo,
     templates,
 )
+
+logger = logging.getLogger(__name__)
+
 
 router = APIRouter()
 
@@ -94,7 +94,7 @@ async def view_subscription(request: Request, id: int):
     from app.web import auth
 
     user = auth.get_current_user(request)
-    user_id = _real_user_id(user)
+    user_id = real_user_id(user)
 
     links = generate_rss_links(request, sub, global_settings, user)
 
@@ -141,7 +141,7 @@ async def get_subscription_episodes_api(
     *,
     limit: int = 20,
     offset: int = 0,
-    search: str = None,
+    search: str | None = None,
     filter: str = "all",
     user=Depends(require_auth),
 ):
@@ -298,7 +298,7 @@ async def update_settings(
     proc = Processor()
 
     async def post_update_tasks(sub_id):
-        await asyncio.to_thread(_reconcile_artwork_and_feeds, [sub_id])
+        await asyncio.to_thread(reconcile_artwork_and_feeds, [sub_id])
         await proc.cleanup_old_episodes()
         await proc.check_feeds(sub_id)
         await proc.process_queue()

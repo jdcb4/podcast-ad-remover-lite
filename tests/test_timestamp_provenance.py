@@ -1,6 +1,8 @@
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.models import User
@@ -36,7 +38,7 @@ def seed_history(processed_at):
 
 
 def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     with monkeypatch.context() as patch:
         patch.setattr(
@@ -81,7 +83,7 @@ def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(
         )
 
 
-def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_dir):
+def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_dir: Path):
     init_db()
     # A recent value ensures the real queue/history endpoint includes this row.
     with get_db_connection() as conn:
@@ -106,7 +108,7 @@ def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_di
 
 
 def test_new_login_and_completion_atomically_replace_legacy_provenance(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
     seed_history("2026-09-01 12:00:00")

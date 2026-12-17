@@ -18,6 +18,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.core.config import settings as runtime_settings
+from app.core.speech import speech_ready
 from app.core.unified_feed import (
     DEFAULT_UNIFIED_FEED_DESCRIPTION,
     DEFAULT_UNIFIED_FEED_TITLE,
@@ -25,20 +26,19 @@ from app.core.unified_feed import (
     resolve_unified_feed_artwork_preview,
     resolve_unified_feed_settings,
 )
+from app.core.utils import get_app_base_url, get_global_settings
 from app.infra.database import get_db_connection
 from app.web.auth import get_current_user, require_admin
 from app.web.auth_utils import get_request_base_origin
+from app.web.views import (
+    _build_rss_links,
+    get_csp_nonce,
+    reconcile_artwork_and_feeds,
+    templates,
+)
 
 logger = logging.getLogger(__name__)
 
-from app.core.speech import speech_ready
-from app.core.utils import get_app_base_url, get_global_settings
-from app.web.views import (
-    _build_rss_links,
-    _reconcile_artwork_and_feeds,
-    get_csp_nonce,
-    templates,
-)
 
 router = APIRouter()
 
@@ -336,7 +336,7 @@ async def update_global_subscription_settings(
             )
         conn.commit()
 
-    background_tasks.add_task(_reconcile_artwork_and_feeds)
+    background_tasks.add_task(reconcile_artwork_and_feeds)
 
     return RedirectResponse(
         url="/admin/global-subscription-settings?success=Settings updated", status_code=303

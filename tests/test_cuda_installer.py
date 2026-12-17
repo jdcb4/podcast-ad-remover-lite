@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -12,7 +13,7 @@ from app.infra.database import init_db
 
 
 @pytest.fixture
-def installer(isolated_data_dir, monkeypatch):
+def installer(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     monkeypatch.setattr(cuda, "prerequisites", lambda: None)
     monkeypatch.setattr(cuda.shutil, "disk_usage", lambda path: SimpleNamespace(free=10 * 1024**3))
@@ -39,7 +40,7 @@ def installer(isolated_data_dir, monkeypatch):
     return manifest
 
 
-def test_verified_install_reuse_and_environment(installer, monkeypatch):
+def test_verified_install_reuse_and_environment(installer, monkeypatch: pytest.MonkeyPatch):
     cuda.install_bundle()
     assert cuda.installed()
     monkeypatch.setattr(
@@ -57,7 +58,7 @@ def test_checksum_failure_never_activates(installer):
     assert not list(cuda.root().glob("staging-*"))
 
 
-def test_disk_failure_does_not_download(installer, monkeypatch):
+def test_disk_failure_does_not_download(installer, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cuda.shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
     with pytest.raises(RuntimeError, match="6 GiB"):
         cuda.install_bundle()
@@ -75,7 +76,7 @@ def test_damaged_inventory_is_treated_as_uninstalled(installer):
     assert not cuda.installed()
 
 
-def test_archive_path_escape_is_rejected(tmp_path):
+def test_archive_path_escape_is_rejected(tmp_path: Path):
     p = tmp_path / "bad.whl"
     with zipfile.ZipFile(p, "w") as z:
         z.writestr("../outside", "bad")
@@ -84,7 +85,7 @@ def test_archive_path_escape_is_rejected(tmp_path):
     assert not (tmp_path / "outside").exists()
 
 
-def test_cpu_platform_rejected_before_driver_access(monkeypatch):
+def test_cpu_platform_rejected_before_driver_access(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cuda.platform, "machine", lambda: "aarch64")
     with pytest.raises(RuntimeError, match="x86-64"):
         cuda.prerequisites()

@@ -157,19 +157,20 @@ def make_snapshot(subscription: dict, settings: dict) -> dict:
 
 def model_settings(settings: dict) -> dict:
     """Resolve model defaults now, without creating a client or copying credentials."""
-    from app.core.ai_services import AdDetector
+    from app.core.model_defaults import MODEL_DEFAULTS
+    from app.core.provider_settings import model_selection
 
     result = {k: settings[k] for k in MODEL_SETTINGS if k in settings}
     provider = result.get("active_ai_provider") or "gemini"
     field, default = {
-        "gemini": ("ai_model_cascade", AdDetector.DEFAULT_GEMINI_MODELS),
+        "gemini": ("ai_model_cascade", MODEL_DEFAULTS["gemini"]),
         "openai": ("openai_model", ["gpt-4o"]),
         "anthropic": ("anthropic_model", ["claude-3-5-sonnet-20241022"]),
-        "openrouter": ("openrouter_model", AdDetector.DEFAULT_OPENROUTER_MODELS),
+        "openrouter": ("openrouter_model", MODEL_DEFAULTS["openrouter"]),
         "custom": ("custom_llm_model", []),
     }[provider]
     result["active_ai_provider"] = provider
-    result[field] = json.dumps(AdDetector._parse_model_setting(result.get(field), default))
+    result[field] = json.dumps(model_selection(result.get(field), default))
     result["timeline_output_mode"] = "strict"
     return result
 

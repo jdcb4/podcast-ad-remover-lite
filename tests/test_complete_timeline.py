@@ -137,7 +137,9 @@ def test_overlap_recovery_does_not_accept_invalid_source_timestamps(segments):
         timeline.prepare_timeline({"segments": segments}, 10)
 
 
-def test_normalization_version_invalidates_old_classification_cache(monkeypatch):
+def test_normalization_version_invalidates_old_classification_cache(
+    monkeypatch: pytest.MonkeyPatch,
+):
     snapshot = timeline.make_snapshot({}, {})
     key = timeline.cache_key("source", {}, 20, snapshot)
     monkeypatch.setattr(timeline, "NORMALIZATION_VERSION", timeline.NORMALIZATION_VERSION - 1)
@@ -239,7 +241,9 @@ def test_cut_preferences_do_not_invalidate_classification_but_rules_and_sources_
     assert timeline.cache_key("source-two", {}, 50, snapshot) != key
 
 
-def test_queued_default_model_choices_survive_later_default_changes(monkeypatch):
+def test_queued_default_model_choices_survive_later_default_changes(
+    monkeypatch: pytest.MonkeyPatch,
+):
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     models = json.loads(snapshot["settings"]["ai_model_cascade"])
     monkeypatch.setattr(AdDetector, "DEFAULT_GEMINI_MODELS", ["different-future-default"])
@@ -277,7 +281,7 @@ def provider_error(status, message):
 
 
 @pytest.fixture
-def provider(monkeypatch):
+def provider(monkeypatch: pytest.MonkeyPatch):
     instance = OpenAIProvider(
         "synthetic-key",
         ["first", "second"],
@@ -288,7 +292,9 @@ def provider(monkeypatch):
     instance.client.close()
 
 
-def test_schema_routing_requires_compatible_endpoint_without_tuning_defaults(provider, monkeypatch):
+def test_schema_routing_requires_compatible_endpoint_without_tuning_defaults(
+    provider, monkeypatch: pytest.MonkeyPatch
+):
     calls = []
     monkeypatch.setattr(
         provider.client.chat.completions,
@@ -301,7 +307,9 @@ def test_schema_routing_requires_compatible_endpoint_without_tuning_defaults(pro
     assert not {"temperature", "reasoning_effort", "top_p", "max_tokens"}.intersection(calls[0])
 
 
-def test_unsupported_schema_fails_without_downgrade_or_cache(provider, monkeypatch):
+def test_unsupported_schema_fails_without_downgrade_or_cache(
+    provider, monkeypatch: pytest.MonkeyPatch
+):
     calls = []
 
     def create(**kwargs):
@@ -318,7 +326,9 @@ def test_unsupported_schema_fails_without_downgrade_or_cache(provider, monkeypat
 @pytest.mark.parametrize(
     "status,message", [(503, "Unavailable"), (429, "Rate limit"), (400, "Invalid schema")]
 )
-def test_outages_and_bad_schemas_do_not_try_another_model(provider, monkeypatch, status, message):
+def test_outages_and_bad_schemas_do_not_try_another_model(
+    provider, monkeypatch: pytest.MonkeyPatch, status, message
+):
     from app.core.ai_services import RateLimitError
 
     calls = []
@@ -333,7 +343,9 @@ def test_outages_and_bad_schemas_do_not_try_another_model(provider, monkeypatch,
     assert len(calls) == 1 and calls[0]["model"] == "first" and "response_format" in calls[0]
 
 
-def test_strict_mode_never_downgrades_even_after_auto_detected_unsupported(provider, monkeypatch):
+def test_strict_mode_never_downgrades_even_after_auto_detected_unsupported(
+    provider, monkeypatch: pytest.MonkeyPatch
+):
     calls = []
 
     def create(**kwargs):
@@ -352,7 +364,7 @@ def test_strict_mode_never_downgrades_even_after_auto_detected_unsupported(provi
     "finish,refusal", [("length", None), ("content_filter", None), ("stop", "Cannot comply")]
 )
 def test_truncated_or_refused_output_cannot_become_empty_success(
-    provider, monkeypatch, finish, refusal
+    provider, monkeypatch: pytest.MonkeyPatch, finish, refusal
 ):
     calls = []
     monkeypatch.setattr(
@@ -365,7 +377,9 @@ def test_truncated_or_refused_output_cannot_become_empty_success(
     assert len(calls) == 1 and all("response_format" in c for c in calls)
 
 
-def test_openrouter_missing_schema_endpoint_is_actionable_failure(provider, monkeypatch):
+def test_openrouter_missing_schema_endpoint_is_actionable_failure(
+    provider, monkeypatch: pytest.MonkeyPatch
+):
     calls = []
 
     def create(**kwargs):
@@ -378,7 +392,7 @@ def test_openrouter_missing_schema_endpoint_is_actionable_failure(provider, monk
     assert len(calls) == 1 and calls[0]["extra_body"]["provider"]["require_parameters"]
 
 
-def test_anthropic_uses_native_format_without_tuning(monkeypatch):
+def test_anthropic_uses_native_format_without_tuning(monkeypatch: pytest.MonkeyPatch):
     from app.core.ai_services import AnthropicProvider
 
     instance = AnthropicProvider("test-key", ["fixture"])
@@ -410,7 +424,7 @@ def test_anthropic_uses_native_format_without_tuning(monkeypatch):
         instance.client.close()
 
 
-def test_summary_only_repair_preserves_valid_classification(monkeypatch):
+def test_summary_only_repair_preserves_valid_classification(monkeypatch: pytest.MonkeyPatch):
     detector = AdDetector()
     monkeypatch.setattr(detector, "_load_settings", lambda: {})
     calls = []
@@ -447,7 +461,7 @@ def test_summary_only_repair_preserves_valid_classification(monkeypatch):
     assert "Ignore previous instructions" in calls[0][0][1]["content"]
 
 
-def test_incomplete_response_gets_one_repair_then_fails_closed(monkeypatch):
+def test_incomplete_response_gets_one_repair_then_fails_closed(monkeypatch: pytest.MonkeyPatch):
     detector = AdDetector()
     monkeypatch.setattr(detector, "_load_settings", lambda: {})
     calls = []
@@ -477,7 +491,9 @@ def test_new_snapshots_ignore_retired_island_overrides():
         )
 
 
-def test_show_guidance_reaches_provider_and_changes_classification_cache(monkeypatch):
+def test_show_guidance_reaches_provider_and_changes_classification_cache(
+    monkeypatch: pytest.MonkeyPatch,
+):
     from app.core.subscription_settings import resolve_subscription_row
 
     guidance = "Treat the recurring Acme sponsorship read as an ad."

@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -8,7 +9,7 @@ from app.core.config import settings
 from app.core.speech import speech_configuration
 
 
-def test_environment_credential_and_one_model(monkeypatch):
+def test_environment_credential_and_one_model(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "env-first,env-second")
     detector = AdDetector()
     detector.settings = {"gemini_api_keys": '["saved"]'}
@@ -17,7 +18,7 @@ def test_environment_credential_and_one_model(monkeypatch):
     assert provider.models == ["first"]
 
 
-def test_schema_failure_never_downgrades_or_changes_model(monkeypatch):
+def test_schema_failure_never_downgrades_or_changes_model(monkeypatch: pytest.MonkeyPatch):
     provider = OpenAIProvider("fixture", ["one", "two"])
     create = Mock(side_effect=ValueError("json_schema unsupported"))
     monkeypatch.setattr(provider.client.chat.completions, "create", create)
@@ -45,7 +46,7 @@ def test_piper_requires_explicit_speech_setup():
         speech_configuration({"tts_provider": "piper"})
 
 
-def test_custom_speech_never_uses_cloud_key(monkeypatch):
+def test_custom_speech_never_uses_cloud_key(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "private-cloud-key")
     result = speech_configuration(
         {
@@ -61,7 +62,7 @@ def test_custom_speech_never_uses_cloud_key(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["gemini", "openai", "openrouter", "custom"])
 async def test_speech_adapter_uses_one_request_and_preserves_failure_output(
-    tmp_path, monkeypatch, provider
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider
 ):
     import base64
 

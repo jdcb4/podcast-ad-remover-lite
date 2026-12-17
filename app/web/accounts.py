@@ -8,15 +8,15 @@ from app.core.notifications import (
     send_notification,
 )
 from app.core.time_utils import now_utc
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.web.auth import SESSION_USER_KEY, log_login_attempt, require_auth
 from app.web.auth_utils import get_client_ip, hash_password, verify_password
 from app.web.rate_limiter import check_rate_limit, login_rate_limiter
+from app.web.views import _build_rss_links, get_csp_nonce, real_user_id, templates
 
 logger = logging.getLogger(__name__)
 
-from app.core.utils import get_global_settings
-from app.web.views import _build_rss_links, _real_user_id, get_csp_nonce, templates
 
 router = APIRouter()
 
@@ -25,7 +25,7 @@ router = APIRouter()
 async def account_feed(request: Request, view: str = "mine", user=Depends(require_auth)):
     if view not in {"mine", "library"}:
         raise HTTPException(422, "Unknown collection")
-    user_id = _real_user_id(user)
+    user_id = real_user_id(user)
     path = (
         f"/feed/users/{user_id}/unified.xml" if view == "mine" and user_id else "/feed/unified.xml"
     )

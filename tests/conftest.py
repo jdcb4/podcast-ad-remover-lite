@@ -2,6 +2,7 @@ import calendar
 import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -42,7 +43,7 @@ def auth_header(token: str) -> dict[str, str]:
 
 
 @pytest.fixture()
-def isolated_data_dir(tmp_path):
+def isolated_data_dir(tmp_path: Path):
     original_data_dir = settings.DATA_DIR
     settings.DATA_DIR = str(tmp_path)
     os.makedirs(os.path.dirname(settings.DB_PATH), exist_ok=True)
@@ -126,7 +127,7 @@ def dst_timezone():
 
 
 @pytest.fixture
-def local_audio_backend(monkeypatch):
+def local_audio_backend(monkeypatch: pytest.MonkeyPatch):
     """Exercise inherited local adapters and their synthetic Whisper/FFmpeg doubles."""
     import sys
     from types import SimpleNamespace

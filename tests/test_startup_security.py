@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from app.core.config import DEFAULT_SESSION_SECRET_KEY, settings
@@ -14,7 +16,9 @@ def set_auth_flags(*, dashboard: bool = False, feed: bool = False) -> None:
         conn.commit()
 
 
-def test_default_session_secret_is_allowed_when_auth_is_off(isolated_data_dir, monkeypatch):
+def test_default_session_secret_is_allowed_when_auth_is_off(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     from app.main import validate_startup_security_settings
 
@@ -32,8 +36,8 @@ def test_default_session_secret_is_allowed_when_auth_is_off(isolated_data_dir, m
     ],
 )
 def test_default_session_secret_fails_closed_when_auth_is_enabled(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     dashboard,
     feed,
 ):
@@ -47,7 +51,9 @@ def test_default_session_secret_fails_closed_when_auth_is_enabled(
         validate_startup_security_settings()
 
 
-def test_custom_session_secret_allows_auth(isolated_data_dir, monkeypatch):
+def test_custom_session_secret_allows_auth(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     from app.main import validate_startup_security_settings
 
@@ -59,7 +65,7 @@ def test_custom_session_secret_allows_auth(isolated_data_dir, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_system_settings_refuse_auth_with_default_session_secret(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", DEFAULT_SESSION_SECRET_KEY)
@@ -88,7 +94,9 @@ async def test_system_settings_refuse_auth_with_default_session_secret(
 
 
 @pytest.mark.asyncio
-async def test_setup_admin_refuses_auth_with_default_session_secret(isolated_data_dir, monkeypatch):
+async def test_setup_admin_refuses_auth_with_default_session_secret(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", DEFAULT_SESSION_SECRET_KEY)
 
@@ -114,7 +122,7 @@ async def test_setup_admin_refuses_auth_with_default_session_secret(isolated_dat
 
 @pytest.mark.asyncio
 async def test_system_settings_refuse_standalone_feed_auth_without_credentials(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "test-secret-that-is-not-the-default")
@@ -149,7 +157,7 @@ async def test_system_settings_refuse_standalone_feed_auth_without_credentials(
 @pytest.mark.parametrize(
     "secret", ["", " ", "replace-with-a-long-random-secret", "change-me", "changeme"]
 )
-def test_documented_placeholders_are_rejected(monkeypatch, secret):
+def test_documented_placeholders_are_rejected(monkeypatch: pytest.MonkeyPatch, secret):
     from app.core.config import is_default_session_secret, settings
 
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", secret)

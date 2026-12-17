@@ -9,7 +9,7 @@ def provider_configuration_error(runtime: dict) -> str | None:
     if provider not in MODEL_FIELDS:
         return "Choose a supported AI provider."
     if provider == "custom":
-        from app.core.ai_services import normalize_openai_base_url
+        from app.core.provider_settings import normalize_openai_base_url
 
         try:
             normalize_openai_base_url(runtime.get("custom_llm_base_url"))

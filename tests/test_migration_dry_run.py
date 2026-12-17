@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 from scripts.migration_dry_run import run_migration_dry_run
 
@@ -60,7 +61,7 @@ def table_names(db_path):
         }
 
 
-def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path):
+def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path: Path):
     source_db = tmp_path / "source" / "podcasts.db"
     dry_run_data = tmp_path / "dry-run-data"
     create_legacy_database(source_db)

@@ -3,6 +3,7 @@
 import asyncio
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,7 +25,7 @@ def wait_for(predicate):
 
 
 @pytest.fixture
-def cloud_worker(isolated_data_dir, monkeypatch):
+def cloud_worker(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", True)
     monkeypatch.setattr(settings, "PROCESSOR_IN_PROCESS", True)
     monkeypatch.setattr(settings, "CLOUD_AUDIO", True)
@@ -49,7 +50,7 @@ def test_thread_lifecycle_and_restart(cloud_worker):
         assert not hasattr(app.state, "processor_supervisor")
 
 
-def test_shutdown_releases_claim_and_does_not_refill(cloud_worker, monkeypatch):
+def test_shutdown_releases_claim_and_does_not_refill(cloud_worker, monkeypatch: pytest.MonkeyPatch):
     with get_db_connection() as db:
         db.execute(
             "INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(10,'https://example.com/rss','Test','test')"
@@ -98,7 +99,7 @@ def test_shutdown_releases_claim_and_does_not_refill(cloud_worker, monkeypatch):
     assert len(jobs.claim_due(2)) == 2
 
 
-def test_stop_before_thread_initializes(cloud_worker, monkeypatch):
+def test_stop_before_thread_initializes(cloud_worker, monkeypatch: pytest.MonkeyPatch):
     started = threading.Event()
 
     async def observe_start(self):

@@ -4,6 +4,8 @@
   "description": "Self-hosted podcast RSS with cloud transcription and local frame editing.",
   "private": true,
   "scripts": {
+    "quality": "python scripts/quality.py",
+    "quality:prune": "python scripts/quality.py --prune",
     "test": "npm run verify",
     "build:css": "tailwindcss -i ./app/web/static/css/input.css -o ./app/web/static/css/output.css --minify",
     "watch:css": "tailwindcss -i ./app/web/static/css/input.css -o ./app/web/static/css/output.css --watch",

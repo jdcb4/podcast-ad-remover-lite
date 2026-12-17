@@ -18,7 +18,7 @@ from app.web.auth import require_admin, require_auth
 
 
 @pytest.fixture
-def sample(isolated_data_dir):
+def sample(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         users = [
@@ -94,7 +94,7 @@ def test_pause_blocks_claims_and_cleanup_but_manual_delete_works(sample):
     assert "Processing paused" in page
 
 
-def test_pause_discovery_and_bulk_permissions(sample, monkeypatch):
+def test_pause_discovery_and_bulk_permissions(sample, monkeypatch: pytest.MonkeyPatch):
     client, app, users, shows, episodes = sample
     monkeypatch.setattr(Processor, "__init__", lambda self: None)
     processor = Processor()
@@ -201,7 +201,7 @@ def test_completion_is_recorded_while_running_episode_finishes_during_pause(samp
     assert not repo.request_deletion(eid, automatic=True)
 
 
-def test_migration_import_backup_and_idempotency(sample, isolated_data_dir):
+def test_migration_import_backup_and_idempotency(sample, isolated_data_dir: Path):
     client, app, users, shows, episodes = sample
     with get_db_connection() as conn:
         conn.execute("DROP TABLE processing_history_users")
@@ -277,6 +277,10 @@ def test_personal_basic_auth_and_regular_user_admin_controls(sample):
         == 401
     )
     assert client.get(personal + "?auth=" + credentials).status_code == 200
+    assert client.get(personal + "?auth=malformed").status_code == 401
+    # A malformed Basic header must not silently fall back to the query string.
+    bad_header = {"Authorization": "Basic malformed"}
+    assert client.get(personal + "?auth=" + credentials, headers=bad_header).status_code == 401
     # Admin page protection belongs to the production auth middleware.
     from app.web.auth import auth_middleware
 

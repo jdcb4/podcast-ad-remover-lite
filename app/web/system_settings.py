@@ -8,23 +8,23 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.core.config import is_default_session_secret
 from app.core.config import settings as runtime_settings
 from app.core.url_utils import validate_http_url
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.infra.repository import ApiTokenRepository
 from app.web.auth import get_current_user, require_admin
 from app.web.auth_utils import generate_secure_password, hash_password
 from app.web.users import _active_users
-
-logger = logging.getLogger(__name__)
-
-from app.core.utils import get_global_settings
 from app.web.views import (
-    _safe_local_redirect,
     api_token_repo,
     get_csp_nonce,
     get_pending_requests_count,
     get_setup_status,
+    safe_local_redirect,
     templates,
 )
+
+logger = logging.getLogger(__name__)
+
 
 router = APIRouter()
 
@@ -155,7 +155,7 @@ def _regenerate_feeds(app_external_url: str | None) -> None:
 
 
 def _settings_error(redirect_to: str | None, message: str) -> RedirectResponse:
-    url = _safe_local_redirect(redirect_to, "/admin/system")
+    url = safe_local_redirect(redirect_to, "/admin/system")
     separator = "&" if "?" in url else "?"
     return RedirectResponse(
         url=f"{url}{separator}error={message}", status_code=status.HTTP_303_SEE_OTHER
@@ -193,6 +193,11 @@ _SYSTEM_UPDATE = """
         updated_at = CURRENT_TIMESTAMP
     WHERE id = 1
 """
+
+
+def _bounded(value: int | None, maximum: int, default: int) -> int:
+    """Thread counts accept zero (automatic). Request quotas require at least one."""
+    return max(0 if default == 0 else 1, min(maximum, value or default))
 
 
 @router.post("/admin/system/update")
@@ -291,18 +296,6 @@ async def update_system_settings(
         next_whitelist_mode = 0
 
         # Update settings
-        whisper_cpu_threads = max(0, min(64, whisper_cpu_threads or 0))
-        ffmpeg_threads = max(0, min(64, ffmpeg_threads or 0))
-        ai_api_default_requests_per_minute = max(
-            1, min(10000, ai_api_default_requests_per_minute or 60)
-        )
-        ai_api_default_requests_per_day = max(
-            1, min(1000000, ai_api_default_requests_per_day or 1000)
-        )
-        ai_api_unauth_requests_per_minute = max(
-            1, min(1000, ai_api_unauth_requests_per_minute or 10)
-        )
-
         conn.execute(
             _SYSTEM_UPDATE,
             (
@@ -310,14 +303,14 @@ async def update_system_settings(
                 download_max_redirects,
                 retention_days,
                 check_interval_minutes,
-                whisper_cpu_threads,
-                ffmpeg_threads,
+                _bounded(whisper_cpu_threads, 64, 0),
+                _bounded(ffmpeg_threads, 64, 0),
                 1 if unload_whisper_after_job else 0,
                 int(processing_paused),
                 1 if ai_api_enabled else 0,
-                ai_api_default_requests_per_minute,
-                ai_api_default_requests_per_day,
-                ai_api_unauth_requests_per_minute,
+                _bounded(ai_api_default_requests_per_minute, 10000, 60),
+                _bounded(ai_api_default_requests_per_day, 1000000, 1000),
+                _bounded(ai_api_unauth_requests_per_minute, 1000, 10),
                 app_external_url,
                 1 if auth_enabled else 0,
                 ip_allowlist,
@@ -333,7 +326,7 @@ async def update_system_settings(
         conn.commit()
     if url_changed:
         await asyncio.to_thread(_regenerate_feeds, app_external_url)
-    url = _safe_local_redirect(redirect_to, "/admin/system?success=System+settings+updated")
+    url = safe_local_redirect(redirect_to, "/admin/system?success=System+settings+updated")
     return RedirectResponse(url=url, status_code=status.HTTP_303_SEE_OTHER)
 
 

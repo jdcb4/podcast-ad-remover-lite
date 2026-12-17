@@ -1,10 +1,13 @@
 import subprocess
 
+import pytest
+
 from app.core.audio import AudioProcessor
+from app.core.audio_edits import calculate_keep_segments
 
 
 def test_calculate_keep_segments_sorts_clamps_and_merges_remove_segments():
-    keep_segments = AudioProcessor._calculate_keep_segments(
+    keep_segments = calculate_keep_segments(
         100.0,
         [
             {"start": 20, "end": 30},
@@ -22,11 +25,13 @@ def test_calculate_keep_segments_sorts_clamps_and_merges_remove_segments():
 
 
 def test_calculate_keep_segments_keeps_whole_file_when_nothing_valid_is_removed():
-    assert AudioProcessor._calculate_keep_segments(42.0, []) == [(0.0, 42.0)]
-    assert AudioProcessor._calculate_keep_segments(42.0, [{"start": 5, "end": 5}]) == [(0.0, 42.0)]
+    assert calculate_keep_segments(42.0, []) == [(0.0, 42.0)]
+    assert calculate_keep_segments(42.0, [{"start": 5, "end": 5}]) == [(0.0, 42.0)]
 
 
-def test_remove_segments_uses_calculated_keep_segments_in_filter(local_audio_backend, monkeypatch):
+def test_remove_segments_uses_calculated_keep_segments_in_filter(
+    local_audio_backend, monkeypatch: pytest.MonkeyPatch
+):
     captured = {}
 
     def fake_run(cmd, **kwargs):
@@ -59,7 +64,7 @@ def test_remove_segments_uses_calculated_keep_segments_in_filter(local_audio_bac
     assert captured["kwargs"]["timeout"] == 7200
 
 
-def test_ffmpeg_timeout_is_reported(monkeypatch):
+def test_ffmpeg_timeout_is_reported(monkeypatch: pytest.MonkeyPatch):
     def fake_run(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], stderr="still running")
 

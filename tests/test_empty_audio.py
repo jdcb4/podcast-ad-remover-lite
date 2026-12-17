@@ -22,7 +22,9 @@ from app.infra.repository import (
 )
 
 
-def test_no_retained_segments_never_invokes_ffmpeg(local_audio_backend, monkeypatch):
+def test_no_retained_segments_never_invokes_ffmpeg(
+    local_audio_backend, monkeypatch: pytest.MonkeyPatch
+):
     monkeypatch.setattr(AudioProcessor, "get_duration", lambda _: 10)
     monkeypatch.setattr(
         AudioProcessor,
@@ -38,7 +40,9 @@ def test_no_retained_segments_never_invokes_ffmpeg(local_audio_backend, monkeypa
         )
 
 
-def test_failed_source_probe_is_not_a_non_episode(local_audio_backend, monkeypatch):
+def test_failed_source_probe_is_not_a_non_episode(
+    local_audio_backend, monkeypatch: pytest.MonkeyPatch
+):
     monkeypatch.setattr(AudioProcessor, "get_duration", lambda _: 0)
     with pytest.raises(ValueError, match="Source audio") as caught:
         AudioProcessor.remove_segments("source", "output", [{"start": 0, "end": 10}])
@@ -49,7 +53,11 @@ def test_failed_source_probe_is_not_a_non_episode(local_audio_backend, monkeypat
 @pytest.mark.parametrize("workflow", ["complete_timeline"])
 @pytest.mark.parametrize("previous_publication", [False, True])
 async def test_empty_removal_is_terminal_and_excluded_from_both_feeds(
-    local_audio_backend, isolated_data_dir, monkeypatch, workflow, previous_publication
+    local_audio_backend,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workflow,
+    previous_publication,
 ):
     init_db()
     old_audio = Path(settings.PODCASTS_DIR) / "show" / "prior.mp3"
@@ -143,7 +151,7 @@ def test_stale_worker_cannot_skip_replacement_job(episodes):
 
 @pytest.mark.asyncio
 async def test_exhausted_cascade_schedules_job_without_permanent_failure(
-    local_audio_backend, episodes, monkeypatch
+    local_audio_backend, episodes, monkeypatch: pytest.MonkeyPatch
 ):
     repo, jobs = episodes
     claim = jobs.claim_due(1)[0]

@@ -1,14 +1,14 @@
 import re
 from pathlib import Path
 
-from app.web.template_filters import simple_markdown
+from app.web.template_filters import clean_description, simple_markdown
 
 
 def test_router_registers_standalone_template_filters():
-    router_source = Path("app/web/views.py").read_text(encoding="utf-8")
+    from app.web.views import templates
 
-    assert "templates.env.filters['simple_markdown'] = safe_simple_markdown" in router_source
-    assert "templates.env.filters['clean_description'] = safe_clean_description" in router_source
+    assert templates.env.filters["simple_markdown"] is simple_markdown
+    assert templates.env.filters["clean_description"] is clean_description
 
 
 def test_simple_markdown_escapes_html_before_safe_rendering():
@@ -170,10 +170,10 @@ def test_utc_isoformat_returns_plain_attribute_string():
 
 
 def test_router_registers_local_time_filters():
-    router_source = Path("app/web/views.py").read_text(encoding="utf-8")
+    from app.web.views import templates
 
-    assert "templates.env.filters['local_time'] = local_time" in router_source
-    assert "templates.env.filters['utc_isoformat'] = utc_isoformat" in router_source
+    assert templates.env.filters["local_time"] is local_time
+    assert templates.env.filters["utc_isoformat"] is utc_isoformat
 
 
 import jinja2

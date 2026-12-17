@@ -51,7 +51,7 @@ def _create_user(conn, username, is_admin=False):
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir):
+async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -96,7 +96,9 @@ async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir):
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(isolated_data_dir):
+async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(
+    isolated_data_dir: Path,
+):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -136,7 +138,7 @@ async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(
 
 
 @pytest.mark.asyncio
-async def test_bulk_owner_assignment_is_admin_only_and_adds_membership(isolated_data_dir):
+async def test_bulk_owner_assignment_is_admin_only_and_adds_membership(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -172,7 +174,9 @@ def test_dashboard_contains_compact_table_and_bulk_editor():
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(isolated_data_dir):
+async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(
+    isolated_data_dir: Path,
+):
     init_db()
     repo = SubscriptionRepository()
     sub = repo.create(
@@ -196,7 +200,7 @@ async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(isol
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir):
+async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
     first = repo.create(

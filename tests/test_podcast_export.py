@@ -110,7 +110,7 @@ def test_export_requires_authentication(populated_client):
     )
 
 
-def test_ingestion_url_only_in_owner_management(populated_client, monkeypatch):
+def test_ingestion_url_only_in_owner_management(populated_client, monkeypatch: pytest.MonkeyPatch):
     from app.web import auth
 
     with get_db_connection() as conn:

@@ -109,7 +109,9 @@ document.addEventListener('DOMContentLoaded', () => {
     pageRequest?.abort();
     ++pageSequence;
     currentSearchTerm = input.value.trim();
-    searchDebounceTimer = setTimeout(() => fetchEpisodePage(true), 300);
+    searchDebounceTimer = setTimeout(() => {
+      fetchEpisodePage(true).catch(() => console.error('Episode search failed'));
+    }, 300);
   });
 });
 
@@ -246,6 +248,12 @@ function toggleDescription(id) {
   }
 }
 
+/**
+ * @param {number | string} id
+ * @param {string} url
+ * @param {string} message
+ * @param {string} confirmation
+ */
 async function episodeAction(id, url, message, confirmation, method = 'POST', danger = false) {
   if (!(await appConfirm(confirmation, { danger }))) return;
   const card = document.getElementById(`card-${id}`);
@@ -260,6 +268,7 @@ async function episodeAction(id, url, message, confirmation, method = 'POST', da
     card?.setAttribute('aria-busy', 'false');
   }
 }
+/** @param {number | string} id */
 function deleteEpisode(id) {
   return episodeAction(
     id,
@@ -270,6 +279,7 @@ function deleteEpisode(id) {
     true,
   );
 }
+/** @param {number | string} id */
 function downloadEpisode(id) {
   return episodeAction(
     id,
@@ -339,6 +349,7 @@ async function checkNow(id) {
     appToast(error.message, { type: 'error' });
   }
 }
+/** @param {number | string} id */
 function processEpisode(id, skipTranscription) {
   return episodeAction(
     id,
@@ -347,6 +358,7 @@ function processEpisode(id, skipTranscription) {
     'Reprocess using the current settings?',
   );
 }
+/** @param {number | string} id */
 function cancelEpisode(id) {
   return episodeAction(
     id,
@@ -389,7 +401,7 @@ if (episodePage.hasProcessing) {
       if (timeLeft <= 0) {
         localStorage.setItem('episodes-refresh-enabled', toggle.checked);
         localStorage.setItem('episodes-refresh-interval', intervalInput.value);
-        fetchEpisodePage(true);
+        fetchEpisodePage(true).catch(() => console.error('episodes: fetchEpisodePage failed'));
         timeLeft = Number(intervalInput.value) || 30;
       } else {
         countdownDisplay.textContent = timeLeft + 's';
@@ -482,7 +494,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 document.addEventListener('DOMContentLoaded', () => {
   const sheet = document.getElementById('action-sheet');
-  if (currentFilter !== 'all') filterEpisodes(currentFilter);
+  if (currentFilter !== 'all')
+    filterEpisodes(currentFilter).catch(() => console.error('episodes: filterEpisodes failed'));
   sheet?.addEventListener('cancel', (event) => {
     event.preventDefault();
     closeActionSheet();

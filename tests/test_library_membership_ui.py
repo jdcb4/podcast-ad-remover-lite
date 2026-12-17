@@ -33,7 +33,9 @@ class FakeLibraryRepository:
 
 
 @pytest.mark.asyncio
-async def test_library_membership_can_return_json_without_navigation(monkeypatch):
+async def test_library_membership_can_return_json_without_navigation(
+    monkeypatch: pytest.MonkeyPatch,
+):
     repository = FakeLibraryRepository()
     monkeypatch.setattr(web_router, "sub_repo", repository)
     request = SimpleNamespace(headers={"accept": "application/json"})
@@ -60,7 +62,7 @@ async def test_library_membership_can_return_json_without_navigation(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_library_membership_keeps_redirect_fallback(monkeypatch):
+async def test_library_membership_keeps_redirect_fallback(monkeypatch: pytest.MonkeyPatch):
     repository = FakeLibraryRepository(initially_member=True)
     monkeypatch.setattr(web_router, "sub_repo", repository)
     request = SimpleNamespace(headers={"accept": "text/html"})

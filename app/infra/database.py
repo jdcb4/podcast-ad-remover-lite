@@ -614,3 +614,8 @@ def get_db_connection():
         yield conn
     finally:
         conn.close()
+
+
+def load_preferences() -> dict[str, object]:
+    with get_db_connection() as conn:
+        return dict(conn.execute("SELECT * FROM app_settings WHERE id=1").fetchone())

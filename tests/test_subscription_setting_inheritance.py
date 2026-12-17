@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from app.core.models import SubscriptionCreate
 from app.core.subscription_settings import resolve_subscription_row
 from app.infra.database import get_db_connection, init_db
@@ -59,7 +61,9 @@ def test_resolver_uses_four_group_flags_without_overwriting_stored_values():
     assert resolved["setting_overrides"]["append_summary"] == 1
 
 
-def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(isolated_data_dir):
+def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(
+    isolated_data_dir: Path,
+):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -117,7 +121,7 @@ def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(isol
 
 
 def test_settings_form_displays_effective_inherited_values_and_keeps_overrides_reversible(
-    isolated_data_dir,
+    isolated_data_dir: Path,
 ):
     from html.parser import HTMLParser
 

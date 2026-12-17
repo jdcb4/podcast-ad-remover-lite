@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,7 +11,7 @@ from app.infra.repository import SubscriptionRepository
 
 
 @pytest.fixture
-def mock_processor(isolated_data_dir):
+def mock_processor(isolated_data_dir: Path):
     """Fixture to provide a Processor instance with mocked external dependencies."""
     init_db()
     with (
@@ -152,7 +153,7 @@ def test_check_feeds_with_zero_limit_skips_initial_downloads(mock_feed_manager, 
 def test_check_feeds_uses_current_global_limit_for_inheriting_subscription(
     mock_feed_manager,
     mock_processor,
-    isolated_data_dir,
+    isolated_data_dir: Path,
 ):
     init_db()
     repository = SubscriptionRepository()

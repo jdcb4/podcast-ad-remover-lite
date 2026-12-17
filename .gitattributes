@@ -1,0 +1,7 @@
+*.ts text eol=lf
+quality-debt.txt text eol=lf
+app/web/static/css/output.css text eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf

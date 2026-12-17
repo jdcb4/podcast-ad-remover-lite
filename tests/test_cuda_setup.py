@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +13,7 @@ from app.infra.database import get_db_connection, init_db
 
 
 @pytest.fixture
-def configured(isolated_data_dir, monkeypatch):
+def configured(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     tasks = []
 
@@ -39,14 +40,14 @@ def configured(isolated_data_dir, monkeypatch):
     return tasks
 
 
-def test_cpu_startup_never_downloads(configured, monkeypatch):
+def test_cpu_startup_never_downloads(configured, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "CUDA_SETUP", False)
     setup.startup()
     assert not configured
     assert setup.preferences()["whisper_device"] == "cpu"
 
 
-def test_bootstrap_success_and_manual_cpu_precedence(configured, monkeypatch):
+def test_bootstrap_success_and_manual_cpu_precedence(configured, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "CUDA_SETUP", True)
     setup.startup()
     configured.pop()()
@@ -73,7 +74,9 @@ def test_newer_manual_choice_wins_setup_race(configured):
     assert setup.preferences()["whisper_model"] == "small"
 
 
-def test_failed_setup_preserves_preferences_and_retry_unlocks(configured, monkeypatch):
+def test_failed_setup_preserves_preferences_and_retry_unlocks(
+    configured, monkeypatch: pytest.MonkeyPatch
+):
     def fail():
         raise RuntimeError("No NVIDIA device exposed")
 
@@ -87,7 +90,7 @@ def test_failed_setup_preserves_preferences_and_retry_unlocks(configured, monkey
     configured.pop()()
 
 
-def test_requested_gpu_revalidated_with_flag_off(configured, monkeypatch):
+def test_requested_gpu_revalidated_with_flag_off(configured, monkeypatch: pytest.MonkeyPatch):
     assert setup.start_setup()
     configured.pop()()
     monkeypatch.setattr(settings, "CUDA_SETUP", False)
@@ -141,7 +144,9 @@ def test_admin_settings_validation_and_other_page_preservation(local_audio_backe
         assert client.post("/admin/ai/cuda/setup").status_code == 401
 
 
-def test_gpu_failure_retries_cpu_once_and_quarantines(local_audio_backend, configured, monkeypatch):
+def test_gpu_failure_retries_cpu_once_and_quarantines(
+    local_audio_backend, configured, monkeypatch: pytest.MonkeyPatch
+):
     from app.core import cuda_client
     from app.core.ai_services import Transcriber
 
@@ -171,7 +176,7 @@ def test_gpu_failure_retries_cpu_once_and_quarantines(local_audio_backend, confi
     assert cuda.state()["disabled"]
 
 
-def test_cancellation_does_not_trigger_cpu_retry(configured, monkeypatch):
+def test_cancellation_does_not_trigger_cpu_retry(configured, monkeypatch: pytest.MonkeyPatch):
     from app.core import cuda_client
     from app.core.ai_services import Transcriber
 

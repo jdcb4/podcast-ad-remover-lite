@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -7,7 +8,7 @@ from app.infra import database
 from app.infra.database import get_db_connection, init_db
 
 
-def old_database(monkeypatch):
+def old_database(monkeypatch: pytest.MonkeyPatch):
     migrations = database.FORMAL_MIGRATIONS
     with monkeypatch.context() as patch:
         patch.setattr(
@@ -17,7 +18,7 @@ def old_database(monkeypatch):
 
 
 def test_v2_upgrade_preserves_owners_media_and_selects_single_settings(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     old_database(monkeypatch)
     with get_db_connection() as conn:
@@ -61,7 +62,7 @@ def test_v2_upgrade_preserves_owners_media_and_selects_single_settings(
     assert sentinel.read_bytes() == b"preserved"
 
 
-def test_fresh_database_offers_setup(isolated_data_dir):
+def test_fresh_database_offers_setup(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         assert (
@@ -70,7 +71,7 @@ def test_fresh_database_offers_setup(isolated_data_dir):
         )
 
 
-def test_v2_refuses_to_rewrite_leased_job(isolated_data_dir, monkeypatch):
+def test_v2_refuses_to_rewrite_leased_job(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     old_database(monkeypatch)
     with get_db_connection() as conn:
         conn.execute("INSERT INTO jobs(episode_id,status) VALUES(123,'running')")

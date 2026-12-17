@@ -1,5 +1,7 @@
 from xml.etree.ElementTree import Element, SubElement, fromstring
 
+import pytest
+
 import app.core.utils as utils
 from app.core.config import settings
 from app.core.rss_gen import _cdata, _get_feed_base_url, _serialize_rss
@@ -50,7 +52,7 @@ def test_feed_base_url_prefers_configured_external_url():
     )
 
 
-def test_feed_base_url_preserves_existing_lan_fallback(monkeypatch):
+def test_feed_base_url_preserves_existing_lan_fallback(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "BASE_URL", "http://localhost:9000")
     monkeypatch.setattr(utils, "get_lan_ip", lambda: "192.168.1.20")
 

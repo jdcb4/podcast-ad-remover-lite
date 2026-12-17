@@ -7,7 +7,7 @@ from app.infra.database import get_db_connection, init_db
 from app.infra.repository import ApiTokenRepository
 
 
-def test_link_api_token_user_script_lists_and_links_token(isolated_data_dir):
+def test_link_api_token_user_script_lists_and_links_token(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         cursor = conn.execute(

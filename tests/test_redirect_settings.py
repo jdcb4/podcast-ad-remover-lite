@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,7 +13,7 @@ from app.infra.database import get_db_connection, init_db
 
 
 @pytest.fixture(autouse=True)
-def redirect_database(isolated_data_dir):
+def redirect_database(isolated_data_dir: Path):
     init_db()
 
 
@@ -98,7 +99,7 @@ def test_settings_zero_round_trip_validation_and_omission():
 
 
 @pytest.mark.parametrize("contributor_value", [None, 0, 12])
-def test_upgrade_backup_and_existing_contributor_values(isolated_data_dir, contributor_value):
+def test_upgrade_backup_and_existing_contributor_values(isolated_data_dir: Path, contributor_value):
     # Recreate the schema immediately before this feature, including a PR #29 variant.
     with get_db_connection() as conn:
         conn.execute("ALTER TABLE app_settings DROP COLUMN download_max_redirects")

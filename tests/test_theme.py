@@ -13,7 +13,7 @@ from app.infra.database import init_db
 from app.web import router as web
 
 
-def test_browser_theme_preference(isolated_data_dir):
+def test_browser_theme_preference(isolated_data_dir: Path):
     init_db()
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="theme-test-only")

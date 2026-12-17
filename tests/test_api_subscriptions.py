@@ -60,7 +60,7 @@ class FakeProcessor:
 
 
 @pytest.mark.asyncio
-async def test_create_subscription_accepts_parse_feed_description(monkeypatch):
+async def test_create_subscription_accepts_parse_feed_description(monkeypatch: pytest.MonkeyPatch):
     fake_repo = FakeSubscriptionRepository()
     fake_processor = FakeProcessor()
 
@@ -87,7 +87,9 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count", [0, 2, 10])
-async def test_create_rss_subscription_persists_requested_limit(monkeypatch, count):
+async def test_create_rss_subscription_persists_requested_limit(
+    monkeypatch: pytest.MonkeyPatch, count
+):
     repo = FakeSubscriptionRepository()
     processor = FakeProcessor()
     monkeypatch.setattr(subscriptions, "repo", repo)
@@ -114,7 +116,9 @@ async def test_create_rss_subscription_persists_requested_limit(monkeypatch, cou
 
 
 @pytest.mark.asyncio
-async def test_web_add_subscription_validates_feed_url_before_placeholder_insert(monkeypatch):
+async def test_web_add_subscription_validates_feed_url_before_placeholder_insert(
+    monkeypatch: pytest.MonkeyPatch,
+):
     fake_repo = FakeSubscriptionRepository()
     rendered = {}
 

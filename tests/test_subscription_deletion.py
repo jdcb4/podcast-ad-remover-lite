@@ -59,7 +59,7 @@ def _create_subscription_with_pending_episodes(count=2):
 
 
 def test_single_episode_worker_cleans_before_acknowledging_cancellation(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
     subscription_id, _episode_ids, subscription_dir, _feed_path = (
@@ -87,7 +87,7 @@ def test_single_episode_worker_cleans_before_acknowledging_cancellation(
 
 @pytest.mark.asyncio
 async def test_subscription_deletion_cancels_before_cleanup_without_blocking_event_loop(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
     subscription_id, _episode_ids, subscription_dir, feed_path = (
@@ -169,7 +169,9 @@ async def test_subscription_deletion_cancels_before_cleanup_without_blocking_eve
 
 
 @pytest.mark.asyncio
-async def test_subscription_deletion_timeout_is_bounded_and_processor_retries(isolated_data_dir):
+async def test_subscription_deletion_timeout_is_bounded_and_processor_retries(
+    isolated_data_dir: Path,
+):
     init_db()
     subscription_id, _episode_ids, subscription_dir, _feed_path = (
         _create_subscription_with_pending_episodes(1)
@@ -199,7 +201,7 @@ async def test_subscription_deletion_timeout_is_bounded_and_processor_retries(is
 
 @pytest.mark.asyncio
 async def test_subscription_cleanup_failure_is_retryable_and_repeated_delete_is_idempotent(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
     subscription_id, _episode_ids, subscription_dir, _feed_path = (

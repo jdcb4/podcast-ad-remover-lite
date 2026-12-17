@@ -77,7 +77,7 @@ def test_package_exposes_separate_dev_build_and_publish_commands():
 @pytest.mark.parametrize(
     "available,push", [(True, False), (True, True), (False, False), (False, True)]
 )
-def test_build_commands(monkeypatch, available, push):
+def test_build_commands(monkeypatch: pytest.MonkeyPatch, available, push):
     from types import SimpleNamespace
 
     from scripts import publish_experimental_docker as build
@@ -103,7 +103,7 @@ def test_build_commands(monkeypatch, available, push):
     "target,host",
     [("linux/arm64", "linux/x86_64"), ("linux/amd64", "linux/aarch64"), ("linux/amd64", "")],
 )
-def test_fallback_rejects_wrong_architecture(monkeypatch, target, host):
+def test_fallback_rejects_wrong_architecture(monkeypatch: pytest.MonkeyPatch, target, host):
     from types import SimpleNamespace
 
     from scripts import publish_experimental_docker as build
@@ -115,7 +115,7 @@ def test_fallback_rejects_wrong_architecture(monkeypatch, target, host):
         build.build_image(target, ["repo:test"], [], False)
 
 
-def test_build_failure_does_not_fallback(monkeypatch):
+def test_build_failure_does_not_fallback(monkeypatch: pytest.MonkeyPatch):
     import subprocess
     from types import SimpleNamespace
 
@@ -135,7 +135,7 @@ def test_build_failure_does_not_fallback(monkeypatch):
     assert len(calls) == 2
 
 
-def test_fallback_push_failure_is_propagated(monkeypatch):
+def test_fallback_push_failure_is_propagated(monkeypatch: pytest.MonkeyPatch):
     import subprocess
     from types import SimpleNamespace
 

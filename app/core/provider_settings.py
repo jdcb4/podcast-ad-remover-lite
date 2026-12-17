@@ -1,6 +1,7 @@
 """Single-model configuration and credential resolution shared by UI and workers."""
 
 import json
+from urllib.parse import urlsplit, urlunsplit
 
 from app.core.config import settings
 
@@ -13,7 +14,7 @@ MODEL_FIELDS = {
 }
 
 
-def first_value(value, default=""):
+def first_value(value: object, default: str = "") -> str:
     """Read an old ordered setting once without maintaining fallback behavior."""
     if isinstance(value, str):
         try:
@@ -38,3 +39,32 @@ def credential(provider, values):
             values.get("gemini_api_key")
         )
     return first_value(values.get(provider + "_api_key"))
+
+
+def model_selection(value: object, default: object) -> list[str]:
+    model = first_value(value, first_value(default))
+    return [model] if model else []
+
+
+def normalize_openai_base_url(value: str) -> str:
+    """Validate and normalize an operator-supplied OpenAI-compatible API base URL."""
+    candidate = (value or "").strip()
+    if not candidate:
+        raise ValueError("Custom API base URL is required.")
+
+    parsed = urlsplit(candidate)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("Custom API base URL must use http:// or https://.")
+    if not parsed.hostname:
+        raise ValueError("Custom API base URL must include a hostname.")
+    if parsed.username or parsed.password:
+        raise ValueError("Custom API base URL must not contain credentials.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Custom API base URL must not contain a query string or fragment.")
+    try:
+        parsed.port
+    except ValueError as exc:
+        raise ValueError("Custom API base URL contains an invalid port.") from exc
+
+    normalized_path = parsed.path.rstrip("/")
+    return urlunsplit((parsed.scheme, parsed.netloc, normalized_path, "", ""))

@@ -9,7 +9,7 @@ def write_bytes(path: Path, size: int) -> None:
     path.write_bytes(b"x" * size)
 
 
-def test_storage_breakdown_reports_data_categories(isolated_data_dir):
+def test_storage_breakdown_reports_data_categories(isolated_data_dir: Path):
     write_bytes(isolated_data_dir / "podcasts" / "show" / "episode" / "audio.mp3", 10)
     write_bytes(isolated_data_dir / "models" / "whisper.bin", 20)
     write_bytes(isolated_data_dir / "feeds" / "show.xml", 30)

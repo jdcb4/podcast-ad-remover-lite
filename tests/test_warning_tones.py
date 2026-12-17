@@ -4,6 +4,7 @@ import shutil
 import struct
 import subprocess
 import wave
+from pathlib import Path
 
 import pytest
 
@@ -14,7 +15,7 @@ from app.infra.database import get_db_connection, init_db
 from tests.test_timeline_http import client
 
 
-def test_model_defaults_upgrade_preserves_custom_settings(isolated_data_dir):
+def test_model_defaults_upgrade_preserves_custom_settings(isolated_data_dir: Path):
     init_db()
     columns = {
         "gemini": "ai_model_cascade",
@@ -69,7 +70,7 @@ def test_single_tone_switch_round_trip(client):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 @pytest.mark.parametrize("start,middle,end", list(itertools.product((False, True), repeat=3)))
 def test_actual_audio_marks_only_removed_intervals(
-    local_audio_backend, tmp_path, start, middle, end
+    local_audio_backend, tmp_path: Path, start, middle, end
 ):
     source, output = tmp_path / "source.wav", tmp_path / "output.mp3"
     with wave.open(str(source), "wb") as handle:

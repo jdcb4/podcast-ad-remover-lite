@@ -120,7 +120,7 @@
     if (!toggle.checked) return;
     timeLeft -= 1;
     if (timeLeft <= 0) {
-      refreshQueue();
+      refreshQueue().catch(() => console.error('dashboard-refresh: refreshQueue failed'));
       resetCountdown();
     } else {
       countdown.textContent = `${timeLeft}s`;
@@ -206,10 +206,14 @@
     )
       return;
     event.preventDefault();
-    switchLibraryView(link.dataset.libraryViewLink);
+    switchLibraryView(link.dataset.libraryViewLink).catch(() =>
+      console.error('dashboard-refresh: switchLibraryView failed'),
+    );
   });
   window.addEventListener('popstate', () => {
     const view = new URL(window.location.href).searchParams.get('view') || 'mine';
-    switchLibraryView(view, { updateHistory: false });
+    switchLibraryView(view, { updateHistory: false }).catch(() =>
+      console.error('dashboard-refresh: switchLibraryView failed'),
+    );
   });
 })();

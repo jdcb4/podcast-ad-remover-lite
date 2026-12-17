@@ -112,9 +112,10 @@
       ? `Permanently delete ${selected} selected podcast${selected === 1 ? '' : 's'}?\n\nThis removes downloaded audio, processed files, transcripts, reports, generated feeds, artwork, and related database records. This cannot be undone from the app.`
       : `Apply the selected bulk settings to ${selected} podcast${selected === 1 ? '' : 's'}?`;
     const options = deleting ? { danger: true } : {};
-    const confirmed = window.appConfirm
-      ? await window.appConfirm(message, options)
-      : window.confirm(message);
+    const confirmed =
+      typeof window.appConfirm === 'function'
+        ? await window.appConfirm(message, options)
+        : window.confirm(message);
     if (confirmed) {
       if (deleting && confirmation) confirmation.value = 'delete';
       form.setAttribute(

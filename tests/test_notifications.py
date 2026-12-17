@@ -1,8 +1,12 @@
+from pathlib import Path
+
+import pytest
+
 from app.core import notifications
 from app.infra.database import get_db_connection, init_db
 
 
-def test_notifications_are_off_by_default(isolated_data_dir, monkeypatch):
+def test_notifications_are_off_by_default(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     sent = []
     monkeypatch.setattr(
@@ -21,7 +25,9 @@ def test_notifications_are_off_by_default(isolated_data_dir, monkeypatch):
     assert sent == []
 
 
-def test_notification_event_toggle_controls_send(isolated_data_dir, monkeypatch):
+def test_notification_event_toggle_controls_send(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     sent = []
     monkeypatch.setattr(

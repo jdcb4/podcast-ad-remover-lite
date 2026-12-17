@@ -1,3 +1,5 @@
+import pytest
+
 from app.core import utils
 from app.core.config import settings
 
@@ -13,7 +15,7 @@ def test_base_url_prefers_configured_external_url():
     )
 
 
-def test_base_url_prefers_request_when_external_url_missing(monkeypatch):
+def test_base_url_prefers_request_when_external_url_missing(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(utils, "is_running_in_container", lambda: True)
 
     assert (
@@ -22,7 +24,7 @@ def test_base_url_prefers_request_when_external_url_missing(monkeypatch):
     )
 
 
-def test_base_url_uses_base_url_in_container_without_request(monkeypatch):
+def test_base_url_uses_base_url_in_container_without_request(monkeypatch: pytest.MonkeyPatch):
     original_base_url = settings.BASE_URL
     monkeypatch.setattr(utils, "is_running_in_container", lambda: True)
     settings.BASE_URL = "http://configured-host:8000"

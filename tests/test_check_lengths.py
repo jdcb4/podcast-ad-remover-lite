@@ -1,4 +1,4 @@
-"""Boundary tests for the draft helper when both files are in the same directory."""
+"""Boundary tests for the Python size limits."""
 
 from pathlib import Path
 

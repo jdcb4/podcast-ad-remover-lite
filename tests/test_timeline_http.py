@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +15,7 @@ from app.web import router as web
 
 
 @pytest.fixture
-def client(isolated_data_dir, monkeypatch):
+def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     with get_db_connection() as conn:
         conn.execute(
@@ -34,7 +35,7 @@ def client(isolated_data_dir, monkeypatch):
     for name in ("cleanup_old_episodes", "check_feeds", "process_queue"):
         monkeypatch.setattr(Processor, name, noop)
     for module in (web.episode_views, web.feed_settings, web.library):
-        monkeypatch.setattr(module, "_reconcile_artwork_and_feeds", lambda *args, **kwargs: None)
+        monkeypatch.setattr(module, "reconcile_artwork_and_feeds", lambda *args, **kwargs: None)
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="test-only")
     app.include_router(web.router)
@@ -171,7 +172,7 @@ def test_invalid_thresholds_are_rejected_without_changes(client, value):
         )
 
 
-def test_prompt_endpoints_require_admin(client, monkeypatch):
+def test_prompt_endpoints_require_admin(client, monkeypatch: pytest.MonkeyPatch):
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET auth_enabled=1")
         conn.commit()
@@ -232,7 +233,7 @@ def test_report_escapes_model_text_and_keeps_extra_cuts_distinct():
 
 @pytest.mark.asyncio
 async def test_api_new_fields_preserve_omitted_or_null_options_and_accept_zero(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     from fastapi import BackgroundTasks
 

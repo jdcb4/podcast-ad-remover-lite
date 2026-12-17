@@ -1,3 +1,4 @@
+import base64
 import logging
 import os
 from pathlib import Path
@@ -7,23 +8,23 @@ from fastapi.responses import FileResponse, Response
 
 from app.core.artifacts import artifact_path
 from app.core.config import settings as runtime_settings
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.infra.repository import SubscriptionRepository
 from app.web.auth_utils import (
     verify_feed_password,
 )
 from app.web.template_filters import format_duration
-
-logger = logging.getLogger(__name__)
-
-from app.core.utils import get_global_settings
 from app.web.views import (
-    _append_feed_access_to_enclosures,
+    append_feed_access_to_enclosures,
     feed_token_repo,
     get_csp_nonce,
     sub_repo,
     templates,
 )
+
+logger = logging.getLogger(__name__)
+
 
 router = APIRouter()
 
@@ -132,10 +133,34 @@ async def get_report(id: int):
     raise HTTPException(status_code=404, detail="Report not found")
 
 
+def _basic_credentials(request: Request) -> tuple[str | None, str | None]:
+    header = request.headers.get("Authorization", "")
+    encoded = (
+        header.split(" ")[1] if header.startswith("Basic ") else request.query_params.get("auth")
+    )
+    if not encoded:
+        return None, None
+    try:
+        username, password = base64.b64decode(encoded).decode("utf-8").split(":", 1)
+        return username, password
+    except ValueError:
+        logger.debug("Malformed feed credentials")
+        return None, None
+
+
+def _authenticated_user(username: str, password: str) -> int | None:
+    from app.web.auth_utils import verify_password
+
+    with get_db_connection() as conn:
+        user = conn.execute(
+            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
+        ).fetchone()
+    return user["id"] if user and verify_password(password, user["password_hash"]) else None
+
+
 @router.get("/feeds/{slug}.xml")
 async def get_individual_feed(slug: str, request: Request):
     """Serve individual podcast RSS feed with optional token injection for audio URLs."""
-    import base64
 
     from fastapi.responses import FileResponse, Response
 
@@ -172,22 +197,8 @@ async def get_individual_feed(slug: str, request: Request):
     if request_token and feed_token_repo.validate(request_token):
         audio_token = request_token
 
-    auth_header = request.headers.get("Authorization")
-    if not audio_token and auth_header and auth_header.startswith("Basic "):
-        try:
-            encoded = auth_header.split(" ")[1]
-            decoded = base64.b64decode(encoded).decode("utf-8")
-            username, password = decoded.split(":", 1)
-        except:
-            pass
-    elif not audio_token:
-        auth_param = request.query_params.get("auth")
-        if auth_param:
-            try:
-                decoded = base64.b64decode(auth_param).decode("utf-8")
-                username, password = decoded.split(":", 1)
-            except:
-                pass
+    if not audio_token:
+        username, password = _basic_credentials(request)
 
     # Set no-cache headers
     cache_headers = {
@@ -208,7 +219,7 @@ async def get_individual_feed(slug: str, request: Request):
             else:
                 param_name = "token"
 
-            xml_content = _append_feed_access_to_enclosures(xml_content, param_name, audio_token)
+            xml_content = append_feed_access_to_enclosures(xml_content, param_name, audio_token)
 
             return Response(
                 content=xml_content, media_type="application/xml", headers=cache_headers
@@ -237,19 +248,11 @@ async def get_unified_feed(request: Request, user_id: int | None = None):
         with get_db_connection() as conn:
             if not conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
                 raise HTTPException(404, "Feed not found")
+    authorized = False
+    username = password = audio_token = None
     if is_auth_enabled:
-        # Check preferred bearer token, Basic Auth header, or legacy auth query param.
-        import base64
-
-        auth_header = request.headers.get("Authorization")
-        auth_token = request.query_params.get("auth")
         feed_token = request.query_params.get("token")
-        authorized = False
-        username = None
-        password = None
-        audio_token = None
         authenticated_user_id = None
-
         if feed_token and feed_token_repo.validate(feed_token):
             authorized = True
             audio_token = feed_token
@@ -259,36 +262,16 @@ async def get_unified_feed(request: Request, user_id: int | None = None):
                     (feed_token_repo.hash_token(feed_token),),
                 ).fetchone()[0]
 
-        encoded_creds = None
-        if not authorized and auth_header and auth_header.startswith("Basic "):
-            encoded_creds = auth_header.split(" ")[1]
-        elif not authorized and auth_token:
-            encoded_creds = auth_token
-
-        if encoded_creds:
-            try:
-                decoded_creds = base64.b64decode(encoded_creds).decode("utf-8")
-                username, password = decoded_creds.split(":", 1)
-
+        else:
+            username, password = _basic_credentials(request)
+            if username is not None and password is not None:
                 if settings.get("auth_enabled"):
-                    # Validate against app users
-                    from app.web.auth_utils import verify_password
-
-                    with get_db_connection() as conn:
-                        user_row = conn.execute(
-                            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
-                        ).fetchone()
-                        if user_row and verify_password(password, user_row["password_hash"]):
-                            authorized = True
-                            authenticated_user_id = user_row["id"]
+                    authenticated_user_id = _authenticated_user(username, password)
+                    authorized = authenticated_user_id is not None
                 else:
-                    # Validate against standalone settings
-                    expected_user = settings.get("feed_auth_username")
-                    expected_pass = settings.get("feed_auth_password")
-                    if username == expected_user and verify_feed_password(password, expected_pass):
-                        authorized = True
-            except Exception:
-                pass
+                    authorized = username == settings.get(
+                        "feed_auth_username"
+                    ) and verify_feed_password(password, settings.get("feed_auth_password"))
 
         if user_id is not None and authenticated_user_id != user_id:
             authorized = False
@@ -332,7 +315,7 @@ async def get_unified_feed(request: Request, user_id: int | None = None):
                     token_param = "auth"
                     token_value = base64.b64encode(f"{username}:{password}".encode()).decode()
 
-                xml_content = _append_feed_access_to_enclosures(
+                xml_content = append_feed_access_to_enclosures(
                     xml_content, token_param, token_value
                 )
 

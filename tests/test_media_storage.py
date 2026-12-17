@@ -11,7 +11,7 @@ from app.infra.repository import JobRepository
 
 
 @pytest.fixture
-def storage(isolated_data_dir, monkeypatch, tmp_path):
+def storage(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     init_db()
     destination = tmp_path / "media"
     destination.mkdir()
@@ -172,7 +172,7 @@ def test_claims_pause_and_running_job_drains(storage):
     assert media.state()["status"] == "complete"
 
 
-def test_low_space_changes_no_mapping(storage, monkeypatch):
+def test_low_space_changes_no_mapping(storage, monkeypatch: pytest.MonkeyPatch):
     audio()
     media.enable()
     monkeypatch.setattr(media.shutil, "disk_usage", lambda _: type("Usage", (), {"free": 0})())
@@ -196,7 +196,7 @@ def test_new_publication_has_relative_mapping_and_explicit_enable(storage):
     assert media.resolve(media.key_for(path)).read_bytes() == b"published audio"
 
 
-def test_symlink_escape_rejected(storage, tmp_path):
+def test_symlink_escape_rejected(storage, tmp_path: Path):
     media.enable()
     path = audio()
     outside = tmp_path / "outside"
@@ -263,7 +263,7 @@ from tests.test_processing_recovery import fixture_analysis
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 @pytest.mark.parametrize("failure", [None, "stage", "commit"])
 def test_pipeline_publishes_to_media_and_keeps_metadata_local(
-    local_audio_backend, storage, tmp_path, monkeypatch, failure
+    local_audio_backend, storage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure
 ):
     media.enable()
     source = tmp_path / "fixture.mp3"
@@ -356,7 +356,7 @@ def test_pipeline_publishes_to_media_and_keeps_metadata_local(
     assert not output.exists()
 
 
-def test_interrupted_copy_does_not_switch_playback(storage, monkeypatch):
+def test_interrupted_copy_does_not_switch_playback(storage, monkeypatch: pytest.MonkeyPatch):
     path = audio()
     media.enable()
     media.start()
@@ -404,7 +404,7 @@ def test_cancel_cleanup_never_removes_committed_publication(storage):
 
 
 def test_cancel_during_copy_keeps_processing_and_deletion_paused_until_file_finishes(
-    storage, monkeypatch
+    storage, monkeypatch: pytest.MonkeyPatch
 ):
     audio()
     media.enable()
@@ -463,7 +463,7 @@ def test_episode_deletion_defers_cleanly_during_migration(storage):
         "show\\outside.mp3",
     ],
 )
-def test_storage_paths_reject_traversal_and_windows_drives(tmp_path, key):
+def test_storage_paths_reject_traversal_and_windows_drives(tmp_path: Path, key):
     with pytest.raises(ValueError):
         media.safe_path(tmp_path, key)
 

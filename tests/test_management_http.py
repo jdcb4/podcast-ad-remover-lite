@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from app.web.auth import auth_middleware, require_auth
 
 
 @pytest.fixture
-def populated_client(isolated_data_dir):
+def populated_client(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         conn.execute(
@@ -69,7 +70,9 @@ def test_membership_json_and_form_use_real_repository(populated_client):
 
 
 @pytest.mark.parametrize("initial_count", [0, 2, 5])
-def test_rss_api_initial_count_controls_actual_queue(populated_client, monkeypatch, initial_count):
+def test_rss_api_initial_count_controls_actual_queue(
+    populated_client, monkeypatch: pytest.MonkeyPatch, initial_count
+):
     from app.core import processor
 
     source = SimpleNamespace(
@@ -132,7 +135,7 @@ def test_rss_api_rejects_negative_initial_count_without_creating_subscription(po
         assert conn.execute("SELECT COUNT(*) FROM subscriptions").fetchone()[0] == 1
 
 
-def test_owner_cancellation_preserves_audio_and_running_lease(populated_client, tmp_path):
+def test_owner_cancellation_preserves_audio_and_running_lease(populated_client, tmp_path: Path):
     from app.infra.repository import EpisodeRepository, JobRepository
 
     audio = tmp_path / "published.mp3"
@@ -162,7 +165,7 @@ def test_owner_cancellation_preserves_audio_and_running_lease(populated_client, 
     "status", ["completed", "pending", "processing", "failed", "unprocessed", "ignored"]
 )
 def test_published_episode_counts_and_listens_survive_reprocessing(
-    populated_client, tmp_path, status
+    populated_client, tmp_path: Path, status
 ):
     from app.infra.repository import EpisodeRepository
 
@@ -322,7 +325,7 @@ def test_play_link_serves_inline_audio_and_supports_seeking(
     ].replace("inline;", "attachment;")
 
 
-def test_ip_denial_crosses_real_middleware_stack_as_403(isolated_data_dir):
+def test_ip_denial_crosses_real_middleware_stack_as_403(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET ip_allowlist='192.0.2.1' WHERE id=1")

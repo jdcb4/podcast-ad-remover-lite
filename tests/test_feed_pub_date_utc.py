@@ -1,5 +1,7 @@
 from email.utils import format_datetime
 
+import pytest
+
 from app.core.feed import FeedManager
 from tests.conftest import DST_TEST_INSTANT
 
@@ -16,7 +18,7 @@ RSS = """<?xml version="1.0"?>
 EXPECTED_PUB_DATE = DST_TEST_INSTANT.replace(tzinfo=None)
 
 
-def test_parse_episodes_pub_date_is_utc_under_dst(monkeypatch, dst_timezone):
+def test_parse_episodes_pub_date_is_utc_under_dst(monkeypatch: pytest.MonkeyPatch, dst_timezone):
     """Regression guard.
 
     feedparser sets tm_isdst=0 on published_parsed, so the old code's
@@ -38,7 +40,9 @@ def test_parse_episodes_pub_date_is_utc_under_dst(monkeypatch, dst_timezone):
     assert episodes[0]["pub_date"] == EXPECTED_PUB_DATE
 
 
-def test_parse_episodes_pub_date_is_utc_under_large_fixed_offset(monkeypatch, non_utc_timezone):
+def test_parse_episodes_pub_date_is_utc_under_large_fixed_offset(
+    monkeypatch: pytest.MonkeyPatch, non_utc_timezone
+):
     """Branch coverage, not a regression guard.
 
     Pacific/Kiritimati has no DST rule (time.daylight == 0), so mktime()

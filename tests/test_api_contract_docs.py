@@ -33,7 +33,7 @@ def test_api_guide_covers_actual_endpoints_and_settings():
         assert f"`{field}`" in guide
 
 
-def test_openapi_exposes_runtime_scopes(isolated_data_dir):
+def test_openapi_exposes_runtime_scopes(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     response = make_client().get("/api/v1/openapi.json")
@@ -60,7 +60,7 @@ def test_openapi_exposes_runtime_scopes(isolated_data_dir):
     )
 
 
-def test_agent_bundle_embeds_current_reference(tmp_path):
+def test_agent_bundle_embeds_current_reference(tmp_path: Path):
     path = build(tmp_path / "skill.zip")
     with ZipFile(path) as archive:
         names = archive.namelist()

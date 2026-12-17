@@ -16,10 +16,10 @@ from app.web import router as web
 
 
 @pytest.fixture
-def client(isolated_data_dir, monkeypatch):
+def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     for module in (web.episode_views, web.feed_settings, web.library):
-        monkeypatch.setattr(module, "_reconcile_artwork_and_feeds", lambda: None)
+        monkeypatch.setattr(module, "reconcile_artwork_and_feeds", lambda: None)
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="test-only")
     app.include_router(web.router)
@@ -117,7 +117,7 @@ def test_only_individual_rss_channel_changes(client):
     assert Path(generator.generate_unified_feed()).read_text(encoding="utf-8") == original_unified
 
 
-def test_upgrade_backup_defaults_and_idempotency(isolated_data_dir):
+def test_upgrade_backup_defaults_and_idempotency(isolated_data_dir: Path):
     init_db()
     columns = [
         "podcast_title_prefix_enabled",

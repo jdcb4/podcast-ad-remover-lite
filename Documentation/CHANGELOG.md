@@ -1,5 +1,10 @@
 # Lite changes
 
+## Unreleased
+
+- Verify cached media before reuse, preserve clean audio on failed narration and propagate unexpected legacy schema failures.
+- Split queue, rendering, repository and web responsibilities. Add local and CI checks for complexity, formatting, types and regressions against recorded debt.
+
 ## 0.1.0 development preview
 
 - Start from Podcast Ad Remover 2.1.1 with original history and SQLite migration support.

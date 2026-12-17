@@ -2,6 +2,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from app.core.models import SubscriptionCreate
 from app.infra import database
 from app.infra.database import get_db_connection, init_db
@@ -9,7 +11,7 @@ from app.infra.repository import JobRepository, SubscriptionRepository
 
 
 def test_upgrade_keeps_legacy_workflows_jobs_prompts_and_publications(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     migrations = database.FORMAL_MIGRATIONS
     with monkeypatch.context() as patch:
@@ -121,7 +123,7 @@ def test_upgrade_keeps_legacy_workflows_jobs_prompts_and_publications(
     assert feed.read_text(encoding="utf-8") == "<rss>Existing feed sentinel</rss>"
 
 
-def test_legacy_api_repository_updates_preserve_new_options(isolated_data_dir):
+def test_legacy_api_repository_updates_preserve_new_options(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
     sub = repo.create(SubscriptionCreate(feed_url="https://example.com/feed"), "Show", "show")

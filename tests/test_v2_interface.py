@@ -1,4 +1,5 @@
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -11,10 +12,10 @@ from app.web import router as web
 
 
 @pytest.fixture
-def client(isolated_data_dir, monkeypatch):
+def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
     for module in (web.episode_views, web.feed_settings, web.library):
-        monkeypatch.setattr(module, "_reconcile_artwork_and_feeds", lambda *a: None)
+        monkeypatch.setattr(module, "reconcile_artwork_and_feeds", lambda *a: None)
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="fixture-only-secret")
     app.include_router(web.router)
@@ -139,7 +140,7 @@ def test_optional_podcast_guidance_can_be_cleared(client):
     assert response.status_code == 422
 
 
-def test_preview_provider_transport_failure_is_actionable(client, monkeypatch):
+def test_preview_provider_transport_failure_is_actionable(client, monkeypatch: pytest.MonkeyPatch):
     import httpx
 
     import app.core.speech as speech
@@ -210,7 +211,9 @@ def test_speech_defaults_disabled_controls_preserve_intent(client):
     )  # saved preference survives restart
 
 
-def test_speech_catalog_failure_does_not_expose_endpoint_details(client, monkeypatch):
+def test_speech_catalog_failure_does_not_expose_endpoint_details(
+    client, monkeypatch: pytest.MonkeyPatch
+):
     from app.core import speech_catalog
 
     async def fail(*args):
@@ -225,7 +228,7 @@ def test_speech_catalog_failure_does_not_expose_endpoint_details(client, monkeyp
     assert response.status_code == 502 and "secret-token" not in response.text
 
 
-def test_unsaved_voice_preview_uses_draft_without_saving(client, monkeypatch):
+def test_unsaved_voice_preview_uses_draft_without_saving(client, monkeypatch: pytest.MonkeyPatch):
     from pathlib import Path
 
     from app.core import speech
@@ -268,7 +271,9 @@ def test_unsaved_voice_preview_uses_draft_without_saving(client, monkeypatch):
     )
 
 
-def test_remove_only_selected_credential_with_environment_precedence(client, monkeypatch):
+def test_remove_only_selected_credential_with_environment_precedence(
+    client, monkeypatch: pytest.MonkeyPatch
+):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "environment-fixture")

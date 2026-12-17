@@ -14,23 +14,23 @@ from app.core.notifications import (
     send_notification_async,
 )
 from app.core.permissions import can_manage_subscription as _can_manage_subscription
+from app.core.processor import Processor
 from app.core.sources import resolve_source
+from app.core.speech import speech_ready
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.web.auth import require_admin, require_auth
+from app.web.dashboard import _render_index
+from app.web.views import (
+    generate_rss_links,
+    real_user_id,
+    reconcile_artwork_and_feeds,
+    safe_local_redirect,
+    sub_repo,
+)
 
 logger = logging.getLogger(__name__)
 
-from app.core.processor import Processor
-from app.core.speech import speech_ready
-from app.core.utils import get_global_settings
-from app.web.dashboard import _render_index
-from app.web.views import (
-    _real_user_id,
-    _reconcile_artwork_and_feeds,
-    _safe_local_redirect,
-    generate_rss_links,
-    sub_repo,
-)
 
 router = APIRouter()
 
@@ -51,7 +51,7 @@ async def add_subscription(
             source.source_type, source.external_id
         ) or sub_repo.get_by_url(feed_url)
         if existing:
-            added = sub_repo.add_to_user_library(_real_user_id(user), existing.id)
+            added = sub_repo.add_to_user_library(real_user_id(user), existing.id)
             message = (
                 "Podcast added to My Podcasts from the library"
                 if added
@@ -87,7 +87,7 @@ async def add_subscription(
             image_url=source.image_url,
             description=source.description,
             retention_limit=retention_limit,
-            owner_user_id=_real_user_id(user),
+            owner_user_id=real_user_id(user),
             inherit_retention=inherit_retention,
             source_type=source.source_type,
             source_external_id=source.external_id,
@@ -161,11 +161,12 @@ async def update_user_library_membership(
     if not sub:
         raise HTTPException(status_code=404, detail="Subscription not found")
 
-    user_id = _real_user_id(user)
+    user_id = real_user_id(user)
     if not user_id:
-        return RedirectResponse(url=_safe_local_redirect(redirect_to, "/"), status_code=303)
+        return RedirectResponse(url=safe_local_redirect(redirect_to, "/"), status_code=303)
 
     is_member = sub_repo.is_in_user_library(user_id, id)
+    changed = False
     if action == "add" or (action == "toggle" and not is_member):
         changed = sub_repo.add_to_user_library(user_id, id)
         message = "Podcast added to My Podcasts" if changed else "Podcast is already in My Podcasts"
@@ -183,14 +184,14 @@ async def update_user_library_membership(
             {
                 "status": "updated",
                 "subscription_id": id,
-                "changed": changed if "changed" in locals() else False,
+                "changed": changed,
                 "in_user_library": in_user_library,
                 "user_library_count": sub_repo.count_user_library_members(id),
                 "message": message,
             }
         )
 
-    target = _safe_local_redirect(redirect_to, "/")
+    target = safe_local_redirect(redirect_to, "/")
     separator = "&" if "?" in target else "?"
     return RedirectResponse(url=f"{target}{separator}success={quote(message)}", status_code=303)
 
@@ -447,7 +448,7 @@ async def bulk_update_subscription_settings(
     _apply_bulk_settings(ids, owner_mode, owner_id, assignments, values)
 
     async def post_bulk_update_tasks():
-        await asyncio.to_thread(_reconcile_artwork_and_feeds, ids)
+        await asyncio.to_thread(reconcile_artwork_and_feeds, ids)
         processor = Processor()
         await processor.cleanup_old_episodes()
         for subscription_id in ids:

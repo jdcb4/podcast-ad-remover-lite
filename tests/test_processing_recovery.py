@@ -23,7 +23,7 @@ from app.infra.repository import (
 
 
 @pytest.fixture
-def episodes(isolated_data_dir):
+def episodes(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         conn.execute(
@@ -64,7 +64,9 @@ def _claim_in_process(barrier, results):
         results.put(("error", repr(error)))
 
 
-def test_global_capacity_between_separately_spawned_processes(episodes, monkeypatch):
+def test_global_capacity_between_separately_spawned_processes(
+    episodes, monkeypatch: pytest.MonkeyPatch
+):
     monkeypatch.setenv("DATA_DIR", settings.DATA_DIR)
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(2)
@@ -107,7 +109,9 @@ def test_cancel_retry_retains_lease_and_fences_late_updates(episodes):
     assert jobs.is_running_for_episode(claim["id"])
 
 
-def test_atomic_feed_failure_retains_previous_complete_file(tmp_path, monkeypatch):
+def test_atomic_feed_failure_retains_previous_complete_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     output = tmp_path / "feed.xml"
     output.write_text("<rss>previous</rss>")
 
@@ -131,7 +135,7 @@ def test_storage_identity_does_not_depend_on_feed_guid(episodes):
 @pytest.mark.asyncio
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 async def test_pipeline_preserves_publication_on_feed_failure_and_failed_reprocess(
-    local_audio_backend, episodes, tmp_path, monkeypatch
+    local_audio_backend, episodes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo, jobs = episodes
     source = tmp_path / "fixture.mp3"
@@ -240,7 +244,7 @@ async def test_pipeline_preserves_publication_on_feed_failure_and_failed_reproce
 @pytest.mark.asyncio
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 async def test_retry_reuses_verified_transcription_and_analysis(
-    local_audio_backend, episodes, tmp_path, monkeypatch
+    local_audio_backend, episodes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo, jobs = episodes
     from app.core.audio import AudioProcessor

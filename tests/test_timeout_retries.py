@@ -18,7 +18,7 @@ from app.infra.repository import EpisodeRepository, SubscriptionRepository
 @pytest.mark.asyncio
 @pytest.mark.parametrize("previous_retries,delay", list(enumerate((5, 10, 20, 40, 80, 180, None))))
 async def test_analysis_timeout_schedules_durable_retries_then_notifies(
-    local_audio_backend, episodes, monkeypatch, previous_retries, delay
+    local_audio_backend, episodes, monkeypatch: pytest.MonkeyPatch, previous_retries, delay
 ):
     repo, jobs = episodes
     with get_db_connection() as conn:
@@ -96,7 +96,9 @@ async def test_analysis_timeout_schedules_durable_retries_then_notifies(
         ProviderBudgetExceeded("request budget exhausted"),
     ],
 )
-async def test_long_retry_does_not_override_terminal_guards(episodes, monkeypatch, error):
+async def test_long_retry_does_not_override_terminal_guards(
+    episodes, monkeypatch: pytest.MonkeyPatch, error
+):
     repo, jobs = episodes
     claim = jobs.claim_due(1)[0]
 
@@ -122,7 +124,7 @@ async def test_long_retry_does_not_override_terminal_guards(episodes, monkeypatc
     assert all(c["id"] != claim["id"] for c in jobs.claim_due(10))
 
 
-def test_timeout_default_and_explicit_override(monkeypatch):
+def test_timeout_default_and_explicit_override(monkeypatch: pytest.MonkeyPatch):
     from app.core.config import Settings
 
     monkeypatch.delenv("PROVIDER_TIMEOUT_SECONDS", raising=False)

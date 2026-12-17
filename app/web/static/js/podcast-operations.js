@@ -197,8 +197,9 @@
       button.disabled = false;
     }
   });
-  batches();
+  batches().catch(() => console.error('podcast-operations: batches failed'));
   setInterval(() => {
-    if (!document.hidden) batches();
+    if (!document.hidden)
+      batches().catch(() => console.error('podcast-operations: batches failed'));
   }, 15000);
 })();

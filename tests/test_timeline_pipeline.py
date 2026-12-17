@@ -17,7 +17,7 @@ SUMMARY = "This episode includes a musical demonstration. It closes with substan
 
 @pytest.mark.asyncio
 async def test_retry_classifies_cached_nested_transcript_without_changing_source(
-    local_audio_backend, isolated_data_dir, tmp_path, monkeypatch
+    local_audio_backend, isolated_data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     from app.core import timeline
 
@@ -79,7 +79,7 @@ async def test_retry_classifies_cached_nested_transcript_without_changing_source
 
 @pytest.mark.asyncio
 async def test_cached_classification_can_repair_a_previously_failed_summary(
-    isolated_data_dir, tmp_path, monkeypatch
+    isolated_data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     from app.core import timeline
 
@@ -130,7 +130,12 @@ async def test_cached_classification_can_repair_a_previously_failed_summary(
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 @pytest.mark.parametrize("rewrite,spoken", [(False, False), (True, False), (False, True)])
 async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferences(
-    local_audio_backend, isolated_data_dir, tmp_path, monkeypatch, rewrite, spoken
+    local_audio_backend,
+    isolated_data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rewrite,
+    spoken,
 ):
     init_db()
     with get_db_connection() as conn:

@@ -256,11 +256,11 @@ def accessory(path, target, directory):
 
 
 def edit(source, output, cuts, tones):
-    from app.core.audio import AudioProcessor, EmptyAudioResult
+    from app.core.audio_edits import EmptyAudioResult, calculate_keep_segments
     from app.core.warning_tones import tone_path
 
     audio = MP3(source)
-    keep = AudioProcessor._calculate_keep_segments(audio.duration, cuts)
+    keep = calculate_keep_segments(audio.duration, cuts)
     ranges = [
         (math.ceil(a / audio.frame_time), min(audio.count, round(b / audio.frame_time)))
         for a, b in keep

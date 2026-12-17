@@ -26,7 +26,7 @@ def make_request(headers=None, host="203.0.113.10", method="GET", scheme="http",
     )
 
 
-def test_client_ip_ignores_forwarded_headers_by_default(monkeypatch):
+def test_client_ip_ignores_forwarded_headers_by_default(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     request = make_request(
@@ -41,7 +41,9 @@ def test_client_ip_ignores_forwarded_headers_by_default(monkeypatch):
     assert get_client_ip(request) == "203.0.113.10"
 
 
-def test_client_ip_uses_forwarded_headers_when_proxy_headers_are_trusted(monkeypatch):
+def test_client_ip_uses_forwarded_headers_when_proxy_headers_are_trusted(
+    monkeypatch: pytest.MonkeyPatch,
+):
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
 
     request = make_request(
@@ -52,7 +54,7 @@ def test_client_ip_uses_forwarded_headers_when_proxy_headers_are_trusted(monkeyp
     assert get_client_ip(request) == "198.51.100.1"
 
 
-def test_ip_allowlist_uses_effective_client_ip(monkeypatch):
+def test_ip_allowlist_uses_effective_client_ip(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
     request = make_request(headers={"X-Forwarded-For": "198.51.100.1"}, host="203.0.113.10")
 
@@ -81,7 +83,7 @@ def test_feed_password_verifier_accepts_bcrypt_and_legacy_plaintext():
     assert verify_feed_password("anything", None) is False
 
 
-def test_same_origin_allows_safe_and_headerless_unsafe_requests(monkeypatch):
+def test_same_origin_allows_safe_and_headerless_unsafe_requests(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     assert (
@@ -95,7 +97,7 @@ def test_same_origin_allows_safe_and_headerless_unsafe_requests(monkeypatch):
     )
 
 
-def test_same_origin_blocks_mismatched_origin(monkeypatch):
+def test_same_origin_blocks_mismatched_origin(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     request = make_request(
@@ -107,7 +109,7 @@ def test_same_origin_blocks_mismatched_origin(monkeypatch):
     assert is_same_origin_request(request) is False
 
 
-def test_same_origin_allows_configured_public_url(monkeypatch):
+def test_same_origin_allows_configured_public_url(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     request = make_request(
@@ -118,7 +120,7 @@ def test_same_origin_allows_configured_public_url(monkeypatch):
     assert is_same_origin_request(request, "https://podcasts.example.com") is True
 
 
-def test_same_origin_uses_forwarded_host_only_when_trusted(monkeypatch):
+def test_same_origin_uses_forwarded_host_only_when_trusted(monkeypatch: pytest.MonkeyPatch):
     request = make_request(
         method="POST",
         headers={

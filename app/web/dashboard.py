@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse
 from app.core.artwork import effective_artwork_url
 from app.core.permissions import can_manage_subscription as _can_manage_subscription
 from app.core.time_utils import utc_iso
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.infra.repository import SubscriptionRepository
 from app.web.auth import (
@@ -14,19 +15,18 @@ from app.web.auth import (
     require_auth,
 )
 from app.web.users import _active_users
-
-logger = logging.getLogger(__name__)
-
-from app.core.utils import get_global_settings
 from app.web.views import (
     _build_rss_links,
-    _real_user_id,
     ep_repo,
     generate_rss_links,
     get_csp_nonce,
+    real_user_id,
     sub_repo,
     templates,
 )
+
+logger = logging.getLogger(__name__)
+
 
 router = APIRouter()
 
@@ -47,10 +47,10 @@ def _library_statistics(total_podcasts: int) -> dict[str, int | float]:
 
 
 # Helper to render index with consistent data
-def _render_index(request: Request, error: str = None):
+def _render_index(request: Request, error: str | None = None):
     sub_repo = SubscriptionRepository()
     user = get_current_user(request)
-    user_id = _real_user_id(user)
+    user_id = real_user_id(user)
     requested_view = request.query_params.get("view") if hasattr(request, "query_params") else None
     library_view = (
         requested_view
@@ -281,7 +281,7 @@ async def statistics_page(request: Request, period: str = "all", user=Depends(re
 
     if period not in {"all", "week", "month", "year"}:
         raise HTTPException(422, "Unknown statistics period")
-    user_id = _real_user_id(user)
+    user_id = real_user_id(user)
     scopes = {"mine": user_id}
     if user.is_admin:
         scopes["library"] = None

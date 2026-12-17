@@ -77,7 +77,7 @@ def test_queue_refresh_js_localizes_timestamps():
     assert "(UTC: ${iso})" in source
 
 
-def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir):
+def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir: Path):
     import asyncio
 
     from app.web.queue_views import api_queue_status
@@ -106,7 +106,7 @@ def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir):
     assert payload["recently_processed"][0]["processed_at"].endswith("Z")
 
 
-def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir):
+def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir: Path):
     """Every timestamp-shaped field, not just the ones a template renders.
 
     discovered_at and the job_* aliases from get_queue()'s join were shipping
@@ -128,7 +128,7 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir)
         assert unnormalized_timestamps(row) == {}
 
 
-def test_v1_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir):
+def test_v1_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir: Path):
     """The two endpoints build one payload, so they cannot drift again."""
     import asyncio
 

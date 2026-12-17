@@ -424,7 +424,10 @@
       };
       field.addEventListener('input', resize);
       window.addEventListener('resize', resize);
-      if (document.fonts) document.fonts.ready.then(resize);
+      if (document.fonts)
+        document.fonts.ready
+          .then(resize)
+          .catch(() => console.error('v2: document.fonts.ready.then failed'));
       resize();
     });
     document.getElementById('copy-prompt')?.addEventListener('click', async () => {

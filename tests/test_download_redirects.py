@@ -1,4 +1,5 @@
 import socket
+from pathlib import Path
 
 import httpx
 import pytest
@@ -9,12 +10,12 @@ from app.infra.database import get_db_connection, init_db
 
 
 @pytest.fixture(autouse=True)
-def redirect_database(isolated_data_dir):
+def redirect_database(isolated_data_dir: Path):
     init_db()
 
 
 @pytest.fixture
-def restricted(monkeypatch):
+def restricted(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "ALLOW_PRIVATE_FEEDS", False)
 
     def resolve(host, *args, **kwargs):

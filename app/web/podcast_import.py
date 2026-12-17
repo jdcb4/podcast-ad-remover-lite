@@ -37,7 +37,7 @@ async def import_page(request: Request, user=Depends(require_auth)):
 async def preview(
     text: str = Form(""), file: UploadFile | None = File(None), user=Depends(require_auth)
 ):
-    from app.web.views import _real_user_id
+    from app.web.views import real_user_id
 
     try:
         if file and file.filename:
@@ -50,16 +50,16 @@ async def preview(
                 text = raw.decode("utf-8-sig")
             except UnicodeError as exc:
                 raise ValueError("Save this file as UTF-8 and try again.") from exc
-        return {"items": await asyncio.to_thread(preview_import, text, _real_user_id(user))}
+        return {"items": await asyncio.to_thread(preview_import, text, real_user_id(user))}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
 @router.post("/import/add", dependencies=[Depends(require_import_origin)])
 async def add(feed_url: str = Form(...), user=Depends(require_auth)):
-    from app.web.views import _real_user_id
+    from app.web.views import real_user_id
 
     try:
-        return await asyncio.to_thread(import_feed, feed_url, _real_user_id(user))
+        return await asyncio.to_thread(import_feed, feed_url, real_user_id(user))
     except (ValueError, UnicodeError) as exc:
         raise HTTPException(400, str(exc)) from exc

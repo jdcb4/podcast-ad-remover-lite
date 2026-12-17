@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -11,7 +13,7 @@ from tests.conftest import auth_header, enable_ai_api, make_client
 
 
 @pytest.fixture()
-def import_db(isolated_data_dir):
+def import_db(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         ids = [
@@ -80,7 +82,7 @@ def test_invalid_urls(url):
         imports.feed_key(url)
 
 
-def test_create_join_replay_and_source_identity(import_db, monkeypatch):
+def test_create_join_replay_and_source_identity(import_db, monkeypatch: pytest.MonkeyPatch):
     owner, user = import_db
     source = ResolvedSource(
         "rss", None, "https://example.com/feed", "Show", "show", None, "Description"
@@ -100,7 +102,7 @@ def test_create_join_replay_and_source_identity(import_db, monkeypatch):
     assert imports.import_feed("https://example.com/alias", user)["status"] == "existing"
 
 
-def test_failed_resolve_is_sanitized(import_db, monkeypatch):
+def test_failed_resolve_is_sanitized(import_db, monkeypatch: pytest.MonkeyPatch):
     def fail(url):
         raise RuntimeError("token=private-secret")
 
@@ -110,7 +112,9 @@ def test_failed_resolve_is_sanitized(import_db, monkeypatch):
     assert "private-secret" not in str(error.value)
 
 
-def test_api_preview_permissions_partial_import_and_retry(import_db, monkeypatch):
+def test_api_preview_permissions_partial_import_and_retry(
+    import_db, monkeypatch: pytest.MonkeyPatch
+):
     enable_ai_api()
     client = make_client()
     token = ApiTokenRepository().create("Importer", scopes=["write"], user_id=import_db[1])

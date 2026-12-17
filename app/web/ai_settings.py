@@ -1,4 +1,7 @@
+import json
 import logging
+import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -11,26 +14,23 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from app.core.ai_services import AdDetector, normalize_openai_base_url
 from app.core.config import settings as runtime_settings
 from app.core.model_defaults import MODEL_DEFAULTS
+from app.core.provider_settings import credential as provider_credential
+from app.core.provider_settings import model_selection
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.web.auth import (
     get_current_user,
     require_admin,
 )
+from app.web.views import get_csp_nonce, get_pending_requests_count, safe_local_redirect, templates
 
 logger = logging.getLogger(__name__)
 
-from app.core.provider_settings import credential as provider_credential
-from app.core.utils import get_global_settings
-from app.web.views import _safe_local_redirect, get_csp_nonce, get_pending_requests_count, templates
 
 router = APIRouter()
-import json
-import sqlite3
-from dataclasses import dataclass
-
-from app.core.ai_services import AdDetector, normalize_openai_base_url
 
 
 def normalized_models(value, current, default):
@@ -91,7 +91,7 @@ def _save_transcription(
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
         if form.stt_credential and form.stt_credential.strip():
-            field = form.stt_provider + "_api_key"
+            field = meta["stt_provider"] + "_api_key"
             conn.execute(
                 f"UPDATE app_settings SET {field}=? WHERE id=1", (form.stt_credential.strip(),)
             )
@@ -344,10 +344,8 @@ def _render_admin_ai(request: Request, ai_section: str):
     from app.core.transcription_settings import supported_compute_types
 
     saved_settings = get_global_settings()
-    quota_models = AdDetector._parse_model_setting(
-        saved_settings.get("ai_model_cascade"), MODEL_DEFAULTS["gemini"]
-    )
-    quota_models += AdDetector._parse_model_setting(
+    quota_models = model_selection(saved_settings.get("ai_model_cascade"), MODEL_DEFAULTS["gemini"])
+    quota_models += model_selection(
         saved_settings.get("gemini_tts_model_cascade"), MODEL_DEFAULTS["gemini_tts"]
     )
 
@@ -461,7 +459,7 @@ async def update_ai_settings(
             raise HTTPException(status_code=400, detail="Unsupported AI settings section.")
         conn.commit()
     return RedirectResponse(
-        url=_safe_local_redirect(redirect_to, "/admin/ai/text-analysis"), status_code=303
+        url=safe_local_redirect(redirect_to, "/admin/ai/text-analysis"), status_code=303
     )
 
 

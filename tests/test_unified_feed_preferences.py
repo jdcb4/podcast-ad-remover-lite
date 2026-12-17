@@ -55,7 +55,7 @@ class UnifiedSubscriptionRepository:
         ]
 
 
-def generate_unified_xml(monkeypatch, global_settings):
+def generate_unified_xml(monkeypatch: pytest.MonkeyPatch, global_settings):
     import app.core.utils as utils
 
     monkeypatch.setattr(utils, "get_global_settings", lambda: global_settings)
@@ -110,7 +110,9 @@ def test_unified_feed_settings_reject_invalid_artwork_urls(artwork_url):
         )
 
 
-def test_unified_feed_generation_preserves_defaults(isolated_data_dir, monkeypatch):
+def test_unified_feed_generation_preserves_defaults(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     rss = generate_unified_xml(
         monkeypatch,
         {"app_external_url": "https://podcasts.example"},
@@ -126,7 +128,9 @@ def test_unified_feed_generation_preserves_defaults(isolated_data_dir, monkeypat
     )
 
 
-def test_unified_feed_generation_uses_custom_preferences(isolated_data_dir, monkeypatch):
+def test_unified_feed_generation_uses_custom_preferences(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     rss = generate_unified_xml(
         monkeypatch,
         {
@@ -151,8 +155,8 @@ def test_unified_feed_generation_uses_custom_preferences(isolated_data_dir, monk
 
 
 def test_unified_feed_admin_page_updates_and_resets_settings(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
@@ -221,8 +225,8 @@ def test_unified_feed_admin_page_updates_and_resets_settings(
 
 
 def test_unified_feed_admin_rejects_invalid_artwork_url(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
@@ -269,8 +273,8 @@ def test_unified_feed_rejects_xml_invalid_characters(field, character):
 
 @pytest.mark.parametrize("field", ["title", "artwork_url"])
 def test_invalid_metadata_keeps_saved_settings_and_feed(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     field,
 ):
     init_db()
@@ -303,7 +307,9 @@ def test_invalid_metadata_keeps_saved_settings_and_feed(
     assert row["unified_feed_artwork_url"] is None
 
 
-def test_legacy_metadata_still_generates_valid_xml(isolated_data_dir, monkeypatch):
+def test_legacy_metadata_still_generates_valid_xml(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     rss = generate_unified_xml(
         monkeypatch,
         {
@@ -321,7 +327,9 @@ def test_legacy_metadata_still_generates_valid_xml(isolated_data_dir, monkeypatc
     )
 
 
-def test_settings_feed_address_uses_shared_session_token(isolated_data_dir, monkeypatch):
+def test_settings_feed_address_uses_shared_session_token(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "unified-feed-test-secret")
@@ -368,8 +376,8 @@ def test_settings_feed_address_uses_shared_session_token(isolated_data_dir, monk
     ],
 )
 def test_artwork_preview_matches_browser_policy(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     page_url,
     artwork_url,
     expected_preview,
@@ -403,8 +411,8 @@ def test_artwork_preview_matches_browser_policy(
 
 @pytest.mark.parametrize("previous_version", ["dev", "contributor_pr"])
 def test_unified_feed_upgrade_preserves_both_database_histories(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     previous_version,
 ):
     import app.infra.database as database

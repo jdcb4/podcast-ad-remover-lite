@@ -11,10 +11,10 @@ from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection
 from app.web.auth import require_admin
 from app.web.auth_utils import hash_password
+from app.web.views import admin_context, api_token_repo, feed_token_repo, templates
 
 logger = logging.getLogger(__name__)
 
-from app.web.views import _admin_context, api_token_repo, feed_token_repo, templates
 
 router = APIRouter()
 
@@ -55,7 +55,7 @@ async def admin_access_legacy_redirect():
 
 @router.get("/admin/users", response_class=HTMLResponse)
 async def admin_users(request: Request):
-    context = _admin_context(request, "users")
+    context = admin_context(request, "users")
     context.update(
         {
             "active_users": _active_users(),
@@ -129,7 +129,7 @@ async def admin_notifications(request: Request, admin_user=Depends(require_admin
     return templates.TemplateResponse(
         request=request,
         name="admin/notifications.html",
-        context=_admin_context(request, "notifications"),
+        context=admin_context(request, "notifications"),
     )
 
 

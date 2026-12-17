@@ -12,6 +12,7 @@ from app.core.ai_services import (
 )
 from app.core.artifacts import episode_directory, legacy_directory
 from app.core.config import settings
+from app.core.episode_pipeline import EpisodePipeline
 from app.core.models import Episode
 from app.core.notifications import (
     EVENT_BREAKING_ERROR,
@@ -28,8 +29,6 @@ from app.infra.repository import (
 )
 
 logger = logging.getLogger(__name__)
-
-from app.core.episode_pipeline import EpisodePipeline
 
 
 class Processor(EpisodePipeline):

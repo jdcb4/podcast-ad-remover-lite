@@ -5,17 +5,14 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from app.core.processor import Processor
 from app.core.queue_status import get_queue_payload
 from app.core.system_status import get_operation_status
+from app.core.utils import get_global_settings
 from app.infra.database import get_db_connection
 from app.web.auth import get_current_user, require_admin, require_auth
 from app.web.permissions import require_episode_management
 from app.web.subscription_links import build_subscribe_instruction_context
-
-logger = logging.getLogger(__name__)
-
-from app.core.processor import Processor
-from app.core.utils import get_global_settings
 from app.web.views import (
     ep_repo,
     feed_token_repo,
@@ -24,6 +21,9 @@ from app.web.views import (
     sub_repo,
     templates,
 )
+
+logger = logging.getLogger(__name__)
+
 
 router = APIRouter()
 

@@ -45,6 +45,7 @@ docstring-code-format = false
 include = ["app", "tests", "scripts", "Documentation/cloud_audio_lab.py"]
 exclude = ["**/.venv", "**/__pycache__", "**/node_modules", "**/generated", "**/build", "**/dist", "**/*_pb2.py", "**/*_pb2_grpc.py"]
 pythonVersion = "3.11"
+pythonPlatform = "Linux"
 typeCheckingMode = "strict"
 reportImportCycles = "error"
 reportUnnecessaryTypeIgnoreComment = "error"

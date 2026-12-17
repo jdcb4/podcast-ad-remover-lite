@@ -46,7 +46,9 @@ class FakeHttpClient:
 
 
 @pytest.mark.parametrize("host", ["rss.buzzsprout.com", "feeds.buzzsprout.com"])
-def test_rss_reader_header_survives_validated_redirects(monkeypatch, isolated_data_dir, host):
+def test_rss_reader_header_survives_validated_redirects(
+    monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path, host
+):
     from app.infra.database import init_db
 
     init_db()
@@ -82,7 +84,9 @@ def test_rss_reader_header_survives_validated_redirects(monkeypatch, isolated_da
         assert request.extensions["timeout"]["read"] == 30.0
 
 
-def test_feed_client_blocks_private_redirect_with_reader_header(monkeypatch, isolated_data_dir):
+def test_feed_client_blocks_private_redirect_with_reader_header(
+    monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path
+):
     from app.infra.database import init_db
 
     init_db()
@@ -116,7 +120,7 @@ def test_feed_client_blocks_private_redirect_with_reader_header(monkeypatch, iso
     assert len(requests) == 1
 
 
-def test_fetch_feed_rejects_oversized_content_length(monkeypatch):
+def test_fetch_feed_rejects_oversized_content_length(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "MAX_FEED_BYTES", 10)
     FakeHttpClient.response = FakeStreamResponse(
         headers={"Content-Length": "11"},
@@ -128,7 +132,7 @@ def test_fetch_feed_rejects_oversized_content_length(monkeypatch):
         FeedManager._fetch_feed("https://example.com/feed.xml")
 
 
-def test_fetch_feed_rejects_stream_that_exceeds_limit(monkeypatch):
+def test_fetch_feed_rejects_stream_that_exceeds_limit(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "MAX_FEED_BYTES", 10)
     FakeHttpClient.response = FakeStreamResponse(
         chunks=[b"12345", b"67890", b"x"],
@@ -139,7 +143,7 @@ def test_fetch_feed_rejects_stream_that_exceeds_limit(monkeypatch):
         FeedManager._fetch_feed("https://example.com/feed.xml")
 
 
-def test_parse_feed_and_episodes_from_sample_rss(monkeypatch):
+def test_parse_feed_and_episodes_from_sample_rss(monkeypatch: pytest.MonkeyPatch):
     sample_rss = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
   <channel>
@@ -185,7 +189,7 @@ def test_parse_feed_and_episodes_from_sample_rss(monkeypatch):
     assert episodes[0]["pub_date"].year == 2024
 
 
-def test_parse_problematic_feed_reproduces_issue(monkeypatch):
+def test_parse_problematic_feed_reproduces_issue(monkeypatch: pytest.MonkeyPatch):
     """
     Test to reproduce and debug the specific parsing issue with a known problematic feed.
     """

@@ -8,6 +8,7 @@ from filelock import Timeout
 from app.core import cuda_runtime as cuda
 from app.core.config import settings
 from app.infra.database import get_db_connection
+from app.infra.database import load_preferences as preferences
 
 logger = logging.getLogger(__name__)
 PREFERENCE_KEYS = (
@@ -18,11 +19,6 @@ PREFERENCE_KEYS = (
     "whisper_cpu_threads",
     "ffmpeg_threads",
 )
-
-
-def preferences():
-    with get_db_connection() as conn:
-        return dict(conn.execute("SELECT * FROM app_settings WHERE id=1").fetchone())
 
 
 def config_key(runtime):

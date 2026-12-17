@@ -72,6 +72,6 @@
     const form = event.target.closest?.('.library-membership-form');
     if (!form) return;
     event.preventDefault();
-    submitMembership(form);
+    submitMembership(form).catch(() => console.error('dashboard-library: submitMembership failed'));
   });
 })();

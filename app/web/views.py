@@ -9,6 +9,8 @@ from fastapi.templating import Jinja2Templates
 from app.core.artwork import ArtworkWatermarker
 from app.core.config import is_default_session_secret
 from app.core.config import settings as runtime_settings
+from app.core.speech import speech_ready
+from app.core.utils import get_app_base_url, get_global_settings
 from app.infra.database import get_db_connection
 from app.infra.repository import (
     ApiTokenRepository,
@@ -25,8 +27,6 @@ from app.web.template_filters import simple_markdown as safe_simple_markdown
 
 logger = logging.getLogger(__name__)
 
-from app.core.speech import speech_ready
-from app.core.utils import get_app_base_url, get_global_settings
 
 TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates")
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
@@ -56,7 +56,7 @@ feed_token_repo = FeedTokenRepository()
 api_token_repo = ApiTokenRepository()
 
 
-def _append_feed_access_to_enclosures(xml_content: str, param_name: str, token_value: str) -> str:
+def append_feed_access_to_enclosures(xml_content: str, param_name: str, token_value: str) -> str:
     """Append a feed access query parameter to enclosure URLs in RSS XML."""
     encoded_value = quote(token_value, safe="")
 
@@ -68,7 +68,7 @@ def _append_feed_access_to_enclosures(xml_content: str, param_name: str, token_v
     return re.sub(r'(enclosure\s+url=")(https?://[^"]+)', inject_auth, xml_content)
 
 
-def _safe_local_redirect(target: str | None, fallback: str) -> str:
+def safe_local_redirect(target: str | None, fallback: str) -> str:
     """Allow redirects only to local app paths."""
     if not target:
         return fallback
@@ -80,12 +80,12 @@ def _safe_local_redirect(target: str | None, fallback: str) -> str:
 # Helper to get settings
 
 
-def _real_user_id(user) -> int | None:
+def real_user_id(user) -> int | None:
     user_id = getattr(user, "id", None)
     return user_id if user_id and user_id > 0 else None
 
 
-def _reconcile_artwork_and_feeds(subscription_ids: list[int] | None = None) -> None:
+def reconcile_artwork_and_feeds(subscription_ids: list[int] | None = None) -> None:
     from app.core.rss_gen import RSSGenerator
 
     service = ArtworkWatermarker()
@@ -220,7 +220,7 @@ def get_or_create_feed_token(request: Request, user_obj=None) -> str:
     return token
 
 
-def _admin_context(request: Request, active_tab: str) -> dict:
+def admin_context(request: Request, active_tab: str) -> dict:
     settings = get_global_settings()
     return {
         "csp_nonce": get_csp_nonce(request),

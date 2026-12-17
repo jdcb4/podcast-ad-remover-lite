@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -23,7 +24,7 @@ def fixture(path, count=2400):
     return MP3(path)
 
 
-def test_frame_ranges_and_limits(tmp_path):
+def test_frame_ranges_and_limits(tmp_path: Path):
     audio = fixture(tmp_path / "x")
     windows = list(audio.windows(40, 450000, 5))
     assert len(windows) > 2 and windows[-1][1] == audio.count
@@ -37,7 +38,7 @@ def test_frame_ranges_and_limits(tmp_path):
         MP3(audio.path)
 
 
-def test_resume_and_split(tmp_path, monkeypatch):
+def test_resume_and_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     audio = fixture(tmp_path / "a.mp3", 6000)
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "test")
     calls = []
@@ -71,7 +72,7 @@ def test_resume_and_split(tmp_path, monkeypatch):
         ("gemini", "gemini-3.8-flash"),
     ],
 )
-def test_provider_contract(tmp_path, provider, model):
+def test_provider_contract(tmp_path: Path, provider, model):
     clip = fixture(tmp_path / "sample", 2).path
     rows = [dict(start=0, end=1, text="Hello")]
 
@@ -116,7 +117,9 @@ def test_bad_responses():
         stt.checked(httpx.Response(401), "openai")
 
 
-def test_cloud_settings_preserve_analysis_and_voice(isolated_data_dir, monkeypatch):
+def test_cloud_settings_preserve_analysis_and_voice(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     from app.web import router as web
 
     monkeypatch.setattr(settings, "CLOUD_AUDIO", True)
@@ -156,7 +159,7 @@ def test_cloud_settings_preserve_analysis_and_voice(isolated_data_dir, monkeypat
         ) == ("openai", "whisper-1", "", "custom", "existing", "gemini")
 
 
-def test_stt_separate_claim_limit(isolated_data_dir):
+def test_stt_separate_claim_limit(isolated_data_dir: Path):
     from app.infra.repository import JobRepository
 
     init_db()
@@ -190,7 +193,9 @@ def test_stt_separate_claim_limit(isolated_data_dir):
         current_claim.reset(token)
 
 
-def test_upgrade_from_previous_schema_keeps_data_and_backup(isolated_data_dir, monkeypatch):
+def test_upgrade_from_previous_schema_keeps_data_and_backup(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     import sqlite3
 
     from app.infra import database
@@ -230,7 +235,9 @@ def test_upgrade_from_previous_schema_keeps_data_and_backup(isolated_data_dir, m
         assert old.execute("SELECT guid FROM episodes WHERE id=90").fetchone()[0] == "test"
 
 
-def test_deepinfra_recovers_gap_and_reuses_paid_slices(tmp_path, monkeypatch):
+def test_deepinfra_recovers_gap_and_reuses_paid_slices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     audio = fixture(tmp_path / "audio.mp3")
     calls = []
 

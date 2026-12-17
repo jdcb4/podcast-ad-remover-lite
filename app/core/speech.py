@@ -36,7 +36,7 @@ VOICES = {
 
 
 def speech_configuration(values):
-    from app.core.ai_services import normalize_openai_base_url
+    from app.core.provider_settings import normalize_openai_base_url
 
     provider = values.get("tts_provider")
     if provider not in PROVIDERS:
@@ -73,7 +73,7 @@ def speech_ready(values):
 
 
 async def generate_speech(text, output_path, values):
-    from app.core.ai_services import raise_permanent_provider_error, rate_limit_error
+    from app.core.provider_errors import raise_permanent_provider_error, rate_limit_error
 
     provider, model, voice, key, base = speech_configuration(values)
     if not isinstance(text, str) or not text.strip():
@@ -172,7 +172,7 @@ async def generate_speech(text, output_path, values):
             if cooldown:
                 from datetime import datetime, timezone
 
-                from app.core.ai_services import RateLimitError
+                from app.core.provider_errors import RateLimitError
 
                 raise RateLimitError(
                     str(cooldown),

@@ -7,7 +7,7 @@ from app.core import speech_catalog as catalog
 from app.core.config import settings
 
 
-def transport(monkeypatch, handler):
+def transport(monkeypatch: pytest.MonkeyPatch, handler):
     original = httpx.AsyncClient
     monkeypatch.setattr(
         catalog.httpx,
@@ -16,7 +16,7 @@ def transport(monkeypatch, handler):
     )
 
 
-def test_gemini_catalog_pages_models_and_prebuilt_voices(monkeypatch):
+def test_gemini_catalog_pages_models_and_prebuilt_voices(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "environment-key")
     seen = []
 
@@ -52,7 +52,9 @@ def test_gemini_catalog_pages_models_and_prebuilt_voices(monkeypatch):
     assert len(seen) == 3
 
 
-def test_openrouter_discovery_filters_speech_and_does_not_invent_voices(monkeypatch):
+def test_openrouter_discovery_filters_speech_and_does_not_invent_voices(
+    monkeypatch: pytest.MonkeyPatch,
+):
     def handler(request):
         assert request.url.params["output_modalities"] == "speech"
         return httpx.Response(200, json={"data": [{"id": "vendor/speech"}]})
@@ -63,7 +65,9 @@ def test_openrouter_discovery_filters_speech_and_does_not_invent_voices(monkeypa
     assert "depend on the selected model" in result["note"]
 
 
-def test_custom_credentials_isolated_and_missing_voice_catalog_explained(monkeypatch):
+def test_custom_credentials_isolated_and_missing_voice_catalog_explained(
+    monkeypatch: pytest.MonkeyPatch,
+):
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "not-for-custom")
 
     def handler(request):

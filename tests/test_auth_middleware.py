@@ -1,4 +1,5 @@
 import base64
+from pathlib import Path
 
 import pytest
 from starlette.requests import Request
@@ -45,7 +46,9 @@ def enable_dashboard_auth() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
-async def test_auth_disabled_rejects_cross_origin_management_writes(isolated_data_dir, method):
+async def test_auth_disabled_rejects_cross_origin_management_writes(
+    isolated_data_dir: Path, method
+):
     init_db()
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET auth_enabled = 0 WHERE id = 1")
@@ -106,7 +109,9 @@ def set_feed_auth(
 
 
 @pytest.mark.asyncio
-async def test_dashboard_auth_redirects_management_but_allows_public_subscribe(isolated_data_dir):
+async def test_dashboard_auth_redirects_management_but_allows_public_subscribe(
+    isolated_data_dir: Path,
+):
     init_db()
     enable_dashboard_auth()
     calls = []
@@ -125,7 +130,7 @@ async def test_dashboard_auth_redirects_management_but_allows_public_subscribe(i
 
 
 @pytest.mark.asyncio
-async def test_dashboard_auth_bypasses_feed_paths_for_feed_auth_middleware(isolated_data_dir):
+async def test_dashboard_auth_bypasses_feed_paths_for_feed_auth_middleware(isolated_data_dir: Path):
     init_db()
     enable_dashboard_auth()
     calls = []
@@ -141,7 +146,7 @@ async def test_dashboard_auth_bypasses_feed_paths_for_feed_auth_middleware(isola
 
 
 @pytest.mark.asyncio
-async def test_feed_auth_mode_is_independent_from_dashboard_auth(isolated_data_dir):
+async def test_feed_auth_mode_is_independent_from_dashboard_auth(isolated_data_dir: Path):
     init_db()
     set_feed_auth(enabled=False)
     calls = []
@@ -161,7 +166,9 @@ async def test_feed_auth_mode_is_independent_from_dashboard_auth(isolated_data_d
 
 
 @pytest.mark.asyncio
-async def test_feed_auth_accepts_valid_feed_token_and_rejects_revoked_token(isolated_data_dir):
+async def test_feed_auth_accepts_valid_feed_token_and_rejects_revoked_token(
+    isolated_data_dir: Path,
+):
     init_db()
     set_feed_auth(enabled=True)
     token_repo = FeedTokenRepository()
@@ -189,7 +196,7 @@ async def test_feed_auth_accepts_valid_feed_token_and_rejects_revoked_token(isol
 
 
 @pytest.mark.asyncio
-async def test_feed_auth_accepts_hashed_standalone_basic_auth(isolated_data_dir):
+async def test_feed_auth_accepts_hashed_standalone_basic_auth(isolated_data_dir: Path):
     init_db()
     set_feed_auth(enabled=True, username="feeduser", password_hash=hash_password("feedpass"))
     credentials = base64.b64encode(b"feeduser:feedpass").decode("ascii")

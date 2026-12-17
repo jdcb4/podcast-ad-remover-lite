@@ -16,7 +16,9 @@ from app.infra.database import get_db_connection
 from app.infra.repository import JobRepository
 
 
-def test_provider_budget_persists_across_attempts_and_records_usage(episodes, monkeypatch):
+def test_provider_budget_persists_across_attempts_and_records_usage(
+    episodes, monkeypatch: pytest.MonkeyPatch
+):
     repo, jobs = episodes
     monkeypatch.setattr(settings, "MAX_PROVIDER_CALLS_PER_JOB", 1)
     claim = jobs.claim_due(1)[0]
@@ -54,7 +56,9 @@ def test_retry_after_and_daily_limits_are_provider_specific():
         raise_permanent_provider_error(error)
 
 
-def test_scratch_reservations_stop_claims_and_stage_before_disk_exhaustion(episodes, monkeypatch):
+def test_scratch_reservations_stop_claims_and_stage_before_disk_exhaustion(
+    episodes, monkeypatch: pytest.MonkeyPatch
+):
     monkeypatch.setattr(
         "shutil.disk_usage", lambda _: SimpleNamespace(free=settings.MIN_FREE_SPACE_BYTES + 10)
     )

@@ -66,8 +66,9 @@ def test_local_time_never_lands_in_an_html_attribute_at_these_three_sites():
 
 
 def test_router_latest_episode_date_uses_utc_iso_not_raw_isoformat():
-    source = _source(ROUTER)
+    import ast
 
+    source = ast.unparse(ast.parse(_source(ROUTER)))
     assert (
         "latest_episode_date = utc_iso(latest_any_ep['pub_date']) or str(latest_any_ep['pub_date'])"
         in source
@@ -206,7 +207,7 @@ def test_public_subscribe_badge_falls_back_for_an_unparseable_pub_date(env):
 
 
 @pytest.mark.asyncio
-async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_dir):
+async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_dir: Path):
     """End-to-end through the real app: GET '/' with a seeded episode and
     confirm both data-recent attributes (table row + grid card) carry the
     Z-suffixed instant, not a bare local-naive string.
@@ -260,7 +261,7 @@ async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_d
 
 @pytest.mark.asyncio
 async def test_dashboard_data_recent_attribute_empty_for_zero_episode_subscription(
-    isolated_data_dir,
+    isolated_data_dir: Path,
 ):
     """End-to-end through the real app: GET '/' for a subscription with no
     episode rows at all must render data-recent="", never data-recent="None".

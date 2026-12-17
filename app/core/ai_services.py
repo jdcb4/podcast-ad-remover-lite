@@ -11,7 +11,6 @@ import sys
 import time
 import wave
 from typing import Dict, List
-from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -19,98 +18,19 @@ from app.core.config import settings
 from app.core.model_defaults import MODEL_DEFAULTS
 from app.core.prompt_defaults import LEGACY_DEFAULTS
 from app.core.provider_budget import ProviderBudgetExceeded, provider_request
+from app.core.provider_errors import PermanentProviderError as PermanentProviderError
+from app.core.provider_errors import RateLimitError as RateLimitError
+from app.core.provider_errors import (
+    raise_permanent_provider_error as raise_permanent_provider_error,
+)
+from app.core.provider_errors import rate_limit_error as rate_limit_error
+from app.core.provider_settings import normalize_openai_base_url as normalize_openai_base_url
 
 logger = logging.getLogger(__name__)
 
 
 class AnalysisError(ValueError):
     """The provider did not return a complete, usable segmentation result."""
-
-
-class PermanentProviderError(RuntimeError):
-    """Configuration or billing failures require an operator change."""
-
-
-class RateLimitError(Exception):
-    """Custom exception for API rate limit errors with retry timing info."""
-
-    def __init__(
-        self,
-        message: str,
-        is_daily_limit: bool = False,
-        provider: str = "gemini",
-        retry_after: float | None = None,
-        retry_at=None,
-    ):
-        super().__init__(message)
-        self.is_daily_limit = is_daily_limit  # True = wait until midnight PT, False = short retry
-        self.provider = provider
-        self.original_message = message
-        self.retry_after = retry_after
-        self.retry_at = retry_at
-
-    def get_next_retry_time(self):
-        """Calculate appropriate retry time based on limit type."""
-        from datetime import datetime, timedelta
-        from zoneinfo import ZoneInfo
-
-        if self.retry_at is not None:
-            return self.retry_at
-        if self.retry_after is not None:
-            return datetime.utcnow() + timedelta(seconds=max(1, min(self.retry_after, 86400)))
-
-        if self.is_daily_limit:
-            # Daily limit: retry at midnight Pacific Time + 5 min buffer
-            pacific = ZoneInfo("America/Los_Angeles")
-            now_pt = datetime.now(pacific)
-            # Next midnight
-            midnight_pt = now_pt.replace(hour=0, minute=5, second=0, microsecond=0)
-            if midnight_pt <= now_pt:
-                midnight_pt += timedelta(days=1)
-            # Convert to naive UTC for database storage
-            return midnight_pt.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-        else:
-            # Per-minute limit: short 2-minute retry
-            from app.core.time_utils import now_utc
-
-            return now_utc() + timedelta(minutes=2)
-
-
-def rate_limit_error(error, provider):
-    from datetime import datetime, timezone
-    from email.utils import parsedate_to_datetime
-
-    headers = getattr(getattr(error, "response", None), "headers", {})
-    value = headers.get("retry-after") if headers else None
-    seconds = None
-    if value:
-        try:
-            seconds = float(value)
-        except ValueError:
-            try:
-                seconds = (
-                    parsedate_to_datetime(value) - datetime.now(timezone.utc)
-                ).total_seconds()
-            except (ValueError, TypeError):
-                pass
-    daily = provider == "gemini" and any(
-        word in str(error).lower() for word in ("per_day", "perday", "daily")
-    )
-    return RateLimitError(str(error), is_daily_limit=daily, provider=provider, retry_after=seconds)
-
-
-def raise_permanent_provider_error(error):
-    if isinstance(error, (ProviderBudgetExceeded, PermanentProviderError)):
-        raise error
-    status = getattr(error, "status_code", None) or getattr(
-        getattr(error, "response", None), "status_code", None
-    )
-    if status in (401, 403) or any(
-        code in str(error).lower() for code in ("insufficient_quota", "billing_hard_limit")
-    ):
-        raise PermanentProviderError(
-            "Provider authentication or billing failed; review provider settings"
-        ) from error
 
 
 def record_usage(metrics, response):
@@ -124,30 +44,6 @@ def record_usage(metrics, response):
             if isinstance(value, int):
                 metrics[key] = value
                 break
-
-
-def normalize_openai_base_url(value: str) -> str:
-    """Validate and normalize an operator-supplied OpenAI-compatible API base URL."""
-    candidate = (value or "").strip()
-    if not candidate:
-        raise ValueError("Custom API base URL is required.")
-
-    parsed = urlsplit(candidate)
-    if parsed.scheme not in {"http", "https"}:
-        raise ValueError("Custom API base URL must use http:// or https://.")
-    if not parsed.hostname:
-        raise ValueError("Custom API base URL must include a hostname.")
-    if parsed.username or parsed.password:
-        raise ValueError("Custom API base URL must not contain credentials.")
-    if parsed.query or parsed.fragment:
-        raise ValueError("Custom API base URL must not contain a query string or fragment.")
-    try:
-        parsed.port
-    except ValueError as exc:
-        raise ValueError("Custom API base URL contains an invalid port.") from exc
-
-    normalized_path = parsed.path.rstrip("/")
-    return urlunsplit((parsed.scheme, parsed.netloc, normalized_path, "", ""))
 
 
 class Transcriber:
@@ -736,13 +632,6 @@ class AdDetector:
         except Exception:
             pass
         return {}
-
-    @staticmethod
-    def _parse_model_setting(value, default):
-        from app.core.provider_settings import first_value
-
-        model = first_value(value, first_value(default))
-        return [model] if model else []
 
     def _get_gemini_api_keys(self):
         from app.core.provider_settings import credential

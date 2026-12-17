@@ -9,7 +9,7 @@ from app.infra.database import init_db
 from scripts.migration_dry_run import run_migration_dry_run
 
 
-def test_snapshot_includes_committed_wal_and_restores(isolated_data_dir, tmp_path):
+def test_snapshot_includes_committed_wal_and_restores(isolated_data_dir: Path, tmp_path: Path):
     init_db()
     live = sqlite3.connect(settings.DB_PATH)
     try:
@@ -34,7 +34,7 @@ def test_snapshot_includes_committed_wal_and_restores(isolated_data_dir, tmp_pat
         live.close()
 
 
-def test_startup_snapshot_precedes_legacy_schema_changes(isolated_data_dir):
+def test_startup_snapshot_precedes_legacy_schema_changes(isolated_data_dir: Path):
     with sqlite3.connect(settings.DB_PATH) as conn:
         conn.execute("CREATE TABLE pre_upgrade_marker (id INTEGER)")
     init_db()

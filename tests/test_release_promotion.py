@@ -13,7 +13,7 @@ SOURCE = REPOSITORY + "@" + DIGEST
 
 
 @pytest.fixture
-def registry(monkeypatch):
+def registry(monkeypatch: pytest.MonkeyPatch):
     state = {
         "calls": [],
         "published": False,
@@ -184,7 +184,7 @@ def test_tagging_failure_propagates(registry):
         promote()
 
 
-def test_release_push_requires_source_and_never_builds(monkeypatch):
+def test_release_push_requires_source_and_never_builds(monkeypatch: pytest.MonkeyPatch):
     from scripts import publish_docker as release
 
     monkeypatch.setattr(release.sys, "argv", ["publish_docker.py", "--push", "--skip-verify"])
@@ -196,7 +196,7 @@ def test_release_push_requires_source_and_never_builds(monkeypatch):
         release.main()
 
 
-def test_failed_promotion_propagates(monkeypatch):
+def test_failed_promotion_propagates(monkeypatch: pytest.MonkeyPatch):
     from scripts import publish_docker as release
 
     monkeypatch.setattr(

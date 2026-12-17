@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +19,7 @@ from app.web.template_filters import local_time
         ("America/Los_Angeles", "2026-09-01 02:30:00"),
     ],
 )
-def test_dashboard_view_switches_keep_browser_local_dates(isolated_data_dir, zone, published):
+def test_dashboard_view_switches_keep_browser_local_dates(isolated_data_dir: Path, zone, published):
     init_db()
     with get_db_connection() as conn:
         conn.execute(

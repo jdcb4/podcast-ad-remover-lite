@@ -128,7 +128,7 @@ def test_hand_rolled_episode_date_code_is_gone():
         assert "toLocaleDateString" not in source
 
 
-def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_dir):
+def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_dir: Path):
     import asyncio
 
     from app.infra.database import get_db_connection, init_db
@@ -155,7 +155,7 @@ def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_
     assert payload["episodes"][0]["pub_date"] == "2026-01-01T10:00:00Z"
 
 
-def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir):
+def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir: Path):
     """A NULL pub_date must stay falsy rather than becoming the string 'None'."""
     import asyncio
 
@@ -183,7 +183,7 @@ def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir):
     assert not payload["episodes"][0]["pub_date"]
 
 
-def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir):
+def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir: Path):
     """SELECT * returns four timestamp columns; shipping one normalized and
     three raw is the same "two formats in one row" defect Task 7 removed
     from the queue endpoints.
