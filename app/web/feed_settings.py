@@ -283,13 +283,13 @@ async def update_global_subscription_settings(
     with get_db_connection() as conn:
         conn.execute(
             """
-            UPDATE app_settings 
-            SET default_remove_ads = ?, 
-                default_remove_promos = ?, 
-                default_remove_intros = ?, 
-                default_remove_outros = ?, 
+            UPDATE app_settings
+            SET default_remove_ads = ?,
+                default_remove_promos = ?,
+                default_remove_intros = ?,
+                default_remove_outros = ?,
                 default_ai_rewrite_description = ?,
-                default_ai_audio_summary = ?, 
+                default_ai_audio_summary = ?,
                 default_append_title_intro = ?,
                 default_watermark_artwork = ?,
                 default_retention_limit = ?,

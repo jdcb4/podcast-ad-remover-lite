@@ -58,9 +58,9 @@ async def view_transcript(id: int, request: Request):
 
     with get_db_connection() as conn:
         row = conn.execute(
-            """SELECT e.id, e.title, e.pub_date, e.duration, e.guid, s.slug as subscription_slug, e.transcript_path 
-               FROM episodes e 
-               JOIN subscriptions s ON e.subscription_id = s.id 
+            """SELECT e.id, e.title, e.pub_date, e.duration, e.guid, s.slug as subscription_slug, e.transcript_path
+               FROM episodes e
+               JOIN subscriptions s ON e.subscription_id = s.id
                WHERE e.id = ?""",
             (id,),
         ).fetchone()
@@ -96,9 +96,9 @@ async def get_transcript_json(id: int):
 
     with get_db_connection() as conn:
         row = conn.execute(
-            """SELECT e.guid, s.slug, e.transcript_path 
-               FROM episodes e 
-               JOIN subscriptions s ON e.subscription_id = s.id 
+            """SELECT e.guid, s.slug, e.transcript_path
+               FROM episodes e
+               JOIN subscriptions s ON e.subscription_id = s.id
                WHERE e.id = ?""",
             (id,),
         ).fetchone()
@@ -117,9 +117,9 @@ async def get_report(id: int):
 
     with get_db_connection() as conn:
         row = conn.execute(
-            """SELECT e.guid, s.slug, e.report_path, e.ad_report_path 
-               FROM episodes e 
-               JOIN subscriptions s ON e.subscription_id = s.id 
+            """SELECT e.guid, s.slug, e.report_path, e.ad_report_path
+               FROM episodes e
+               JOIN subscriptions s ON e.subscription_id = s.id
                WHERE e.id = ?""",
             (id,),
         ).fetchone()

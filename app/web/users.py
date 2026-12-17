@@ -25,9 +25,9 @@ def _recent_login_history() -> list[dict]:
     with get_db_connection() as conn:
         thirty_days_ago = (now_utc() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
         rows = conn.execute(
-            """SELECT * FROM login_attempts 
-               WHERE timestamp > ? 
-               ORDER BY timestamp DESC 
+            """SELECT * FROM login_attempts
+               WHERE timestamp > ?
+               ORDER BY timestamp DESC
                LIMIT 100""",
             (thirty_days_ago,),
         ).fetchall()

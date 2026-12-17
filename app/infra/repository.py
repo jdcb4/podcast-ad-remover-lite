@@ -125,15 +125,15 @@ class EpisodeRepository:
                     AND j.status IN ('queued', 'running', 'retry_scheduled', 'rate_limited')
                 WHERE e.status IN ('processing', 'pending', 'rate_limited')
                 OR (e.status = 'failed' AND e.next_retry_at IS NOT NULL)
-                ORDER BY 
+                ORDER BY
                     CASE COALESCE(j.status, e.status)
                         WHEN 'running' THEN 1
-                        WHEN 'processing' THEN 1 
+                        WHEN 'processing' THEN 1
                         WHEN 'queued' THEN 2
-                        WHEN 'pending' THEN 2 
+                        WHEN 'pending' THEN 2
                         WHEN 'retry_scheduled' THEN 3
                         WHEN 'rate_limited' THEN 3
-                        ELSE 4 
+                        ELSE 4
                     END,
                     COALESCE(j.priority, 100) ASC,
                     COALESCE(j.next_run_at, e.next_retry_at, e.pub_date) ASC,
@@ -146,7 +146,7 @@ class EpisodeRepository:
         with get_db_connection() as conn:
             rows = conn.execute(
                 """
-                SELECT e.*, s.title as podcast_title 
+                SELECT e.*, s.title as podcast_title
                 FROM episodes e
                 JOIN subscriptions s ON e.subscription_id = s.id
                 WHERE e.status IN ('completed', 'failed', 'ignored')
@@ -262,10 +262,10 @@ class EpisodeRepository:
         with get_db_connection() as conn:
             conn.execute(
                 """
-                UPDATE episodes 
-                SET status = 'unprocessed', 
-                    processing_step = NULL, 
-                    progress = 0, 
+                UPDATE episodes
+                SET status = 'unprocessed',
+                    processing_step = NULL,
+                    progress = 0,
                     error_message = NULL,
                     retry_count = 0,
                     next_retry_at = NULL,
@@ -288,10 +288,10 @@ class EpisodeRepository:
         """Reset all 'processing' episodes to 'failed' on startup."""
         with get_db_connection() as conn:
             conn.execute("""
-                UPDATE episodes 
-                SET status = 'failed', 
+                UPDATE episodes
+                SET status = 'failed',
                     error_message = 'Interrupted by system restart',
-                    processing_step = 'interrupted', 
+                    processing_step = 'interrupted',
                     progress = 0,
                     next_retry_at = NULL
                 WHERE status = 'processing'
@@ -321,11 +321,11 @@ class EpisodeRepository:
         with self._write_connection(id) as conn:
             cursor = conn.execute(
                 """
-                UPDATE episodes 
-                SET status = 'failed', 
-                    retry_count = ?, 
-                    next_retry_at = ?, 
-                    error_message = ? 
+                UPDATE episodes
+                SET status = 'failed',
+                    retry_count = ?,
+                    next_retry_at = ?,
+                    error_message = ?
                 WHERE id = ?
                   AND status = 'processing'
                   AND EXISTS (
@@ -348,9 +348,9 @@ class EpisodeRepository:
         with self._write_connection(id) as conn:
             cursor = conn.execute(
                 """
-                UPDATE episodes 
-                SET status = 'rate_limited', 
-                    next_retry_at = ?, 
+                UPDATE episodes
+                SET status = 'rate_limited',
+                    next_retry_at = ?,
                     error_message = ?,
                     processing_step = 'Waiting for API quota reset'
                 WHERE id = ?
@@ -552,8 +552,8 @@ class EpisodeRepository:
             if condition_status:
                 cursor = conn.execute(
                     """
-                    UPDATE episodes 
-                    SET status = ? 
+                    UPDATE episodes
+                    SET status = ?
                     WHERE subscription_id = ? AND guid = ? AND (status = ? or status = 'pending_manual')
                       AND EXISTS (
                           SELECT 1 FROM subscriptions s
@@ -567,8 +567,8 @@ class EpisodeRepository:
             else:
                 cursor = conn.execute(
                     """
-                    UPDATE episodes 
-                    SET status = ? 
+                    UPDATE episodes
+                    SET status = ?
                     WHERE subscription_id = ? AND guid = ?
                       AND EXISTS (
                           SELECT 1 FROM subscriptions s
@@ -636,7 +636,7 @@ class EpisodeRepository:
                 return False
             cursor = conn.execute(
                 """
-                UPDATE episodes 
+                UPDATE episodes
                 SET status = 'ignored',
                     local_filename = NULL,
                     transcript_path = NULL,

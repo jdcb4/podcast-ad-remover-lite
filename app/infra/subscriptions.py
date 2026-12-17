@@ -490,11 +490,11 @@ class SubscriptionRepository:
                 inherit_retention = False
             conn.execute(
                 """
-                UPDATE subscriptions 
-                SET remove_ads = ?, 
-                    remove_promos = ?, 
-                    remove_intros = ?, 
-                    remove_outros = ?, 
+                UPDATE subscriptions
+                SET remove_ads = ?,
+                    remove_promos = ?,
+                    remove_intros = ?,
+                    remove_outros = ?,
                     custom_instructions = ?,
                     append_summary = ?,
                     append_title_intro = ?,

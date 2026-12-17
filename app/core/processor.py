@@ -623,7 +623,7 @@ class Processor(EpisodePipeline):
                     SELECT e.id, e.title FROM episodes e
                     LEFT JOIN subscriptions s ON e.subscription_id = s.id
                     CROSS JOIN app_settings a
-                    WHERE e.status = 'completed' 
+                    WHERE e.status = 'completed'
                       AND e.is_manual_download = 1
                       AND s.source_type='rss' AND s.keep_whole_show=0 AND s.processing_paused=0
                       AND datetime(e.processed_at) < datetime(
@@ -643,7 +643,7 @@ class Processor(EpisodePipeline):
                 # Uses Window Functions (SQLite 3.25+)
                 try:
                     cursor = conn.execute("""
-                        SELECT t.id, t.title 
+                        SELECT t.id, t.title
                         FROM (
                            SELECT e.id, e.title, e.subscription_id,
                                   ROW_NUMBER() OVER (
@@ -651,7 +651,7 @@ class Processor(EpisodePipeline):
                                       ORDER BY e.pub_date DESC
                                   ) as rn
                            FROM episodes e
-                           WHERE status='completed' 
+                           WHERE status='completed'
                              AND (is_manual_download IS NULL OR is_manual_download=0)
                         ) t
                         JOIN subscriptions s ON t.subscription_id = s.id

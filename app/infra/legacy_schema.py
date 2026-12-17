@@ -63,14 +63,14 @@ def _settings(cursor: sqlite3.Cursor) -> None:
         retention_days INTEGER DEFAULT 30,
         check_interval_minutes INTEGER DEFAULT 60,
         daily_download_limit INTEGER DEFAULT 0,
-        
+
         ad_prompt_base TEXT,
         ad_target_sponsor TEXT,
         ad_target_promo TEXT,
         ad_target_intro TEXT,
         ad_target_outro TEXT,
         summary_prompt_template TEXT,
-        
+
         active_ai_provider TEXT DEFAULT 'gemini',
         openai_api_key TEXT,
         anthropic_api_key TEXT,
@@ -79,7 +79,7 @@ def _settings(cursor: sqlite3.Cursor) -> None:
         anthropic_model TEXT DEFAULT '[\"claude-fable-5-1\", \"claude-opus-5\", \"claude-sonnet-5\", \"claude-haiku-4-5-20251001\"]',
         openrouter_model TEXT DEFAULT '["openai/gpt-5.6-terra", "openai/gpt-5.6-luna", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-4.5", "google/gemini-3.8-flash", "google/gemini-3.5-flash-lite", "tencent/hy4-preview", "tencent/hy3", "z-ai/glm-5.3-flash", "z-ai/glm-5.3", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro"]',
         app_external_url TEXT,
-        
+
         enable_feed_auth INTEGER DEFAULT 0,
         feed_auth_username TEXT,
         feed_auth_password TEXT,
@@ -87,12 +87,12 @@ def _settings(cursor: sqlite3.Cursor) -> None:
         whisper_cpu_threads INTEGER DEFAULT 0,
         ffmpeg_threads INTEGER DEFAULT 0,
         unload_whisper_after_job INTEGER DEFAULT 0,
-        
+
         auth_enabled INTEGER DEFAULT 0,
         require_password_change INTEGER DEFAULT 0,
         initial_password TEXT,
         ip_allowlist TEXT,
-        
+
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """)
@@ -106,7 +106,7 @@ def _settings(cursor: sqlite3.Cursor) -> None:
     # Set default summary prompt template if not set
     cursor.execute(
         """
-        UPDATE app_settings 
+        UPDATE app_settings
         SET summary_prompt_template = ?
         WHERE id = 1 AND (summary_prompt_template IS NULL OR summary_prompt_template = '')
     """,
