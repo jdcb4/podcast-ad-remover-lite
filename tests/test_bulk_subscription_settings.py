@@ -8,7 +8,7 @@ from fastapi import BackgroundTasks, HTTPException
 from app.core.models import SubscriptionCreate
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
-from app.web.router import (
+from app.web.library import (
     bulk_delete_subscriptions,
     bulk_update_subscription_settings,
 )

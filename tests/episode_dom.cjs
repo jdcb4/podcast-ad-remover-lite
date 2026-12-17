@@ -38,6 +38,12 @@ async function run() {
   assert(w.document.getElementById('episodes-grid').textContent.includes('Latest result'));
   assert(!w.document.getElementById('episodes-grid').textContent.includes('Stale result'));
 
+  w.fetch = async () => Response.json({html: '<b>incomplete</b>', total: 2});
+  await w.performServerSearch('broken');
+  assert(w.document.getElementById('episodes-grid').textContent.includes('Latest result'));
+  assert.equal(w.document.getElementById('episodes-grid').getAttribute('aria-busy'), 'false');
+  assert(messages.includes('Invalid episode response.'));
+
   w.fetch = async () => Response.json({detail: 'Forbidden by ownership policy'}, {status: 403});
   messages.length = 0;
   await w.deleteEpisode(90);

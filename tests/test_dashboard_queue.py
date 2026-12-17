@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.web import router as web_router
+from app.web import dashboard as web_router
 
 
 @pytest.mark.asyncio

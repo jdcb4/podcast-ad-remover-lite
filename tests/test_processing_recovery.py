@@ -124,8 +124,8 @@ async def test_pipeline_preserves_publication_on_feed_failure_and_failed_reproce
         return str(target)
     async def notify(*args, **kwargs):
         pass
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=download))
-    monkeypatch.setattr('app.core.processor.send_notification_async', notify)
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.send_notification_async', notify)
     claim = jobs.claim_due(1)[0]
     processor = Processor()
     processor.ep_repo = EpisodeRepository(attempt=(claim['job_id'], claim['claim_token']))
@@ -161,8 +161,8 @@ async def test_pipeline_preserves_publication_on_feed_failure_and_failed_reproce
     def fail_analysis(*args, **kwargs):
         raise RuntimeError('injected provider failure')
     monkeypatch.setattr(worker.ad_detector,'classify_timeline',fail_analysis)
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=download))
-    monkeypatch.setattr('app.core.processor.send_notification_async', notify)
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.send_notification_async', notify)
     await worker._process_episode_inner(repo.get_by_id(first.id), sub, replacement)
     failed = repo.get_by_id(first.id)
     assert failed.status == 'failed'
@@ -191,8 +191,8 @@ async def test_retry_reuses_verified_transcription_and_analysis(local_audio_back
         calls['detect'] += 1
         return fixture_analysis(units)
     async def notify(*args, **kwargs): pass
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=download))
-    monkeypatch.setattr('app.core.processor.send_notification_async', notify)
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.send_notification_async', notify)
     original_cut = AudioProcessor.remove_segments
     def fail_cut(*args, **kwargs): raise OSError('injected FFmpeg failure')
     monkeypatch.setattr(AudioProcessor, 'remove_segments', fail_cut)

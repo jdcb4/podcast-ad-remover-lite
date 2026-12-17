@@ -360,18 +360,18 @@ async def update_subscription_settings(
 
     sub_repo.update_settings(
         subscription_id,
-        updates.get("remove_ads", stored.get("remove_ads")),
-        updates.get("remove_promos", stored.get("remove_promos")),
-        updates.get("remove_intros", stored.get("remove_intros")),
-        updates.get("remove_outros", stored.get("remove_outros")),
-        updates.get("custom_instructions", stored.get("custom_instructions")),
-        updates.get("append_summary", stored.get("append_summary")),
-        updates.get("append_title_intro", stored.get("append_title_intro")),
-        updates.get("ai_rewrite_description", stored.get("ai_rewrite_description")),
-        updates.get("ai_audio_summary", stored.get("ai_audio_summary")),
-        updates.get("retention_days", stored.get("retention_days") or 30),
-        updates.get("manual_retention_days", stored.get("manual_retention_days") or 14),
-        (
+        remove_ads=updates.get("remove_ads", stored.get("remove_ads")),
+        remove_promos=updates.get("remove_promos", stored.get("remove_promos")),
+        remove_intros=updates.get("remove_intros", stored.get("remove_intros")),
+        remove_outros=updates.get("remove_outros", stored.get("remove_outros")),
+        custom_instructions=updates.get("custom_instructions", stored.get("custom_instructions")),
+        append_summary=updates.get("append_summary", stored.get("append_summary")),
+        append_title_intro=updates.get("append_title_intro", stored.get("append_title_intro")),
+        ai_rewrite_description=updates.get("ai_rewrite_description", stored.get("ai_rewrite_description")),
+        ai_audio_summary=updates.get("ai_audio_summary", stored.get("ai_audio_summary")),
+        retention_days=updates.get("retention_days", stored.get("retention_days") or 30),
+        manual_retention_days=updates.get("manual_retention_days", stored.get("manual_retention_days") or 14),
+        retention_limit=(
             updates["retention_limit"]
             if "retention_limit" in updates
             else stored.get("retention_limit")

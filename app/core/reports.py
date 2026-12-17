@@ -31,7 +31,7 @@ def _timeline_sections(analysis: dict, policy: dict) -> str:
     return ''.join(parts)
 
 
-def render_ad_report(ep, ad_segments: list[dict], *, analysis: dict | None = None, edit_policy: dict | None = None) -> str:
+def _removal_rows(ad_segments: list[dict]) -> str:
     rows_html = ""
     for s in ad_segments:
         sponsorblock_evidence = []
@@ -66,6 +66,11 @@ def render_ad_report(ep, ad_segments: list[dict], *, analysis: dict | None = Non
         </div>
         """
 
+    return rows_html
+
+
+def render_ad_report(ep, ad_segments: list[dict], *, analysis: dict | None = None, edit_policy: dict | None = None) -> str:
+    rows_html = _removal_rows(ad_segments)
     html_content = f"""
     <html>
     <head>

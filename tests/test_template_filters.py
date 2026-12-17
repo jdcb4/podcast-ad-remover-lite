@@ -5,7 +5,7 @@ from app.web.template_filters import simple_markdown
 
 
 def test_router_registers_standalone_template_filters():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = Path("app/web/views.py").read_text(encoding="utf-8")
 
     assert "templates.env.filters['simple_markdown'] = safe_simple_markdown" in router_source
     assert "templates.env.filters['clean_description'] = safe_clean_description" in router_source
@@ -168,7 +168,7 @@ def test_utc_isoformat_returns_plain_attribute_string():
 
 
 def test_router_registers_local_time_filters():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = Path("app/web/views.py").read_text(encoding="utf-8")
 
     assert "templates.env.filters['local_time'] = local_time" in router_source
     assert "templates.env.filters['utc_isoformat'] = utc_isoformat" in router_source

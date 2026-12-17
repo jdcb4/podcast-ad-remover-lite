@@ -1,13 +1,13 @@
-from fastapi import Request, HTTPException, status, Depends
-from fastapi.responses import RedirectResponse, JSONResponse
-from starlette.middleware.sessions import SessionMiddleware
-from typing import Optional
 import logging
+from typing import Optional
 
+from fastapi import HTTPException, Request, status
+from fastapi.responses import JSONResponse, RedirectResponse
+
+from app.core.models import User
 from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection
-from app.web.auth_utils import get_client_ip, is_ip_allowed, is_same_origin_request, verify_password
-from app.core.models import User
+from app.web.auth_utils import get_client_ip, is_ip_allowed, is_same_origin_request
 
 logger = logging.getLogger(__name__)
 

@@ -113,7 +113,7 @@ def import_feed(url: str, user_id: int | None) -> dict:
         try:
             sub = repo.create(
                 SubscriptionCreate(feed_url=feed_key(source.canonical_url)), source.title,
-                repo.available_slug(source.slug, source.external_id), source.image_url, source.description,
+                repo.available_slug(source.slug, source.external_id), image_url=source.image_url, description=source.description,
                 owner_user_id=user_id, source_type=source.source_type, source_external_id=source.external_id,
             )
         except ValueError:

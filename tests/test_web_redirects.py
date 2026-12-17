@@ -1,4 +1,4 @@
-from app.web.router import _safe_local_redirect
+from app.web.views import _safe_local_redirect
 
 
 def test_safe_local_redirect_preserves_local_paths():

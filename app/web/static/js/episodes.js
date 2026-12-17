@@ -15,6 +15,30 @@ const episodePage = JSON.parse(document.getElementById('episode-page-data').text
     let pageSequence = 0;
     let retryReset = false;
 
+    /**
+     * @param {HTMLElement} grid
+     * @param {HTMLElement | null} count
+     * @param {{episodes: unknown[], html: string, total: number, has_more: boolean}} data
+     * @param {boolean} reset
+     */
+    function applyEpisodePage(grid, count, data, reset) {
+            const selected = new Set(Array.from(document.querySelectorAll('.episode-checkbox:checked'), cb => cb.getAttribute('value')));
+            if (reset) grid.replaceChildren();
+            grid.insertAdjacentHTML('beforeend', data.html);
+            formatEpisodeDates(grid);
+            currentOffset = (reset ? 0 : currentOffset) + data.episodes.length;
+            totalEpisodes = data.total;
+            retryReset = false;
+            if (!currentOffset) grid.innerHTML = '<p class="col-span-full card p-6">No episodes match these filters. Try another filter or search.</p>';
+            for (const checkbox of grid.querySelectorAll('.episode-checkbox')) if (checkbox instanceof HTMLInputElement) checkbox.checked = selected.has(checkbox.value);
+            updateBatchActions();
+            if (count) count.textContent = `Showing ${currentOffset} of ${totalEpisodes} matching episodes`;
+            const more = document.getElementById('load-more-container');
+            if (more) more.style.display = data.has_more ? 'flex' : 'none';
+            const moreCount = document.getElementById('load-more-count');
+            if (moreCount) moreCount.textContent = `${currentOffset} of ${totalEpisodes}`;
+    }
+
     async function fetchEpisodePage(reset = false) {
         if (isLoading && !reset) return;
         if (pageRequest) pageRequest.abort();
@@ -34,21 +58,8 @@ const episodePage = JSON.parse(document.getElementById('episode-page-data').text
             if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new Error('Could not load episodes. Please retry.');
             const data = await response.json();
             if (sequence !== pageSequence) return;
-            const selected = new Set(Array.from(document.querySelectorAll('.episode-checkbox:checked'), cb => cb.value));
-            if (reset) grid.replaceChildren();
-            grid.insertAdjacentHTML('beforeend', data.html);
-            formatEpisodeDates(grid);
-            currentOffset = (reset ? 0 : currentOffset) + data.episodes.length;
-            totalEpisodes = data.total;
-            retryReset = false;
-            if (!currentOffset) grid.innerHTML = '<p class="col-span-full card p-6">No episodes match these filters. Try another filter or search.</p>';
-            for (const checkbox of grid.querySelectorAll('.episode-checkbox')) checkbox.checked = selected.has(checkbox.value);
-            updateBatchActions();
-            if (count) count.textContent = `Showing ${currentOffset} of ${totalEpisodes} matching episodes`;
-            const more = document.getElementById('load-more-container');
-            if (more) more.style.display = data.has_more ? 'flex' : 'none';
-            const moreCount = document.getElementById('load-more-count');
-            if (moreCount) moreCount.textContent = `${currentOffset} of ${totalEpisodes}`;
+            validateEpisodePage(data);
+            applyEpisodePage(grid, count, data, reset);
         } catch (error) {
             if (error.name !== 'AbortError' && sequence === pageSequence) {
                 retryReset = reset;
@@ -388,3 +399,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (currentFilter !== 'all') filterEpisodes(currentFilter);
     sheet?.addEventListener('cancel', event => { event.preventDefault(); closeActionSheet(); });
 });
+
+/** @param {unknown} data */
+function validateEpisodePage(data) {
+  if (!data || typeof data !== 'object' ||
+      !('episodes' in data) || !Array.isArray(data.episodes) ||
+      !('html' in data) || typeof data.html !== 'string' ||
+      !('total' in data) || !Number.isInteger(data.total) ||
+      !('has_more' in data) || typeof data.has_more !== 'boolean') {
+    throw new Error('Invalid episode response.');
+  }
+}

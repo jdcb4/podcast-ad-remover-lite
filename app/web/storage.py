@@ -1,16 +1,18 @@
 """Admin-only storage operations; never accept filesystem paths from a request."""
 import asyncio
+
 from fastapi import APIRouter, Depends, Form, Request
 from filelock import Timeout
-from app.web.auth import require_admin
+
 from app.core import media_storage as storage
+from app.web.auth import require_admin
 
 router = APIRouter()
 
 
 @router.get('/admin/system/storage')
 async def storage_page(request: Request, user=Depends(require_admin)):
-    from app.web.router import templates, _admin_context
+    from app.web.views import _admin_context, templates
     context = _admin_context(request, 'system')
     context['storage'] = await asyncio.to_thread(storage.status)
     return templates.TemplateResponse(request=request, name='admin/storage.html', context=context)
@@ -23,7 +25,7 @@ async def storage_status(user=Depends(require_admin)):
 
 @router.post('/admin/system/storage')
 async def storage_action(request: Request, action: str = Form(...), confirmed: bool = Form(False), user=Depends(require_admin)):
-    from app.web.router import templates, _admin_context
+    from app.web.views import _admin_context, templates
     context = _admin_context(request, 'system')
     try:
         if action == 'preview':

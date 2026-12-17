@@ -58,7 +58,7 @@ async def create_subscription(sub: SubscriptionCreate, initial_count: int = 5, u
             SubscriptionCreate(feed_url=source.canonical_url),
             source.title,
             slug,
-            source.image_url,
+            image_url=source.image_url,
             **create_args,
         )
         await send_notification_async(

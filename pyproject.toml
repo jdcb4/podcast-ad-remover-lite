@@ -1,0 +1,59 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+indent-width = 4
+extend-exclude = ["build", "dist", "generated", "*_pb2.py", "*_pb2_grpc.py", "coverage"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = [
+    "E4", "E7", "E9", "F", "W", "I", "UP", "B", "C4", "C901", "SIM",
+    "ASYNC", "DTZ", "RUF100", "RUF006", "RUF012", "RUF013", "RUF021",
+    "PIE", "T10", "BLE001", "TRY201", "TRY203", "RET", "ARG001",
+    "N801", "N802", "N803", "N806", "A001", "A002", "A004",
+    "PGH003", "PGH004", "ANN401", "PT011", "PT012", "PT015", "PT018",
+    "PLW2901", "PLW0127", "PLR0917", "PLR1702",
+]
+# Only the two individually selected preview checks above are intended.
+preview = true
+explicit-preview-rules = true
+
+[tool.ruff.lint.mccabe]
+max-complexity = 20
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "scripts", "tests"]
+
+[tool.ruff.lint.pylint]
+max-positional-args = 6
+max-nested-blocks = 4
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["ARG001"]
+"**/test_*.py" = ["ARG001"]
+"**/*_test.py" = ["ARG001"]
+"**/conftest.py" = ["ARG001"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+docstring-code-format = false
+
+[tool.pyright]
+include = ["app", "tests", "scripts", "Documentation/cloud_audio_lab.py"]
+exclude = ["**/.venv", "**/__pycache__", "**/node_modules", "**/generated", "**/build", "**/dist", "**/*_pb2.py", "**/*_pb2_grpc.py"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+reportImportCycles = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnnecessaryCast = "error"
+reportUnusedCoroutine = "error"
+reportMatchNotExhaustive = "error"
+reportImplicitOverride = "warning"
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers --strict-config -ra"
+strict_xfail = true
+asyncio_default_fixture_loop_scope = "function"

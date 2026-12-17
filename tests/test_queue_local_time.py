@@ -80,7 +80,7 @@ def test_queue_refresh_js_localizes_timestamps():
 
 
 def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir):
-    from app.web.router import api_queue_status
+    from app.web.queue_views import api_queue_status
     import asyncio
 
     init_db()
@@ -114,7 +114,7 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir)
     raw 'YYYY-MM-DD HH:MM:SS' strings alongside Z-suffixed siblings in the
     same row.
     """
-    from app.web.router import api_queue_status
+    from app.web.queue_views import api_queue_status
     import asyncio
 
     init_db()
@@ -130,7 +130,7 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir)
 
 def test_v1_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir):
     """The two endpoints build one payload, so they cannot drift again."""
-    from app.web.router import api_queue_status
+    from app.web.queue_views import api_queue_status
     import asyncio
 
     from tests.conftest import auth_header, enable_ai_api, make_client

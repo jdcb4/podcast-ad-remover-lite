@@ -1,5 +1,6 @@
 (() => {
  'use strict';
+ function bindNavigation() {
  document.addEventListener('click', event => {
   if(event.target.closest('[data-add-podcast]') && document.getElementById('add-podcast-dialog')) { event.preventDefault(); document.getElementById('add-podcast-dialog').showModal(); }
   const open = event.target.closest('[data-open-dialog]');
@@ -31,6 +32,8 @@
   }
  });
  matchMedia('(max-width:900px)').addEventListener('change',()=>{if(sidebar?.hasAttribute('data-open'))setSidebar(false);});
+ }
+ function bindForms() {
  const setupProvider=document.getElementById('setup-provider');
  if(setupProvider){const update=()=>{document.getElementById('setup-custom').hidden=setupProvider.value!=='custom';};setupProvider.addEventListener('change',update);update();}
  document.querySelectorAll('.app-sidebar .primary-navigation>a,.mobile-bottom>a').forEach(link=>{
@@ -55,20 +58,8 @@
    const data=await response.json(); if(!response.ok) throw new Error(data.detail); output.textContent=data.system_prompt+'\n\n'+JSON.stringify(data.schema,null,2);
   } catch(error) { output.textContent=error.message; }
  });
- const provider = document.querySelector('[data-provider-select]');
- document.getElementById('setup-gpu')?.addEventListener('click',async()=>{
-  try { const response=await fetch('/admin/ai/cuda/setup',{method:'POST'}); document.getElementById('cuda-message').textContent=response.ok?'GPU setup started; status will update below.':'GPU setup failed. Check logs.'; } catch (_) { document.getElementById('cuda-message').textContent='Could not reach the server.'; }
- });
- document.getElementById('preview-speech')?.addEventListener('click',async()=>{
-  const status=document.getElementById('speech-status'),button=document.getElementById('preview-speech');button.disabled=true;status.textContent='Generating preview…';
-  try { const response=await fetch('/admin/ai/voice/preview',{method:'POST',body:new FormData(document.getElementById('aiForm'))}); if(!response.ok) throw new Error((await response.json()).detail);
-   const audio=document.getElementById('speech-preview'); if(audio.src) URL.revokeObjectURL(audio.src); audio.src=URL.createObjectURL(await response.blob()); audio.hidden=false; status.textContent='Preview ready';
-  } catch(error) {status.textContent=error.message;}finally{previewEnabled();}
- });
+ }
  const speechProvider=document.getElementById('speech-provider');
- const speechOptions={};
- for(const id of ['speech-models','speech-voices']) speechOptions[id]=Array.from(document.querySelectorAll(`#${id} option`)).map(o=>({provider:o.dataset.provider,value:o.value}));
- let catalogRequest=0;
  function options(id,values){
   const list=document.getElementById(id), field=document.getElementById(id==='speech-models'?'speech-model':'speech-voice'), picker=document.getElementById(field.id+'-picker');
   list.replaceChildren();picker.replaceChildren();
@@ -77,6 +68,49 @@
   const manual=document.createElement('option');manual.value='__manual__';manual.textContent='Enter another ID…';picker.append(manual);
   picker.value=values.includes(field.value)?field.value:field.value?'__manual__':'';field.hidden=picker.value!=='__manual__';
  }
+ function bindProviders() {
+ const provider = document.querySelector('[data-provider-select]');
+ document.getElementById('setup-gpu')?.addEventListener('click',async()=>{
+  try { const response=await fetch('/admin/ai/cuda/setup',{method:'POST'}); document.getElementById('cuda-message').textContent=response.ok?'GPU setup started; status will update below.':'GPU setup failed. Check logs.'; } catch (_) { document.getElementById('cuda-message').textContent='Could not reach the server.'; }
+ });
+ function showProvider() { document.querySelectorAll('[data-provider-panel]').forEach(panel => { panel.hidden=panel.dataset.providerPanel!==provider.value; panel.querySelectorAll('input,select').forEach(input=>input.disabled=panel.hidden); }); }
+ if(provider) { provider.addEventListener('change',showProvider); showProvider(); }
+ document.querySelectorAll('[data-refresh-models],[data-test-provider]').forEach(button=>button.addEventListener('click',async()=>{
+  const name=button.dataset.refreshModels||button.dataset.testProvider, panel=button.closest('[data-provider-panel]'), status=panel.querySelector('[data-provider-status]');
+  const payload=new FormData();payload.set('provider',name);
+  payload.set('model',panel.querySelector('input[list]')?.value||'');
+  payload.set('api_key',panel.querySelector('input[type=password]')?.value||'');
+  payload.set('base_url',panel.querySelector('[name=custom_llm_base_url]')?.value||'');
+  button.disabled=true;status.textContent='Connecting…';
+  try{const response=await fetch(button.dataset.refreshModels?'/admin/ai/refresh':'/admin/ai/test',{method:'POST',body:payload});const data=await response.json();
+   if(!response.ok||data.error)throw Error(data.error||data.detail||'Connection failed');
+   if(data.models){const list=document.getElementById('models-'+name);list.replaceChildren();data.models.forEach(model=>{const option=document.createElement('option');option.value=model;list.append(option);});status.textContent=`${data.models.length} models loaded. Choose one above.`;}
+   else status.textContent='Connected';
+  }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
+ }));
+ }
+ function bindSpeechPreview(){
+ document.getElementById('preview-speech')?.addEventListener('click',async()=>{
+  const status=document.getElementById('speech-status'),button=document.getElementById('preview-speech');button.disabled=true;status.textContent='Generating preview…';
+  try { const response=await fetch('/admin/ai/voice/preview',{method:'POST',body:new FormData(document.getElementById('aiForm'))}); if(!response.ok) throw new Error((await response.json()).detail);
+   const audio=document.getElementById('speech-preview'); if(audio.src) URL.revokeObjectURL(audio.src); audio.src=URL.createObjectURL(await response.blob()); audio.hidden=false; status.textContent='Preview ready';
+  } catch(error) {status.textContent=error.message;}finally{previewEnabled();}
+ });
+ const previewButton=document.getElementById('preview-speech');
+ function previewEnabled(){
+  if(!previewButton)return;
+  const provider=speechProvider.value;
+  const fieldsReady=['speech-model','speech-voice'].every(id=>document.getElementById(id).value.trim());
+  const keyReady=provider==='custom'||speechProvider.selectedOptions[0]?.dataset.credential==='true'||document.querySelector('[name=speech_credential]').value.trim();
+  previewButton.disabled=provider==='unconfigured'||!fieldsReady||!keyReady||(provider==='custom'&&!document.querySelector('[name=tts_base_url]').value.trim());
+ }
+ document.getElementById('aiForm')?.addEventListener('input',previewEnabled);
+ document.getElementById('aiForm')?.addEventListener('change',previewEnabled);previewEnabled();
+ }
+ function bindSpeechCatalog(){
+ const speechOptions={};
+ for(const id of ['speech-models','speech-voices']) speechOptions[id]=Array.from(document.querySelectorAll(`#${id} option`)).map(o=>({provider:o.dataset.provider,value:o.value}));
+ let catalogRequest=0;
  function voiceFields(){
   if(!speechProvider)return;
   const provider=speechProvider.value,model=document.getElementById('speech-model').value;
@@ -112,21 +146,8 @@
    status.textContent=`${catalog.models.length} models · ${catalog.voices.length} voices. ${catalog.note}`;
   }catch(error){if(request===catalogRequest)status.textContent=error.message;}finally{button.disabled=false;}
  }));
- function showProvider() { document.querySelectorAll('[data-provider-panel]').forEach(panel => { panel.hidden=panel.dataset.providerPanel!==provider.value; panel.querySelectorAll('input,select').forEach(input=>input.disabled=panel.hidden); }); }
- if(provider) { provider.addEventListener('change',showProvider); showProvider(); }
- document.querySelectorAll('[data-refresh-models],[data-test-provider]').forEach(button=>button.addEventListener('click',async()=>{
-  const name=button.dataset.refreshModels||button.dataset.testProvider, panel=button.closest('[data-provider-panel]'), status=panel.querySelector('[data-provider-status]');
-  const payload=new FormData();payload.set('provider',name);
-  payload.set('model',panel.querySelector('input[list]')?.value||'');
-  payload.set('api_key',panel.querySelector('input[type=password]')?.value||'');
-  payload.set('base_url',panel.querySelector('[name=custom_llm_base_url]')?.value||'');
-  button.disabled=true;status.textContent='Connecting…';
-  try{const response=await fetch(button.dataset.refreshModels?'/admin/ai/refresh':'/admin/ai/test',{method:'POST',body:payload});const data=await response.json();
-   if(!response.ok||data.error)throw Error(data.error||data.detail||'Connection failed');
-   if(data.models){const list=document.getElementById('models-'+name);list.replaceChildren();data.models.forEach(model=>{const option=document.createElement('option');option.value=model;list.append(option);});status.textContent=`${data.models.length} models loaded. Choose one above.`;}
-   else status.textContent='Connected';
-  }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
- }));
+ }
+ function bindLibrary() {
  const filterMobile = () => {
   const query=(document.getElementById('podcast-search')?.value||'').toLowerCase();
   const filter=document.getElementById('podcast-filter')?.value || 'all';
@@ -149,19 +170,13 @@
  });
  if(location.hash==='#processing-settings') document.getElementById('settings-form')?.classList.remove('hidden');
  filterMobile();
- const previewButton=document.getElementById('preview-speech');
- function previewEnabled(){
-  if(!previewButton)return;
-  const provider=speechProvider.value;
-  const fieldsReady=['speech-model','speech-voice'].every(id=>document.getElementById(id).value.trim());
-  const keyReady=provider==='custom'||speechProvider.selectedOptions[0]?.dataset.credential==='true'||document.querySelector('[name=speech_credential]').value.trim();
-  previewButton.disabled=provider==='unconfigured'||!fieldsReady||!keyReady||(provider==='custom'&&!document.querySelector('[name=tts_base_url]').value.trim());
  }
- document.getElementById('aiForm')?.addEventListener('input',previewEnabled);
- document.getElementById('aiForm')?.addEventListener('change',previewEnabled);previewEnabled();
+ function bindTools() {
  document.querySelectorAll('[data-autosize]').forEach(field=>{const resize=()=>{field.style.height='0px';const style=getComputedStyle(field);field.style.height=(field.scrollHeight+parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth))+'px';};field.addEventListener('input',resize);window.addEventListener('resize',resize);if(document.fonts)document.fonts.ready.then(resize);resize();});
  document.getElementById('copy-prompt')?.addEventListener('click',async()=>{const status=document.getElementById('copy-prompt-status');try{await navigator.clipboard.writeText(document.getElementById('timeline-prompt-preview').textContent);status.textContent='Copied';}catch{status.textContent='Could not copy. Select and copy the text manually.';}});
  document.querySelectorAll('[data-remove-key]').forEach(button=>button.addEventListener('click',async()=>{const status=button.closest('[data-provider-panel]').querySelector('[data-provider-status]');button.disabled=true;try{const response=await fetch('/admin/ai/credentials/'+button.dataset.removeKey,{method:'DELETE'});const data=await response.json();if(!response.ok)throw Error(data.detail);status.textContent=data.message;const keyInput=button.closest('[data-provider-panel]').querySelector('input[type=password]');if(keyInput){keyInput.setAttribute('placeholder','No saved key');keyInput.closest('label').querySelector('span').textContent='API key';}window.appToast?.(data.message,{type:'success'});}catch(error){status.textContent=error.message;}finally{button.disabled=false;}}));
+ }
+ function bindUpgradeHistory() {
  const history=document.getElementById('upgrade-history-data');
  if(history){
   try{
@@ -187,4 +202,13 @@
    if(data.retired?.length){const node=section('Retired features'),list=document.createElement('ul');for(const value of data.retired){const li=document.createElement('li');li.textContent=value;list.append(li);}node.append(list);}
   }catch{document.getElementById('upgrade-history-content').textContent='The saved upgrade history cannot be displayed.';}
  }
+ }
+ bindNavigation();
+ bindForms();
+ bindSpeechCatalog();
+ bindProviders();
+ bindSpeechPreview();
+ bindLibrary();
+ bindTools();
+ bindUpgradeHistory();
 })();

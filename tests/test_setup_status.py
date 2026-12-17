@@ -1,6 +1,6 @@
 from app.core.config import settings
 from app.infra.database import get_db_connection, init_db
-from app.web.router import get_setup_status
+from app.web.views import get_setup_status
 
 
 class DummyRequest:

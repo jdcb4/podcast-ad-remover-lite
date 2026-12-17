@@ -119,7 +119,7 @@ def test_ai_api_rate_limits_authenticated_tokens(isolated_data_dir, monkeypatch)
     client = make_client()
 
     # Both calls must be in one fixed window even when the real clock crosses a minute.
-    monkeypatch.setattr("app.infra.repository.time.time", lambda: 1000.0)
+    monkeypatch.setattr("app.infra.tokens.time.time", lambda: 1000.0)
 
     first = client.get("/api/v1/subscriptions", headers=auth_header(token))
     second = client.get("/api/v1/subscriptions", headers=auth_header(token))
@@ -133,7 +133,7 @@ def test_ai_api_rate_limiter_recovers_after_window_changes(isolated_data_dir, mo
     init_db()
     repo = ApiRateLimitRepository()
     times = iter([1000, 1001, 1061])
-    monkeypatch.setattr("app.infra.repository.time.time", lambda: next(times))
+    monkeypatch.setattr("app.infra.tokens.time.time", lambda: next(times))
 
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is True
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is False

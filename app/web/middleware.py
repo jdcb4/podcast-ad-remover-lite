@@ -1,8 +1,11 @@
-from fastapi import Request, HTTPException, status
-from fastapi.responses import Response
 import base64
+
+from fastapi import Request, status
+from fastapi.responses import Response
+
 from app.infra.repository import FeedTokenRepository
 from app.web.auth_utils import verify_feed_password, verify_password
+
 
 async def feed_auth_middleware(request: Request, call_next):
     """

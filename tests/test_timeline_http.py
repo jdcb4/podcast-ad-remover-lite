@@ -25,7 +25,8 @@ def client(isolated_data_dir, monkeypatch):
         pass
     for name in ('cleanup_old_episodes', 'check_feeds', 'process_queue'):
         monkeypatch.setattr(Processor, name, noop)
-    monkeypatch.setattr(web, '_reconcile_artwork_and_feeds', lambda *args, **kwargs: None)
+    for module in (web.episode_views, web.feed_settings, web.library):
+        monkeypatch.setattr(module, '_reconcile_artwork_and_feeds', lambda *args, **kwargs: None)
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key='test-only')
     app.include_router(web.router)

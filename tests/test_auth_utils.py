@@ -131,19 +131,19 @@ def test_same_origin_uses_forwarded_host_only_when_trusted(monkeypatch):
 
 
 def test_dashboard_password_is_not_stored_in_session():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
 
     assert 'session["user_pass"] =' not in router_source
 
 
 def test_new_standalone_feed_passwords_are_hashed_before_storage():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
 
     assert "hashed_feed_password = hash_password(feed_auth_password) if feed_auth_password else None" in router_source
 
 
 def test_sensitive_admin_routes_have_route_level_admin_dependency():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
     sensitive_handlers = [
         "update_system_settings",
         "update_notification_settings",
@@ -174,7 +174,7 @@ def test_sensitive_admin_routes_have_route_level_admin_dependency():
 
 def test_management_api_routes_have_route_level_auth_dependency():
     api_source = Path("app/api/subscriptions.py").read_text(encoding="utf-8")
-    web_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    web_source = _route_source()
 
     api_handlers = [
         "list_subscriptions",
@@ -207,7 +207,7 @@ def test_management_api_routes_have_route_level_auth_dependency():
 
 
 def test_user_management_delete_uses_post_route():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
     users_template = Path("app/web/templates/admin/users.html").read_text(encoding="utf-8")
 
     assert '@router.post("/admin/users/{user_id}/delete")' in router_source
@@ -216,7 +216,7 @@ def test_user_management_delete_uses_post_route():
 
 
 def test_user_management_has_admin_create_user_form():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
     users_template = Path("app/web/templates/admin/users.html").read_text(encoding="utf-8")
 
     assert '@router.post("/admin/users")' in router_source
@@ -229,7 +229,7 @@ def test_user_management_has_admin_create_user_form():
 
 def test_login_page_offers_public_subscribe_link_when_enabled():
     template_source = Path("app/web/templates/login.html").read_text(encoding="utf-8")
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
 
     assert "public_subscribe_page_enabled" in template_source
     assert 'href="/subscribe"' in template_source
@@ -242,7 +242,7 @@ def test_protected_feed_links_warn_that_tokens_are_bearer_secrets():
     feed_access_template = Path("app/web/templates/admin/feed_access.html").read_text(encoding="utf-8")
     index_template = Path("app/web/templates/admin/users.html").read_text(encoding="utf-8")
     episodes_template = Path("app/web/templates/episodes.html").read_text(encoding="utf-8")
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
 
     for template_source in [feed_access_template, index_template, episodes_template]:
         assert "bearer secret" in template_source
@@ -252,7 +252,7 @@ def test_protected_feed_links_warn_that_tokens_are_bearer_secrets():
 
 
 def test_manual_download_uses_repository_enqueue_path():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    router_source = _route_source()
 
     assert "ep_repo.update_status(episode_id, \"pending\")" in router_source
     assert "await proc.process_queue()" in router_source
@@ -264,3 +264,7 @@ def test_manual_download_uses_repository_enqueue_path():
 ])
 def test_same_origin_rejects_opaque_or_cross_site_browser_context(headers):
     assert not is_same_origin_request(make_request(method='POST', headers=headers))
+
+
+def _route_source() -> str:
+    return "\n".join(path.read_text(encoding="utf8") for path in Path("app/web").glob("*.py"))

@@ -20,7 +20,7 @@ from app.core.rss_gen import RSSGenerator
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
 from app.web.router import router as web_router
-from app.web.router import serve_watermarked_artwork
+from app.web.feeds import serve_watermarked_artwork
 from app.web.security_headers import SecurityHeadersMiddleware
 
 
@@ -362,7 +362,10 @@ async def test_artwork_route_serves_jpeg_with_immutable_caching(isolated_data_di
 
 def test_artwork_route_still_accepts_the_legacy_png_path():
     """Clients holding stale feed XML must not get a 404 for the old .png URL."""
-    paths = {getattr(route, "path", None) for route in web_router.routes}
+    from fastapi import FastAPI
+    application = FastAPI()
+    application.include_router(web_router)
+    paths = application.openapi()["paths"]
 
     assert "/artwork/{subscription_id}.jpg" in paths
     assert "/artwork/{subscription_id}.png" in paths

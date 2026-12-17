@@ -3,12 +3,14 @@ Custom error handlers to prevent information disclosure.
 Provides generic error pages without exposing system details.
 """
 
-from fastapi import Request, status
-from fastapi.responses import JSONResponse, HTMLResponse
-from fastapi.templating import Jinja2Templates
-from app.web.static_assets import configure_static_asset_versioning
 import logging
 import os
+
+from fastapi import Request, status
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.templating import Jinja2Templates
+
+from app.web.static_assets import configure_static_asset_versioning
 
 logger = logging.getLogger(__name__)
 

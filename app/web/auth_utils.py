@@ -1,9 +1,10 @@
-import bcrypt
 import ipaddress
 import secrets
 import string
 from typing import Optional
 from urllib.parse import urlparse
+
+import bcrypt
 
 from app.core.config import settings
 

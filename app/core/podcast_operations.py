@@ -145,7 +145,7 @@ def _available(conn, sub_id, kind, url):
 
 
 def confirm(sub_id, token, choices=None):
-    from app.infra.repository import _enqueue_job
+    from app.infra.jobs import _enqueue_job
     choices = choices or {}
     with get_db_connection() as conn:
         conn.execute('BEGIN IMMEDIATE')

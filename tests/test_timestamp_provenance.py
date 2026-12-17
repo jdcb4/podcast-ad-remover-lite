@@ -94,7 +94,7 @@ def test_new_login_and_completion_atomically_replace_legacy_provenance(isolated_
     init_db()
     seed_history("2026-09-01 12:00:00")
     fixed = datetime(2026, 9, 10, 2, 3, 4)
-    monkeypatch.setattr("app.web.router.now_utc", lambda: fixed)
+    monkeypatch.setattr("app.web.accounts.now_utc", lambda: fixed)
     monkeypatch.setattr("app.infra.repository.now_utc", lambda: fixed)
     client = TestClient(app)
     response = client.post("/login", data={"username": "reader", "password": "test-password"}, follow_redirects=False)

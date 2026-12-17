@@ -76,7 +76,7 @@ def test_legacy_api_repository_updates_preserve_new_options(isolated_data_dir):
     with get_db_connection() as conn:
         conn.execute("UPDATE subscriptions SET processing_workflow='complete_timeline',inherit_processing_workflow=0, minimum_retained_seconds=0, remove_non_editorial_non_speech=0 WHERE id=?", (sub.id,))
         conn.commit()
-    repo.update_settings(sub.id, True, False, False, True, 'Saved custom instructions', False, False, False, False)
+    repo.update_settings(sub.id, remove_ads=True, remove_promos=False, remove_intros=False, remove_outros=True, custom_instructions='Saved custom instructions', append_summary=False, append_title_intro=False, ai_rewrite_description=False, ai_audio_summary=False)
     after = repo.get_by_id(sub.id)
     assert after.processing_workflow == 'complete_timeline'
     assert after.setting_overrides['minimum_retained_seconds'] == 0

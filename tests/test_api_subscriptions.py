@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.api import subscriptions
 from app.core.models import Subscription, SubscriptionCreate
-from app.web import router as web_router
+from app.web import library as web_router
 
 
 class FakeSubscriptionRepository:
@@ -16,7 +16,7 @@ class FakeSubscriptionRepository:
     def get_by_url(self, url):
         return None
 
-    def create(self, sub, title, slug, image_url=None, description=None, retention_limit=1, owner_user_id=None, inherit_retention=True, **source):
+    def create(self, sub, title, slug, *, image_url=None, description=None, retention_limit=1, owner_user_id=None, inherit_retention=True, **source):
         self.created = {
             "sub": sub,
             "title": title,

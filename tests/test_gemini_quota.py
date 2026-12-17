@@ -368,7 +368,7 @@ async def test_timeline_summary_wait_preserves_classification_cache(clock, monke
     worker = Processor()
     worker._attempt_dir = tmp_path / 'attempt'
     worker._attempt_dir.mkdir()
-    monkeypatch.setattr('app.core.processor.AudioProcessor.get_duration', lambda _: 5.0)
+    monkeypatch.setattr('app.core.episode_pipeline.AudioProcessor.get_duration', lambda _: 5.0)
     calls = []
     retry = datetime.fromtimestamp(clock[0] + 60, timezone.utc).replace(tzinfo=None)
     def generate(messages, schema, mode):
@@ -382,10 +382,10 @@ async def test_timeline_summary_wait_preserves_classification_cache(clock, monke
     snapshot = timeline.make_snapshot({'processing_workflow': 'complete_timeline'}, {})
     args = (SimpleNamespace(title='Episode', pub_date=None, ad_report_path=None), SimpleNamespace(title='Show'),
             {'segments': [{'start': 0, 'end': 5, 'text': 'Discussion'}]}, 'source', 'fingerprint', snapshot, tmp_path)
-    first = await worker._classify_complete_timeline(*args)
+    first = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
     assert first['summary_retry_at'] == retry.isoformat()
     with pytest.raises(RateLimitError):
-        await worker._classify_complete_timeline(*args)
-    result = await worker._classify_complete_timeline(*args)
+        await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
+    result = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
     assert result['summary_retry_at'] is None and result['summary']
     assert calls == [timeline.SCHEMA] + [timeline.SUMMARY_SCHEMA] * 3

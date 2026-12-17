@@ -91,15 +91,15 @@ def test_personal_feed_membership_and_auth(sample):
         conn.execute('DELETE FROM user_subscriptions WHERE user_id=?',(users[1],))
         conn.execute('UPDATE app_settings SET enable_feed_auth=1')
         conn.commit()
-    token=web.feed_token_repo.create(users[1])
-    other=web.feed_token_repo.create(users[2])
+    token=web.queue_views.feed_token_repo.create(users[1])
+    other=web.queue_views.feed_token_repo.create(users[2])
     assert client.get(url+'?token='+other).status_code==401
     assert client.get(url).status_code==401
     response=client.get(url+'?token='+token)
     assert response.status_code==200
     assert len(fromstring(response.text).findall('channel/item'))==0
     assert client.get('/feed/unified.xml?token='+other).status_code==200
-    web.feed_token_repo.revoke(token)
+    web.queue_views.feed_token_repo.revoke(token)
     assert client.get(url+'?token='+token).status_code==401
 
 

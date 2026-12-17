@@ -23,7 +23,7 @@ async def test_retry_classifies_cached_nested_transcript_without_changing_source
     worker = Processor()
     worker._attempt_dir = tmp_path / 'attempt'
     worker._attempt_dir.mkdir()
-    monkeypatch.setattr('app.core.processor.AudioProcessor.get_duration', lambda _: 20.0)
+    monkeypatch.setattr('app.core.episode_pipeline.AudioProcessor.get_duration', lambda _: 20.0)
     path = worker._attempt_dir / 'transcript.json'
     path.write_text(json.dumps({'segments': [{'start': 5, 'end': 15, 'text': 'Whole sentence.'},
                                             {'start': 7, 'end': 8, 'text': 'Short alternative.'}]}), encoding='utf-8')
@@ -39,12 +39,12 @@ async def test_retry_classifies_cached_nested_transcript_without_changing_source
     monkeypatch.setattr(AdDetector, '_get_provider', lambda self: fake)
     args = (SimpleNamespace(title='Episode', pub_date=None, ad_report_path=None), SimpleNamespace(title='Show'),
             json.loads(path.read_text(encoding='utf-8')), 'source', 'fingerprint', timeline.make_snapshot({}, {}), tmp_path)
-    analysis = await worker._classify_complete_timeline(*args)
+    analysis = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
     assert analysis['segments'][0]['end'] == 20
     assert 'all text retained' in analysis['normalization_notes'][0]['reason']
     assert path.read_bytes() == before
     assert len(calls) == 1
-    await worker._classify_complete_timeline(*args)
+    await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
     assert len(calls) == 1  # the corrected classification cache is reusable
 
 
@@ -55,7 +55,7 @@ async def test_cached_classification_can_repair_a_previously_failed_summary(isol
     worker = Processor()
     worker._attempt_dir = tmp_path / 'attempt'
     worker._attempt_dir.mkdir()
-    monkeypatch.setattr('app.core.processor.AudioProcessor.get_duration', lambda _: 5.0)
+    monkeypatch.setattr('app.core.episode_pipeline.AudioProcessor.get_duration', lambda _: 5.0)
     calls = []
     def generate(messages, schema, mode):
         calls.append(schema)
@@ -69,9 +69,9 @@ async def test_cached_classification_can_repair_a_previously_failed_summary(isol
     args = (SimpleNamespace(title='Episode', pub_date=None, ad_report_path=None), SimpleNamespace(title='Show'),
             {'segments': [{'start': 0, 'end': 5, 'text': 'Substantive discussion'}]},
             'synthetic-source', 'same-fingerprint', snapshot, tmp_path)
-    first = await worker._classify_complete_timeline(*args)
+    first = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
     assert first['summary'] is None and first['summary_error'] == 'Temporary summary failure'
-    second = await worker._classify_complete_timeline(*args)
+    second = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
     assert second['summary'] == SUMMARY and second['summary_error'] is None
     assert calls == [timeline.SCHEMA, timeline.SUMMARY_SCHEMA, timeline.SUMMARY_SCHEMA]
     assert first['segments'] == second['segments']
@@ -96,8 +96,8 @@ async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferenc
         return str(destination)
     async def notify(*args, **kwargs):
         pass
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=download))
-    monkeypatch.setattr('app.core.processor.send_notification_async', notify)
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.send_notification_async', notify)
     calls = []
     def generate(messages, schema, mode):
         calls.append(messages)

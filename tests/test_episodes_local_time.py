@@ -51,7 +51,7 @@ def test_one_server_renderer_feeds_both_the_first_paint_and_pagination():
     hydratable-shape assertions deleted alongside this test come back too.
     """
     assert '{% include "_episode_cards.html" %}' in template_source()
-    assert "_episode_cards.html" in Path("app/web/router.py").read_text(encoding="utf-8")
+    assert "_episode_cards.html" in Path("app/web/episode_views.py").read_text(encoding="utf-8")
     # The old client-side builder is gone; nothing rebuilds a card in JS.
     assert "createEpisodeCardHTML" not in script_source()
 
@@ -132,7 +132,7 @@ def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_
     import asyncio
 
     from app.infra.database import get_db_connection, init_db
-    from app.web.router import get_subscription_episodes_api
+    from app.web.episode_views import get_subscription_episodes_api
 
     init_db()
     with get_db_connection() as conn:
@@ -160,7 +160,7 @@ def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir):
     import asyncio
 
     from app.infra.database import get_db_connection, init_db
-    from app.web.router import get_subscription_episodes_api
+    from app.web.episode_views import get_subscription_episodes_api
 
     init_db()
     with get_db_connection() as conn:
@@ -191,7 +191,7 @@ def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir):
     import asyncio
 
     from app.infra.database import get_db_connection, init_db
-    from app.web.router import get_subscription_episodes_api
+    from app.web.episode_views import get_subscription_episodes_api
 
     init_db()
     with get_db_connection() as conn:

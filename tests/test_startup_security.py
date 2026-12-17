@@ -2,7 +2,7 @@ import pytest
 
 from app.core.config import DEFAULT_SESSION_SECRET_KEY, settings
 from app.infra.database import get_db_connection, init_db
-from app.web import router as web_router
+from app.web import system_settings as web_router
 
 
 def set_auth_flags(*, dashboard: bool = False, feed: bool = False) -> None:

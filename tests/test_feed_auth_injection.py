@@ -1,4 +1,4 @@
-from app.web.router import _append_feed_access_to_enclosures
+from app.web.views import _append_feed_access_to_enclosures
 
 
 def test_feed_access_injection_url_encodes_legacy_basic_auth_values():

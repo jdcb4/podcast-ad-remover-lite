@@ -1,16 +1,17 @@
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
-from contextlib import asynccontextmanager
 import asyncio
 import logging
-
-from app.core.config import is_default_session_secret, settings
-from app.infra.database import init_db
-from app.core.processor import Processor, ProcessorThread
+import os
+from contextlib import asynccontextmanager
 
 # Configure logging
 from logging.handlers import RotatingFileHandler
-import os
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from app.core.config import is_default_session_secret, settings
+from app.core.scheduler import ProcessorThread
+from app.infra.database import init_db
 
 log_formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 log_file = os.path.join(settings.DATA_DIR, "app.log")
@@ -92,9 +93,10 @@ async def lifespan(app: FastAPI):
     # Auto-populate Public Application URL only when the detected value is useful
     # outside the process. Docker containers otherwise store an internal 172.x URL.
     try:
-        from app.infra.database import get_db_connection
-        from app.core.utils import DEFAULT_BASE_URL, is_running_in_container
         import socket
+
+        from app.core.utils import DEFAULT_BASE_URL, is_running_in_container
+        from app.infra.database import get_db_connection
         
         with get_db_connection() as conn:
             row = conn.execute("SELECT app_external_url FROM app_settings WHERE id = 1").fetchone()
@@ -133,8 +135,9 @@ async def lifespan(app: FastAPI):
         if settings.PROCESSOR_IN_PROCESS and settings.CLOUD_AUDIO:
             processor_factory = ProcessorThread
         else:
-            from app.core.processor import start_processor_process
             import multiprocessing
+
+            from app.core.scheduler import start_processor_process
 
             def processor_factory():
                 return multiprocessing.get_context('spawn').Process(
@@ -182,15 +185,15 @@ async def lifespan(app: FastAPI):
                 child.join(timeout=5)
             del app.state.processor_process
 
-from app.api import subscriptions
-from app.api import audio_routes
+
+from starlette.middleware.sessions import SessionMiddleware
+
+from app.api import audio_routes, subscriptions
 from app.api.v1.router import router as ai_api_router
 from app.web import router as web_router
-from app.web.middleware import feed_auth_middleware
 from app.web.auth import auth_middleware
+from app.web.middleware import feed_auth_middleware
 from app.web.security_headers import SecurityHeadersMiddleware
-from starlette.middleware.sessions import SessionMiddleware
-import secrets
 
 app = FastAPI(
     title="Podcast Ad Remover Lite",
@@ -216,6 +219,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 # Configure custom error handlers to prevent information disclosure
 from app.web.error_handlers import configure_error_handlers
+
 configure_error_handlers(app)
 
 app.include_router(subscriptions.router, prefix="/api")
@@ -232,6 +236,7 @@ app.mount("/static", StaticFiles(directory="app/web/static"), name="static")
 @app.get("/health")
 async def health():
     from fastapi.responses import JSONResponse
+
     from app.core.worker_health import worker_status
     from app.infra.database import get_db_connection
     try:

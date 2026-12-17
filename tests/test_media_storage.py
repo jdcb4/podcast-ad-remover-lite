@@ -202,8 +202,8 @@ def test_pipeline_publishes_to_media_and_keeps_metadata_local(local_audio_backen
     async def download(url, directory, **kwargs):
         target = Path(directory) / 'original.mp3'; shutil.copyfile(source,target); return str(target)
     async def notify(*args,**kwargs): pass
-    monkeypatch.setattr('app.core.processor.get_source_adapter',lambda _:SimpleNamespace(download=download))
-    monkeypatch.setattr('app.core.processor.send_notification_async',notify)
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter',lambda _:SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.send_notification_async',notify)
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET status='pending',duration=4 WHERE id=90")
         conn.execute('UPDATE app_settings SET cut_tone_enabled=0 WHERE id=1'); conn.commit()

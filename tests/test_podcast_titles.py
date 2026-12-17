@@ -18,7 +18,8 @@ from app.web import router as web
 @pytest.fixture
 def client(isolated_data_dir, monkeypatch):
     init_db()
-    monkeypatch.setattr(web, '_reconcile_artwork_and_feeds', lambda: None)
+    for module in (web.episode_views, web.feed_settings, web.library):
+        monkeypatch.setattr(module, '_reconcile_artwork_and_feeds', lambda: None)
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key='test-only')
     app.include_router(web.router)

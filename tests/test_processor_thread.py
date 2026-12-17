@@ -8,7 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
-from app.core.processor import Processor, ProcessorThread
+from app.core.processor import Processor
+from app.core.scheduler import ProcessorThread
 from app.core.worker_health import worker_status
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import JobRepository

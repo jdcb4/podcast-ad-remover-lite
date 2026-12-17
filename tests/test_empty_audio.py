@@ -55,7 +55,7 @@ async def test_empty_removal_is_terminal_and_excluded_from_both_feeds(local_audi
         source = Path(directory) / 'original.mp3'
         source.write_bytes(b'fixture-source')
         return str(source)
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=download))
     monkeypatch.setattr(AudioProcessor, 'get_duration', lambda _: 10)
     monkeypatch.setattr(AudioProcessor, '_run_ffmpeg', lambda *a, **k: pytest.fail('FFmpeg invoked for empty audio'))
     worker = Processor()
@@ -103,7 +103,7 @@ async def test_exhausted_cascade_schedules_job_without_permanent_failure(local_a
         source = Path(directory) / 'original.mp3'
         source.write_bytes(b'fixture-source')
         return str(source)
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=download))
     worker = Processor()
     worker.transcriber = SimpleNamespace(transcribe=lambda *a, **k: {'segments': [{'start': 0, 'end': 4, 'text': 'Text'}]})
     monkeypatch.setattr(worker.ad_detector, 'classify_timeline', lambda *a, **k: instance.generate('test'))

@@ -1,13 +1,15 @@
 """Optional setup: server-memory drafts, explicit review/apply, no secrets in cookies."""
 import secrets
 import time
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from app.web.auth import require_admin
-from app.infra.database import get_db_connection
-from app.core.url_utils import validate_http_url
+
 from app.core.config import settings as runtime_settings
 from app.core.provider_settings import MODEL_FIELDS, credential
+from app.core.url_utils import validate_http_url
+from app.infra.database import get_db_connection
+from app.web.auth import require_admin
 
 router = APIRouter()
 _DRAFTS = {}
@@ -42,7 +44,7 @@ def _label(key):
 
 
 def render(request, step, draft, error=None, entered=None):
-    from app.web.router import templates, _admin_context
+    from app.web.views import _admin_context, templates
     context = _admin_context(request, 'setup')
     effective = {**context['settings'], **draft['changes']}
     context.update(step=max(1, min(5, step)), settings=effective, error=error, entered=entered or {},
@@ -53,14 +55,13 @@ def render(request, step, draft, error=None, entered=None):
 
 @router.get('/admin/setup')
 async def setup(request: Request, step: int = 1, user=Depends(require_admin)):
-    from app.web.router import get_global_settings
+    from app.web.views import get_global_settings
     return render(request, step, draft_for(request, get_global_settings()))
 
 
 @router.post('/admin/setup')
 async def save_setup(request: Request, step: int = Form(1), action: str = Form('next'), user=Depends(require_admin)):
-    from app.web.router import get_global_settings
-    from app.core.provider_readiness import provider_configuration_error
+    from app.web.views import get_global_settings
     values = get_global_settings()
     if action == 'dismiss':
         discard(request)
@@ -98,24 +99,7 @@ async def save_setup(request: Request, step: int = Form(1), action: str = Form('
         elif step == 2:
             if action == 'skip':
                 return RedirectResponse('/admin/setup?step=3', status_code=303)
-            provider = str(form.get('provider',''))
-            if provider not in MODEL_FIELDS:
-                raise ValueError('Choose a text analysis provider')
-            model = str(form.get('model','')).strip()
-            if not model or model.startswith('['):
-                raise ValueError('Enter one model ID')
-            updates.update(active_ai_provider=provider)
-            updates[MODEL_FIELDS[provider]] = model
-            if provider == 'custom':
-                url = str(form.get('base_url','')).strip()
-                validate_http_url(url, allow_private=True)
-                updates['custom_llm_base_url'] = url
-            key = str(form.get('api_key','')).strip()
-            if key:
-                updates['custom_llm_api_key' if provider == 'custom' else provider+'_api_key'] = key
-            error = provider_configuration_error({**values, **draft['changes'], **updates})
-            if error:
-                raise ValueError(error)
+            updates.update(_analysis_settings(form, {**values, **draft["changes"]}))
         elif step == 3 and runtime_settings.CLOUD_AUDIO:
             pass  # The transcription page owns cloud credentials.
         elif step == 3:
@@ -142,3 +126,27 @@ async def save_setup(request: Request, step: int = Form(1), action: str = Form('
         else:
             draft['changes'].pop(key, None)
     return RedirectResponse(f'/admin/setup?step={step+1}', status_code=303)
+
+
+def _analysis_settings(form, current: dict) -> dict[str,str]:
+    from app.core.provider_readiness import provider_configuration_error
+    updates: dict[str,str] = {}
+    provider = str(form.get('provider',''))
+    if provider not in MODEL_FIELDS:
+        raise ValueError('Choose a text analysis provider')
+    model = str(form.get('model','')).strip()
+    if not model or model.startswith('['):
+        raise ValueError('Enter one model ID')
+    updates.update(active_ai_provider=provider)
+    updates[MODEL_FIELDS[provider]] = model
+    if provider == 'custom':
+        url = str(form.get('base_url','')).strip()
+        validate_http_url(url, allow_private=True)
+        updates['custom_llm_base_url'] = url
+    key = str(form.get('api_key','')).strip()
+    if key:
+        updates['custom_llm_api_key' if provider == 'custom' else provider+'_api_key'] = key
+    error = provider_configuration_error({**current, **updates})
+    if error:
+        raise ValueError(error)
+    return updates

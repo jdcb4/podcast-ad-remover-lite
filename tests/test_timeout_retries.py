@@ -25,7 +25,7 @@ async def test_analysis_timeout_schedules_durable_retries_then_notifies(local_au
     claim = jobs.claim_due(1)[0]
     assert claim['id'] == 90
     clock = now_utc()
-    monkeypatch.setattr('app.core.processor.now_utc', lambda: clock)
+    monkeypatch.setattr('app.core.episode_pipeline.now_utc', lambda: clock)
 
     async def download(url, directory, **kwargs):
         source = Path(directory) / 'original.mp3'
@@ -40,8 +40,8 @@ async def test_analysis_timeout_schedules_durable_retries_then_notifies(local_au
     def timeout(*args, **kwargs):
         raise httpx.ReadTimeout('analysis request timed out')
 
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=download))
-    monkeypatch.setattr('app.core.processor.send_notification_async', notify)
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=download))
+    monkeypatch.setattr('app.core.episode_pipeline.send_notification_async', notify)
     monkeypatch.setattr(AudioProcessor, 'get_duration', lambda _: 4)
     worker = Processor()
     worker.ep_repo = EpisodeRepository(attempt=(claim['job_id'], claim['claim_token']))
@@ -89,8 +89,8 @@ async def test_long_retry_does_not_override_terminal_guards(episodes, monkeypatc
     async def notify(*args, **kwargs):
         pytest.fail('Terminal provider guards unexpectedly notified')
 
-    monkeypatch.setattr('app.core.processor.get_source_adapter', lambda _: SimpleNamespace(download=fail_download))
-    monkeypatch.setattr('app.core.processor.send_notification_async', notify)
+    monkeypatch.setattr('app.core.episode_pipeline.get_source_adapter', lambda _: SimpleNamespace(download=fail_download))
+    monkeypatch.setattr('app.core.episode_pipeline.send_notification_async', notify)
     worker = Processor()
     worker.ep_repo = EpisodeRepository(attempt=(claim['job_id'], claim['claim_token']))
     await worker._process_episode_inner(repo.get_by_id(claim['id']), SubscriptionRepository().get_by_id(90), claim)

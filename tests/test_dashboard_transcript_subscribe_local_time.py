@@ -12,7 +12,7 @@ import pytest
 INDEX_TEMPLATE = Path("app/web/templates/index.html")
 TRANSCRIPT_TEMPLATE = Path("app/web/templates/transcript.html")
 PUBLIC_SUBSCRIBE_TEMPLATE = Path("app/web/templates/public_subscribe.html")
-ROUTER = Path("app/web/router.py")
+ROUTER = Path("app/web/dashboard.py")
 
 
 def _source(path: Path) -> str:

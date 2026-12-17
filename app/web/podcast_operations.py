@@ -1,14 +1,16 @@
 """Shared, permission-checked web/API transport for reviewed podcast actions."""
 import asyncio
 from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.api.v1.dependencies import require_scopes
 from app.core import podcast_operations as service
 from app.core.permissions import can_manage_subscription
 from app.infra.repository import SubscriptionRepository
 from app.web.auth import require_auth
 from app.web.podcast_import import require_import_origin
-from app.api.v1.dependencies import require_scopes
 
 
 class PreviewRequest(BaseModel):

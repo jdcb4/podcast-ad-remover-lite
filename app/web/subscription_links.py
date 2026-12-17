@@ -1,7 +1,6 @@
 import re
 from urllib.parse import quote
 
-
 SUBSCRIBE_CLIENTS = {
     "apps": {
         "label": "Use your favourite app",
