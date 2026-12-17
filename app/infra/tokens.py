@@ -17,10 +17,13 @@ class FeedTokenRepository:
         token = secrets.token_urlsafe(32)
         token_hash = self.hash_token(token)
         with get_db_connection() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO feed_tokens (user_id, token_hash, name)
                 VALUES (?, ?, ?)
-            """, (user_id, token_hash, name))
+            """,
+                (user_id, token_hash, name),
+            )
             conn.commit()
         return token
 
@@ -46,11 +49,14 @@ class FeedTokenRepository:
 
         token_hash = self.hash_token(token)
         with get_db_connection() as conn:
-            row = conn.execute("""
+            row = conn.execute(
+                """
                 SELECT id FROM feed_tokens
                 WHERE token_hash = ?
                   AND revoked_at IS NULL
-            """, (token_hash,)).fetchone()
+            """,
+                (token_hash,),
+            ).fetchone()
             if not row:
                 return False
             conn.execute(
@@ -63,20 +69,26 @@ class FeedTokenRepository:
     def revoke(self, token: str):
         token_hash = self.hash_token(token)
         with get_db_connection() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE feed_tokens
                 SET revoked_at = CURRENT_TIMESTAMP
                 WHERE token_hash = ? AND revoked_at IS NULL
-            """, (token_hash,))
+            """,
+                (token_hash,),
+            )
             conn.commit()
 
     def revoke_by_id(self, token_id: int) -> bool:
         with get_db_connection() as conn:
-            result = conn.execute("""
+            result = conn.execute(
+                """
                 UPDATE feed_tokens
                 SET revoked_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND revoked_at IS NULL
-            """, (token_id,))
+            """,
+                (token_id,),
+            )
             conn.commit()
             return result.rowcount > 0
 
@@ -131,7 +143,9 @@ class ApiTokenRepository:
                     token_prefix,
                     safe_name,
                     normalized_scopes,
-                    requests_per_minute if requests_per_minute and requests_per_minute > 0 else None,
+                    requests_per_minute
+                    if requests_per_minute and requests_per_minute > 0
+                    else None,
                     requests_per_day if requests_per_day and requests_per_day > 0 else None,
                 ),
             )
@@ -215,7 +229,9 @@ class ApiTokenRepository:
 class ApiRateLimitRepository:
     """SQLite fixed-window counters for AI API request limits."""
 
-    def check_and_increment(self, bucket_key: str, limit: int, window_seconds: int, window_name: str) -> tuple[bool, int]:
+    def check_and_increment(
+        self, bucket_key: str, limit: int, window_seconds: int, window_name: str
+    ) -> tuple[bool, int]:
         if limit <= 0:
             return True, 0
 

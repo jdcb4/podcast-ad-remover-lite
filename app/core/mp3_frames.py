@@ -1,13 +1,13 @@
 """Bounded MP3 frame indexing, upload slicing and lossless payload copying."""
 
-from array import array
-from bisect import bisect_right
-from pathlib import Path
 import math
 import struct
 import subprocess
 import tempfile
 import wave
+from array import array
+from bisect import bisect_right
+from pathlib import Path
 
 RATES = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
 LOW = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
@@ -46,15 +46,9 @@ class MP3:
                     )
                 version = h[1] >> 3 & 3
                 full = version == 3
-                rate = (44100, 48000, 32000)[(h[2] >> 2) & 3] // {3: 1, 2: 2, 0: 4}[
-                    version
-                ]
+                rate = (44100, 48000, 32000)[(h[2] >> 2) & 3] // {3: 1, 2: 2, 0: 4}[version]
                 mono = h[3] >> 6 == 3
-                size = (
-                    (144000 if full else 72000)
-                    * (RATES if full else LOW)[h[2] >> 4]
-                    // rate
-                )
+                size = (144000 if full else 72000) * (RATES if full else LOW)[h[2] >> 4] // rate
                 if not size or pos + size + (h[2] >> 1 & 1) > length:
                     raise ValueError("Invalid or truncated MP3 frame")
                 size += h[2] >> 1 & 1
@@ -101,16 +95,10 @@ class MP3:
             start = nxt
 
     def synthetic_header(self, index):
-        return self.header[:2] + bytes(
-            [index << 4 | self.header[2] & 12, self.header[3]]
-        )
+        return self.header[:2] + bytes([index << 4 | self.header[2] & 12, self.header[3]])
 
     def frame_size(self, index):
-        return (
-            (144000 if self.full else 72000)
-            * (RATES if self.full else LOW)[index]
-            // self.rate
-        )
+        return (144000 if self.full else 72000) * (RATES if self.full else LOW)[index] // self.rate
 
     def primer(self, f, start):
         if start == 0:
@@ -193,9 +181,7 @@ def prepare(path):
         return
     with tempfile.TemporaryDirectory(dir=path.parent) as folder:
         output = Path(folder) / "converted.mp3"
-        with subprocess.Popen(
-            ["faad", "-q", "-w", str(path)], stdout=subprocess.PIPE
-        ) as decoder:
+        with subprocess.Popen(["faad", "-q", "-w", str(path)], stdout=subprocess.PIPE) as decoder:
             try:
                 subprocess.run(
                     ["lame", "--silent", "-b", "128", "-", str(output)],
@@ -240,9 +226,7 @@ def accessory(path, target, directory):
         with wave.open(str(path), "rb") as src:
             if src.getnchannels() == 1:
                 if src.getsampwidth() != 2:
-                    raise ValueError(
-                        "Only 16-bit mono accessories can be expanded to stereo"
-                    )
+                    raise ValueError("Only 16-bit mono accessories can be expanded to stereo")
                 path = dest.with_suffix(".stereo.wav")
                 with wave.open(str(path), "wb") as stereo:
                     stereo.setparams((2, 2, src.getframerate(), 0, "NONE", ""))

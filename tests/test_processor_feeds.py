@@ -1,25 +1,29 @@
-import pytest
 import asyncio
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from app.core.models import SubscriptionCreate
 from app.core.processor import Processor
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
 
+
 @pytest.fixture
 def mock_processor(isolated_data_dir):
     """Fixture to provide a Processor instance with mocked external dependencies."""
     init_db()
-    with patch("app.core.processor.EpisodeRepository") as mock_ep_repo, \
-            patch("app.core.processor.SubscriptionRepository") as mock_sub_repo, \
-            patch("app.core.processor.JobRepository"), \
-            patch("app.core.processor.Transcriber"), \
-            patch("app.core.processor.AdDetector"), \
-            patch("app.core.processor.RSSGenerator"):
-
+    with (
+        patch("app.core.processor.EpisodeRepository") as mock_ep_repo,
+        patch("app.core.processor.SubscriptionRepository") as mock_sub_repo,
+        patch("app.core.processor.JobRepository"),
+        patch("app.core.processor.Transcriber"),
+        patch("app.core.processor.AdDetector"),
+        patch("app.core.processor.RSSGenerator"),
+    ):
         processor = Processor()
         yield processor
+
 
 @patch("app.core.sources.FeedManager")
 def test_check_feeds_creates_new_episodes_from_feed(mock_feed_manager, mock_processor):
@@ -32,9 +36,7 @@ def test_check_feeds_creates_new_episodes_from_feed(mock_feed_manager, mock_proc
     mock_processor.sub_repo.get_all.return_value = [mock_sub]
 
     # Mock FeedManager to return one parsed episode
-    mock_feed_manager.parse_episodes.return_value = [
-        {'title': 'Episode 1', 'guid': 'guid-123'}
-    ]
+    mock_feed_manager.parse_episodes.return_value = [{"title": "Episode 1", "guid": "guid-123"}]
 
     # True means the episode did not exist and was created
     mock_processor.ep_repo.create_or_ignore.return_value = True
@@ -47,8 +49,8 @@ def test_check_feeds_creates_new_episodes_from_feed(mock_feed_manager, mock_proc
     # Verify it tried to save to the database with the correct pending status
     mock_processor.ep_repo.create_or_ignore.assert_called_once()
     saved_ep_data = mock_processor.ep_repo.create_or_ignore.call_args[0][0]
-    assert saved_ep_data['title'] == 'Episode 1'
-    assert saved_ep_data['status'] == 'pending'
+    assert saved_ep_data["title"] == "Episode 1"
+    assert saved_ep_data["status"] == "pending"
 
 
 @patch("app.core.sources.FeedManager")
@@ -59,9 +61,7 @@ def test_check_feeds_skips_existing_episodes(mock_feed_manager, mock_processor):
     mock_sub.retention_limit = 5
     mock_processor.sub_repo.get_all.return_value = [mock_sub]
 
-    mock_feed_manager.parse_episodes.return_value = [
-        {'title': 'Episode 1', 'guid': 'guid-123'}
-    ]
+    mock_feed_manager.parse_episodes.return_value = [{"title": "Episode 1", "guid": "guid-123"}]
 
     # False means the episode already exists in the database
     mock_processor.ep_repo.create_or_ignore.return_value = False
@@ -70,7 +70,11 @@ def test_check_feeds_skips_existing_episodes(mock_feed_manager, mock_processor):
 
     # Should attempt to backfill/update status since it's within the limit
     mock_processor.ep_repo.update_status_by_guid.assert_called_once_with(
-        1, 'guid-123', 'pending', condition_status='unprocessed', expected_feed_url=mock_sub.feed_url
+        1,
+        "guid-123",
+        "pending",
+        condition_status="unprocessed",
+        expected_feed_url=mock_sub.feed_url,
     )
 
 
@@ -79,12 +83,12 @@ def test_check_feeds_respects_retention_limit(mock_feed_manager, mock_processor)
     """Test that retention limit is respected by marking older episodes unprocessed."""
     mock_sub = MagicMock(processing_paused=False)
     mock_sub.id = 1
-    mock_sub.retention_limit = 1 # Only the first episode should be pending
+    mock_sub.retention_limit = 1  # Only the first episode should be pending
     mock_processor.sub_repo.get_all.return_value = [mock_sub]
 
     mock_feed_manager.parse_episodes.return_value = [
-        {'title': 'Episode 1', 'guid': 'guid-1'},
-        {'title': 'Episode 2', 'guid': 'guid-2'}
+        {"title": "Episode 1", "guid": "guid-1"},
+        {"title": "Episode 2", "guid": "guid-2"},
     ]
 
     asyncio.run(mock_processor.check_feeds())
@@ -95,8 +99,8 @@ def test_check_feeds_respects_retention_limit(mock_feed_manager, mock_processor)
     call_1_args = mock_processor.ep_repo.create_or_ignore.call_args_list[0][0][0]
     call_2_args = mock_processor.ep_repo.create_or_ignore.call_args_list[1][0][0]
 
-    assert call_1_args['status'] == 'pending'
-    assert call_2_args['status'] == 'unprocessed'
+    assert call_1_args["status"] == "pending"
+    assert call_2_args["status"] == "unprocessed"
 
 
 @patch("app.core.sources.FeedManager")
@@ -133,17 +137,15 @@ def test_check_feeds_with_zero_limit_skips_initial_downloads(mock_feed_manager, 
     """Test that a retention limit of zero sets status to unprocessed (skips downloads)."""
     mock_sub = MagicMock(processing_paused=False)
     mock_sub.id = 1
-    mock_sub.retention_limit = 0 # 0 means skip initial downloads
+    mock_sub.retention_limit = 0  # 0 means skip initial downloads
     mock_processor.sub_repo.get_all.return_value = [mock_sub]
 
-    mock_feed_manager.parse_episodes.return_value = [
-        {'title': 'Episode 1', 'guid': 'guid-1'}
-    ]
+    mock_feed_manager.parse_episodes.return_value = [{"title": "Episode 1", "guid": "guid-1"}]
 
     asyncio.run(mock_processor.check_feeds())
 
     call_args = mock_processor.ep_repo.create_or_ignore.call_args[0][0]
-    assert call_args['status'] == 'unprocessed'
+    assert call_args["status"] == "unprocessed"
 
 
 @patch("app.core.sources.FeedManager")
@@ -162,25 +164,21 @@ def test_check_feeds_uses_current_global_limit_for_inheriting_subscription(
         inherit_retention=True,
     )
     with get_db_connection() as conn:
-        conn.execute(
-            "UPDATE app_settings SET default_retention_limit = 3 WHERE id = 1"
-        )
+        conn.execute("UPDATE app_settings SET default_retention_limit = 3 WHERE id = 1")
         conn.commit()
 
     mock_processor.sub_repo = repository
     mock_feed_manager.parse_episodes.return_value = [
-        {"title": f"Episode {index}", "guid": f"guid-{index}"}
-        for index in range(1, 5)
+        {"title": f"Episode {index}", "guid": f"guid-{index}"} for index in range(1, 5)
     ]
 
     asyncio.run(mock_processor.check_feeds(subscription_id=subscription.id))
 
     statuses = [
-        call.args[0]["status"]
-        for call in mock_processor.ep_repo.create_or_ignore.call_args_list
+        call.args[0]["status"] for call in mock_processor.ep_repo.create_or_ignore.call_args_list
     ]
     assert statuses == ["pending", "pending", "pending", "unprocessed"]
 
 
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

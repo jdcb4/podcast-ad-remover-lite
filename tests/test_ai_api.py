@@ -1,7 +1,11 @@
+from app.core.models import SubscriptionCreate
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import ApiRateLimitRepository, ApiTokenRepository, SubscriptionRepository
-from app.core.models import SubscriptionCreate
-from tests.conftest import auth_header, enable_ai_api, make_client  # noqa: F401 (re-used by this file's tests)
+from tests.conftest import (  # noqa: F401 (re-used by this file's tests)
+    auth_header,
+    enable_ai_api,
+    make_client,
+)
 
 
 def create_user(username: str, *, is_admin: bool = False) -> int:
@@ -29,7 +33,9 @@ def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir):
     with get_db_connection() as conn:
         tables = {
             row["name"]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
         }
         migrations = {
             row["version"]
@@ -173,7 +179,14 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
 
     monkeypatch.setattr(
         "app.api.v1.router.FeedManager.parse_feed",
-        staticmethod(lambda url: ("NASA Podcast", "nasa-podcast", "https://example.com/art.jpg", "Space notes")),
+        staticmethod(
+            lambda url: (
+                "NASA Podcast",
+                "nasa-podcast",
+                "https://example.com/art.jpg",
+                "Space notes",
+            )
+        ),
     )
     monkeypatch.setattr("app.api.v1.router._processor", lambda: FakeProcessor())
     monkeypatch.setattr("app.api.v1.router.send_notification_async", fake_send_notification_async)
@@ -193,7 +206,10 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
     assert created.json()["slug"] == "nasa-podcast"
     assert created.json()["is_active"] is True
     with get_db_connection() as conn:
-        row = conn.execute("SELECT retention_limit,inherit_retention FROM subscriptions WHERE id=?", (created.json()["id"],)).fetchone()
+        row = conn.execute(
+            "SELECT retention_limit,inherit_retention FROM subscriptions WHERE id=?",
+            (created.json()["id"],),
+        ).fetchone()
     assert tuple(row) == (0, 0)
     assert checked == [{"subscription_id": created.json()["id"], "limit": 0}]
 
@@ -311,7 +327,9 @@ def test_linked_user_token_can_process_owned_subscription_only(isolated_data_dir
         "second-show",
         owner_user_id=second_user_id,
     )
-    token = ApiTokenRepository().create("First processor", scopes=["process"], user_id=first_user_id)
+    token = ApiTokenRepository().create(
+        "First processor", scopes=["process"], user_id=first_user_id
+    )
     client = make_client()
 
     owned = client.post(f"/api/v1/subscriptions/{first_sub.id}/check", headers=auth_header(token))
@@ -330,9 +348,15 @@ def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir):
     admin_user_id = create_user("site-admin", is_admin=True)
     first_user_id = create_user("first")
     second_user_id = create_user("second")
-    create_subscription("https://example.com/first.xml", "First Show", "first-show", owner_user_id=first_user_id)
-    create_subscription("https://example.com/second.xml", "Second Show", "second-show", owner_user_id=second_user_id)
-    token = ApiTokenRepository().create("Admin assistant", scopes=["read", "admin"], user_id=admin_user_id)
+    create_subscription(
+        "https://example.com/first.xml", "First Show", "first-show", owner_user_id=first_user_id
+    )
+    create_subscription(
+        "https://example.com/second.xml", "Second Show", "second-show", owner_user_id=second_user_id
+    )
+    token = ApiTokenRepository().create(
+        "Admin assistant", scopes=["read", "admin"], user_id=admin_user_id
+    )
     client = make_client()
 
     listed = client.get("/api/v1/subscriptions", headers=auth_header(token))

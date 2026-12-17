@@ -17,7 +17,10 @@ def test_local_time_script_exists_and_defines_the_hydrator():
 def test_base_template_loads_local_time_script():
     template_source = Path("app/web/templates/base.html").read_text(encoding="utf-8")
 
-    assert 'src="/static/js/local-time.js?v={{ static_asset_version(\'js/local-time.js\') }}"' in template_source
+    assert (
+        "src=\"/static/js/local-time.js?v={{ static_asset_version('js/local-time.js') }}\""
+        in template_source
+    )
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")

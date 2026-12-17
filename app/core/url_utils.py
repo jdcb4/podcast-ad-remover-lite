@@ -40,7 +40,7 @@ def is_audio_content_type(content_type: str | None) -> bool:
     if not content_type:
         return True
     media_type = content_type.split(";", 1)[0].strip().lower()
-    return (
-        media_type.startswith("audio/")
-        or media_type in {"application/octet-stream", "binary/octet-stream"}
-    )
+    return media_type.startswith("audio/") or media_type in {
+        "application/octet-stream",
+        "binary/octet-stream",
+    }

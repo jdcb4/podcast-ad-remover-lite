@@ -1,4 +1,5 @@
 import json
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -9,11 +10,11 @@ from app.core import cloud_stt as stt
 from app.core.config import settings
 from app.core.mp3_frames import MP3, render
 from app.core.provider_budget import (
+    ProviderBudgetExceeded,
     current_claim,
     provider_request,
-    ProviderBudgetExceeded,
 )
-from app.infra.database import init_db, get_db_connection
+from app.infra.database import get_db_connection, init_db
 
 
 def fixture(path, count=2400):
@@ -143,18 +144,8 @@ def test_cloud_settings_preserve_analysis_and_voice(isolated_data_dir, monkeypat
             stt_model="whisper-1",
             stt_credential="test-placeholder",
         )
-        assert (
-            client.post(
-                "/admin/ai/update", data=form, follow_redirects=False
-            ).status_code
-            == 303
-        )
-        assert (
-            client.post(
-                "/admin/ai/update", data={**form, "stt_model": "bad"}
-            ).status_code
-            == 400
-        )
+        assert client.post("/admin/ai/update", data=form, follow_redirects=False).status_code == 303
+        assert client.post("/admin/ai/update", data={**form, "stt_model": "bad"}).status_code == 400
         assert "test-placeholder" not in client.get("/admin/ai/transcription").text
     init_db()
     with get_db_connection() as db:
@@ -186,9 +177,7 @@ def test_stt_separate_claim_limit(isolated_data_dir):
             pass
         with get_db_connection() as db:
             assert tuple(
-                db.execute(
-                    "SELECT stt_call_count,provider_call_count FROM jobs"
-                ).fetchone()
+                db.execute("SELECT stt_call_count,provider_call_count FROM jobs").fetchone()
             ) == (1, 0)
             db.execute("UPDATE jobs SET stt_call_count=48")
             db.commit()
@@ -201,21 +190,16 @@ def test_stt_separate_claim_limit(isolated_data_dir):
         current_claim.reset(token)
 
 
-def test_upgrade_from_previous_schema_keeps_data_and_backup(
-    isolated_data_dir, monkeypatch
-):
-    from app.infra import database
+def test_upgrade_from_previous_schema_keeps_data_and_backup(isolated_data_dir, monkeypatch):
     import sqlite3
+
+    from app.infra import database
 
     with monkeypatch.context() as prior:
         prior.setattr(
             database,
             "FORMAL_MIGRATIONS",
-            [
-                m
-                for m in database.FORMAL_MIGRATIONS
-                if m[0] != "20261217_0028_cloud_transcription"
-            ],
+            [m for m in database.FORMAL_MIGRATIONS if m[0] != "20261217_0028_cloud_transcription"],
         )
         init_db()
         with get_db_connection() as db:
@@ -238,21 +222,12 @@ def test_upgrade_from_previous_schema_keeps_data_and_backup(
                 "SELECT stt_provider,stt_model,stt_route,custom_llm_model FROM app_settings"
             ).fetchone()
         ) == ("openrouter", stt.TURBO, "deepinfra", "existing")
-        assert (
-            db.execute("SELECT status FROM episodes WHERE id=90").fetchone()[0]
-            == "completed"
-        )
-    backups = list(
-        (isolated_data_dir / "backups").glob("podcasts-before-migration-*.db")
-    )
+        assert db.execute("SELECT status FROM episodes WHERE id=90").fetchone()[0] == "completed"
+    backups = list((isolated_data_dir / "backups").glob("podcasts-before-migration-*.db"))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as old:
-        assert "stt_route" not in [
-            r[1] for r in old.execute("pragma table_info(app_settings)")
-        ]
-        assert (
-            old.execute("SELECT guid FROM episodes WHERE id=90").fetchone()[0] == "test"
-        )
+        assert "stt_route" not in [r[1] for r in old.execute("pragma table_info(app_settings)")]
+        assert old.execute("SELECT guid FROM episodes WHERE id=90").fetchone()[0] == "test"
 
 
 def test_deepinfra_recovers_gap_and_reuses_paid_slices(tmp_path, monkeypatch):
@@ -268,9 +243,7 @@ def test_deepinfra_recovers_gap_and_reuses_paid_slices(tmp_path, monkeypatch):
                     dict(start=26, end=audio.duration, text="after"),
                 ]
             )
-        return dict(
-            words=[dict(start=i, end=i + 0.5, word=str(i)) for i in (0, 4, 5, 6, 7, 20)]
-        )
+        return dict(words=[dict(start=i, end=i + 0.5, word=str(i)) for i in (0, 4, 5, 6, 7, 20)])
 
     monkeypatch.setattr(stt, "request", send)
     for _ in range(2):

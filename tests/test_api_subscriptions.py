@@ -16,7 +16,19 @@ class FakeSubscriptionRepository:
     def get_by_url(self, url):
         return None
 
-    def create(self, sub, title, slug, *, image_url=None, description=None, retention_limit=1, owner_user_id=None, inherit_retention=True, **source):
+    def create(
+        self,
+        sub,
+        title,
+        slug,
+        *,
+        image_url=None,
+        description=None,
+        retention_limit=1,
+        owner_user_id=None,
+        inherit_retention=True,
+        **source,
+    ):
         self.created = {
             "sub": sub,
             "title": title,
@@ -56,7 +68,9 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch):
     monkeypatch.setattr(
         subscriptions.FeedManager,
         "parse_feed",
-        staticmethod(lambda url: ("Example", "example", "https://example.com/art.jpg", "Feed notes")),
+        staticmethod(
+            lambda url: ("Example", "example", "https://example.com/art.jpg", "Feed notes")
+        ),
     )
     monkeypatch.setattr(subscriptions, "get_processor", lambda: fake_processor)
 
@@ -78,12 +92,22 @@ async def test_create_rss_subscription_persists_requested_limit(monkeypatch, cou
     processor = FakeProcessor()
     monkeypatch.setattr(subscriptions, "repo", repo)
     monkeypatch.setattr(subscriptions, "get_processor", lambda: processor)
-    monkeypatch.setattr(subscriptions, "resolve_source", lambda url: SimpleNamespace(
-        source_type="rss", external_id=None, canonical_url=url,
-        title="Test", slug="test", image_url=None, description=""))
+    monkeypatch.setattr(
+        subscriptions,
+        "resolve_source",
+        lambda url: SimpleNamespace(
+            source_type="rss",
+            external_id=None,
+            canonical_url=url,
+            title="Test",
+            slug="test",
+            image_url=None,
+            description="",
+        ),
+    )
     await subscriptions.create_subscription(
-        SubscriptionCreate(feed_url="https://example.org/rss"),
-        initial_count=count, user=object())
+        SubscriptionCreate(feed_url="https://example.org/rss"), initial_count=count, user=object()
+    )
     assert repo.created["retention_limit"] == count
     assert repo.created["inherit_retention"] is False
     assert processor.checked == {"subscription_id": 1, "limit": count}

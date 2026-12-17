@@ -1,4 +1,5 @@
 """Pre-versioned tables and compatibility upgrades for existing libraries."""
+
 import json
 import sqlite3
 
@@ -6,10 +7,9 @@ from app.core.config import settings
 from app.core.model_defaults import MODEL_DEFAULTS
 from app.core.prompt_defaults import LEGACY_DEFAULTS
 
-DEFAULT_GEMINI_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS['gemini'])
-DEFAULT_OPENROUTER_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS['openrouter'])
-DEFAULT_GEMINI_TTS_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS['gemini_tts'])
-
+DEFAULT_GEMINI_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS["gemini"])
+DEFAULT_OPENROUTER_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS["openrouter"])
+DEFAULT_GEMINI_TTS_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS["gemini_tts"])
 
 
 def _add_column(cursor: sqlite3.Cursor, sql: str) -> None:
@@ -19,7 +19,6 @@ def _add_column(cursor: sqlite3.Cursor, sql: str) -> None:
         # Historical tables may already have these columns. Never continue on I/O errors.
         if not str(exc).lower().startswith("duplicate column name:"):
             raise
-
 
 
 def _subscriptions(cursor: sqlite3.Cursor) -> None:
@@ -46,8 +45,10 @@ def _subscriptions(cursor: sqlite3.Cursor) -> None:
         ai_audio_summary BOOLEAN DEFAULT 0
     )
     """)
-    _add_column(cursor,"ALTER TABLE subscriptions ADD COLUMN ai_rewrite_description BOOLEAN DEFAULT 0")
-    _add_column(cursor,"ALTER TABLE subscriptions ADD COLUMN ai_audio_summary BOOLEAN DEFAULT 0")
+    _add_column(
+        cursor, "ALTER TABLE subscriptions ADD COLUMN ai_rewrite_description BOOLEAN DEFAULT 0"
+    )
+    _add_column(cursor, "ALTER TABLE subscriptions ADD COLUMN ai_audio_summary BOOLEAN DEFAULT 0")
 
 
 def _settings(cursor: sqlite3.Cursor) -> None:
@@ -95,17 +96,22 @@ def _settings(cursor: sqlite3.Cursor) -> None:
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """)
-    
+
     # Ensure default settings exist
-    cursor.execute("INSERT OR IGNORE INTO app_settings (id, whisper_model) VALUES (1, ?)", (settings.WHISPER_MODEL,))
-    _add_column(cursor,"ALTER TABLE app_settings ADD COLUMN summary_prompt_template TEXT")
+    cursor.execute(
+        "INSERT OR IGNORE INTO app_settings (id, whisper_model) VALUES (1, ?)",
+        (settings.WHISPER_MODEL,),
+    )
+    _add_column(cursor, "ALTER TABLE app_settings ADD COLUMN summary_prompt_template TEXT")
     # Set default summary prompt template if not set
-    cursor.execute("""
+    cursor.execute(
+        """
         UPDATE app_settings 
         SET summary_prompt_template = ?
         WHERE id = 1 AND (summary_prompt_template IS NULL OR summary_prompt_template = '')
-    """, (LEGACY_DEFAULTS['summary'],))
-
+    """,
+        (LEGACY_DEFAULTS["summary"],),
+    )
 
 
 def _users(cursor: sqlite3.Cursor) -> None:
@@ -120,7 +126,7 @@ def _users(cursor: sqlite3.Cursor) -> None:
         last_login TIMESTAMP
     )
     """)
-    
+
     # Access Requests Table
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS access_requests (
@@ -135,7 +141,7 @@ def _users(cursor: sqlite3.Cursor) -> None:
         reviewed_at TIMESTAMP
     )
     """)
-    
+
     # Login Attempts Table
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS login_attempts (
@@ -198,7 +204,6 @@ def _upgrade_columns(cursor: sqlite3.Cursor) -> None:
         "ALTER TABLE subscriptions ADD COLUMN custom_instructions TEXT",
         "ALTER TABLE subscriptions ADD COLUMN append_summary BOOLEAN DEFAULT 0",
         "ALTER TABLE subscriptions ADD COLUMN append_title_intro BOOLEAN DEFAULT 0",
-        
         # New prompt migrations
         "ALTER TABLE app_settings ADD COLUMN ad_prompt_base TEXT",
         "ALTER TABLE app_settings ADD COLUMN ad_target_sponsor TEXT",
@@ -206,16 +211,15 @@ def _upgrade_columns(cursor: sqlite3.Cursor) -> None:
         "ALTER TABLE app_settings ADD COLUMN ad_target_intro TEXT",
         "ALTER TABLE app_settings ADD COLUMN ad_target_outro TEXT",
         "ALTER TABLE app_settings ADD COLUMN summary_prompt_template TEXT",
-        
         # Multi-Provider AI migrations
-        "ALTER TABLE app_settings ADD COLUMN ai_model_cascade TEXT DEFAULT '[\"gemini-3.8-flash\", \"gemini-3.7-flash\", \"gemini-3.6-flash\", \"gemini-3.5-flash\", \"gemini-3-flash-preview\", \"gemini-3.5-flash-lite\", \"gemini-3.1-flash-lite\"]'",
+        'ALTER TABLE app_settings ADD COLUMN ai_model_cascade TEXT DEFAULT \'["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]\'',
         "ALTER TABLE app_settings ADD COLUMN active_ai_provider TEXT DEFAULT 'gemini'",
         "ALTER TABLE app_settings ADD COLUMN openai_api_key TEXT",
         "ALTER TABLE app_settings ADD COLUMN anthropic_api_key TEXT",
         "ALTER TABLE app_settings ADD COLUMN openrouter_api_key TEXT",
-        "ALTER TABLE app_settings ADD COLUMN openai_model TEXT DEFAULT '[\"gpt-6-astra\", \"gpt-5.6-sol\", \"gpt-5.6-terra\", \"gpt-5.6-luna\"]'",
-        "ALTER TABLE app_settings ADD COLUMN anthropic_model TEXT DEFAULT '[\"claude-fable-5-1\", \"claude-opus-5\", \"claude-sonnet-5\", \"claude-haiku-4-5-20251001\"]'",
-        "ALTER TABLE app_settings ADD COLUMN openrouter_model TEXT DEFAULT '[\"openai/gpt-5.6-terra\", \"openai/gpt-5.6-luna\", \"anthropic/claude-sonnet-5\", \"anthropic/claude-haiku-4.5\", \"google/gemini-3.8-flash\", \"google/gemini-3.5-flash-lite\", \"tencent/hy4-preview\", \"tencent/hy3\", \"z-ai/glm-5.3-flash\", \"z-ai/glm-5.3\", \"deepseek/deepseek-v4.1-flash\", \"deepseek/deepseek-v4-pro\"]'",
+        'ALTER TABLE app_settings ADD COLUMN openai_model TEXT DEFAULT \'["gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]\'',
+        'ALTER TABLE app_settings ADD COLUMN anthropic_model TEXT DEFAULT \'["claude-fable-5-1", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5-20251001"]\'',
+        'ALTER TABLE app_settings ADD COLUMN openrouter_model TEXT DEFAULT \'["openai/gpt-5.6-terra", "openai/gpt-5.6-luna", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-4.5", "google/gemini-3.8-flash", "google/gemini-3.5-flash-lite", "tencent/hy4-preview", "tencent/hy3", "z-ai/glm-5.3-flash", "z-ai/glm-5.3", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro"]\'',
         "ALTER TABLE episodes ADD COLUMN processing_flags TEXT",
         "ALTER TABLE app_settings ADD COLUMN gemini_api_key TEXT",
         "ALTER TABLE app_settings ADD COLUMN app_external_url TEXT",
@@ -237,7 +241,6 @@ def _upgrade_columns(cursor: sqlite3.Cursor) -> None:
         "ALTER TABLE subscriptions ADD COLUMN manual_retention_days INTEGER DEFAULT 14",
         "ALTER TABLE subscriptions ADD COLUMN retention_limit INTEGER DEFAULT 1",
         "ALTER TABLE app_settings ADD COLUMN check_interval_minutes INTEGER DEFAULT 60",
-        
         # Global Subscription Defaults
         "ALTER TABLE app_settings ADD COLUMN default_remove_ads INTEGER DEFAULT 1",
         "ALTER TABLE app_settings ADD COLUMN default_remove_promos INTEGER DEFAULT 1",
@@ -252,12 +255,12 @@ def _upgrade_columns(cursor: sqlite3.Cursor) -> None:
         "ALTER TABLE app_settings ADD COLUMN default_custom_instructions TEXT",
         "ALTER TABLE episodes ADD COLUMN listen_count INTEGER DEFAULT 0",
         "ALTER TABLE app_settings ADD COLUMN gemini_api_keys TEXT",
-
         # Whitelist mode: inverts filtering to keep only Content segments
-        "ALTER TABLE app_settings ADD COLUMN whitelist_mode INTEGER DEFAULT 0"
+        "ALTER TABLE app_settings ADD COLUMN whitelist_mode INTEGER DEFAULT 0",
     ]
     for sql in migrations:
-        _add_column(cursor,sql)
+        _add_column(cursor, sql)
+
 
 def initialize_tables(cursor: sqlite3.Cursor) -> None:
     _subscriptions(cursor)
@@ -265,7 +268,8 @@ def initialize_tables(cursor: sqlite3.Cursor) -> None:
     _users(cursor)
     _episodes(cursor)
     _upgrade_columns(cursor)
-    cursor.execute("""
+    cursor.execute(
+        """
         UPDATE app_settings
         SET ai_model_cascade = ?
         WHERE id = 1
@@ -275,9 +279,12 @@ def initialize_tables(cursor: sqlite3.Cursor) -> None:
               OR ai_model_cascade = '["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash-lite"]'
               OR ai_model_cascade = '["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]'
           )
-    """, (DEFAULT_GEMINI_MODEL_CASCADE,))
+    """,
+        (DEFAULT_GEMINI_MODEL_CASCADE,),
+    )
 
-    cursor.execute("""
+    cursor.execute(
+        """
         UPDATE app_settings
         SET openrouter_model = ?
         WHERE id = 1
@@ -287,5 +294,6 @@ def initialize_tables(cursor: sqlite3.Cursor) -> None:
               OR openrouter_model = 'google/gemini-2.0-flash-001'
               OR openrouter_model = '["google/gemini-3.1-flash-lite", "google/gemini-3-flash-preview", "google/gemini-2.5-flash-lite"]'
           )
-    """, (DEFAULT_OPENROUTER_MODEL_CASCADE,))
-
+    """,
+        (DEFAULT_OPENROUTER_MODEL_CASCADE,),
+    )

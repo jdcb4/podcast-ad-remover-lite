@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
-  content: ["./app/web/templates/**/*.html", "./app/web/static/js/**/*.js"],
+  content: ['./app/web/templates/**/*.html', './app/web/static/js/**/*.js'],
   darkMode: 'class',
   theme: {
     extend: {
@@ -72,7 +72,7 @@ module.exports = {
         'soft-sm': '0 1px 2px rgba(0, 0, 0, 0.3)',
         'soft-md': '0 2px 4px rgba(0, 0, 0, 0.2), 0 8px 16px rgba(0, 0, 0, 0.15)',
         'soft-lg': '0 4px 8px rgba(0, 0, 0, 0.2), 0 12px 32px rgba(0, 0, 0, 0.2)',
-        'lift': '0 12px 40px rgba(0, 0, 0, 0.3)',
+        lift: '0 12px 40px rgba(0, 0, 0, 0.3)',
       },
       borderRadius: {
         '2xl': '1rem',
@@ -84,8 +84,8 @@ module.exports = {
         'slide-up': 'slideUp 0.4s ease-out forwards',
         'slide-in-left': 'slideInLeft 0.3s ease-out forwards',
         'pulse-glow': 'pulseGlow 2s ease-in-out infinite',
-        'shimmer': 'shimmer 2s linear infinite',
-        'float': 'float 6s ease-in-out infinite',
+        shimmer: 'shimmer 2s linear infinite',
+        float: 'float 6s ease-in-out infinite',
       },
       keyframes: {
         fadeIn: {
@@ -116,10 +116,12 @@ module.exports = {
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
         'gradient-primary': 'linear-gradient(135deg, #7c3aed, #06b6d4)',
-        'gradient-glow': 'radial-gradient(ellipse at 50% 0%, rgba(139, 92, 246, 0.15), transparent 60%)',
-        'mesh-gradient': 'radial-gradient(at 40% 20%, rgba(139, 92, 246, 0.1) 0%, transparent 50%), radial-gradient(at 80% 0%, rgba(6, 182, 212, 0.1) 0%, transparent 50%), radial-gradient(at 0% 50%, rgba(139, 92, 246, 0.05) 0%, transparent 50%)',
+        'gradient-glow':
+          'radial-gradient(ellipse at 50% 0%, rgba(139, 92, 246, 0.15), transparent 60%)',
+        'mesh-gradient':
+          'radial-gradient(at 40% 20%, rgba(139, 92, 246, 0.1) 0%, transparent 50%), radial-gradient(at 80% 0%, rgba(6, 182, 212, 0.1) 0%, transparent 50%), radial-gradient(at 0% 50%, rgba(139, 92, 246, 0.05) 0%, transparent 50%)',
       },
     },
   },
   plugins: [],
-}
+};

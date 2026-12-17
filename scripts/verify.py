@@ -10,7 +10,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -49,8 +48,19 @@ def main() -> int:
             "Docker image build",
         )
 
-        run(["docker", "run", "--rm", "--network", "none", "podcast-ad-remover-lite:verify",
-             "python", "scripts/container_smoke.py"], "Offline Lite smoke test")
+        run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "podcast-ad-remover-lite:verify",
+                "python",
+                "scripts/container_smoke.py",
+            ],
+            "Offline Lite smoke test",
+        )
 
     print("\nVerification completed.")
     return 0

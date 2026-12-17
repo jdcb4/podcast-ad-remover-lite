@@ -31,10 +31,7 @@ def test_custom_base_url_rejects_unsafe_forms(value):
 
 
 def test_custom_base_url_normalizes_trailing_slash():
-    assert (
-        normalize_openai_base_url(" http://localhost:11434/v1/ ")
-        == "http://localhost:11434/v1"
-    )
+    assert normalize_openai_base_url(" http://localhost:11434/v1/ ") == "http://localhost:11434/v1"
 
 
 def test_custom_provider_is_keyless_and_never_reuses_openai_cloud_key(caplog):
@@ -203,7 +200,8 @@ def test_ai_section_update_preserves_other_sections_and_saved_secrets(
             "/admin/ai/update",
             data={
                 "section": "ai_transcription",
-                "stt_provider": "openai", "stt_model": "whisper-1",
+                "stt_provider": "openai",
+                "stt_model": "whisper-1",
                 "redirect_to": "/admin/ai/transcription",
             },
             follow_redirects=False,

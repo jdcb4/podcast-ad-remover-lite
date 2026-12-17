@@ -10,19 +10,23 @@ from app.core.config import settings
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
+
 def hash_password(password: str) -> str:
     """Hash a password using bcrypt."""
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
 
 def is_bcrypt_hash(value: str | None) -> bool:
     return bool(value and value.startswith(("$2a$", "$2b$", "$2y$")))
 
+
 def verify_password(password: str, password_hash: str) -> bool:
     """Verify a password against its hash."""
     try:
-        return bcrypt.checkpw(password.encode('utf-8'), password_hash.encode('utf-8'))
+        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
     except Exception:
         return False
+
 
 def verify_feed_password(password: str, stored_password: str | None) -> bool:
     """Verify standalone feed Basic Auth password against bcrypt or legacy plaintext."""
@@ -32,6 +36,7 @@ def verify_feed_password(password: str, stored_password: str | None) -> bool:
         return verify_password(password, stored_password)
     return password == stored_password
 
+
 def generate_secure_password(length: int = 16) -> str:
     """Generate a secure random password."""
     alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
@@ -40,13 +45,14 @@ def generate_secure_password(length: int = 16) -> str:
         secrets.choice(string.ascii_lowercase),
         secrets.choice(string.ascii_uppercase),
         secrets.choice(string.digits),
-        secrets.choice("!@#$%^&*")
+        secrets.choice("!@#$%^&*"),
     ]
     # Fill the rest
     password += [secrets.choice(alphabet) for _ in range(length - 4)]
     # Shuffle
     secrets.SystemRandom().shuffle(password)
-    return ''.join(password)
+    return "".join(password)
+
 
 def get_client_ip(request) -> str:
     """Extract client IP from request, considering proxies."""
@@ -61,8 +67,10 @@ def get_client_ip(request) -> str:
     # Fallback to direct client
     return request.client.host if request.client else "unknown"
 
+
 def _header_value(headers, name: str) -> str | None:
     return headers.get(name) or headers.get(name.lower()) or headers.get(name.upper())
+
 
 def _normalize_origin(value: str | None) -> str | None:
     if not value:
@@ -80,6 +88,7 @@ def _normalize_origin(value: str | None) -> str | None:
         return f"{scheme}://{hostname}:{port}"
     return f"{scheme}://{hostname}"
 
+
 def get_request_base_origin(request) -> str | None:
     """Return the effective request origin, optionally honoring trusted proxy headers."""
     scheme = getattr(request.url, "scheme", "http")
@@ -96,6 +105,7 @@ def get_request_base_origin(request) -> str | None:
     if not host:
         return None
     return _normalize_origin(f"{scheme}://{host}")
+
 
 def is_same_origin_request(request, app_external_url: str | None = None) -> bool:
     """
@@ -127,11 +137,12 @@ def is_same_origin_request(request, app_external_url: str | None = None) -> bool
 
     return supplied_origin in allowed_origins
 
+
 def is_ip_allowed(ip: str, allowlist: Optional[str]) -> bool:
     """Check if IP is in the allowlist."""
     if not allowlist or not allowlist.strip():
         return True  # No allowlist means all IPs allowed
-    
+
     allowed_entries = [entry.strip() for entry in allowlist.split(",") if entry.strip()]
 
     try:

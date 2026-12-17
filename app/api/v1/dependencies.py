@@ -39,7 +39,9 @@ def ensure_ai_api_enabled() -> dict:
 
 
 def _rate_limit(bucket_key: str, limit: int, window_seconds: int, window_name: str) -> None:
-    allowed, retry_after = rate_repo.check_and_increment(bucket_key, limit, window_seconds, window_name)
+    allowed, retry_after = rate_repo.check_and_increment(
+        bucket_key, limit, window_seconds, window_name
+    )
     if allowed:
         return
 
@@ -83,8 +85,12 @@ def get_api_principal(
         requests_per_day=token["requests_per_day"],
     )
 
-    minute_limit = int(principal.requests_per_minute or settings.get("ai_api_default_requests_per_minute") or 60)
-    day_limit = int(principal.requests_per_day or settings.get("ai_api_default_requests_per_day") or 1000)
+    minute_limit = int(
+        principal.requests_per_minute or settings.get("ai_api_default_requests_per_minute") or 60
+    )
+    day_limit = int(
+        principal.requests_per_day or settings.get("ai_api_default_requests_per_day") or 1000
+    )
     _rate_limit(f"token:{principal.token_id}", minute_limit, 60, "minute")
     _rate_limit(f"token:{principal.token_id}", day_limit, 24 * 60 * 60, "day")
     return principal
@@ -101,7 +107,9 @@ def require_scopes(required_scopes: Iterable[str]):
                 sorted(required),
                 sorted(principal.scopes),
             )
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient API token scope")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient API token scope"
+            )
         return principal
 
     dependency.required_scopes = sorted(required)

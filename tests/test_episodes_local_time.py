@@ -83,12 +83,11 @@ def test_hydrator_is_loaded_before_the_page_script_that_calls_it():
     """
     assert 'src="/static/js/local-time.js' in BASE_TEMPLATE.read_text(encoding="utf-8")
     assert "defer" in next(
-        line for line in BASE_TEMPLATE.read_text(encoding="utf-8").splitlines()
+        line
+        for line in BASE_TEMPLATE.read_text(encoding="utf-8").splitlines()
         if "local-time.js" in line
     )
-    assert "defer" in next(
-        line for line in template_source().splitlines() if "episodes.js" in line
-    )
+    assert "defer" in next(line for line in template_source().splitlines() if "episodes.js" in line)
 
     script = script_source()
     # Every reference to the hydrator goes through the optional-chained call.
@@ -106,7 +105,8 @@ def test_undated_episode_renders_the_shared_placeholder():
     from app.web.router import templates
 
     ssr_line = next(
-        line for line in cards_source().splitlines()
+        line
+        for line in cards_source().splitlines()
         if 'class="date-relative">{{ ep.pub_date|local_time' in line
     )
     ssr = templates.env.from_string(ssr_line).render(ep={"pub_date": None}).strip()

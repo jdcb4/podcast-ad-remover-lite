@@ -27,13 +27,17 @@ from app.web.views import (
 )
 
 router = APIRouter()
+
+
 @router.get("/admin", response_class=RedirectResponse)
 async def admin_root():
     return RedirectResponse(url="/admin/system")
 
+
 @router.get("/settings", response_class=RedirectResponse)
 async def view_settings_redirect():
     return RedirectResponse(url="/admin/system")
+
 
 # --- Admin: System ---
 @router.get("/admin/system", response_class=HTMLResponse)
@@ -53,8 +57,8 @@ async def admin_system(request: Request):
             "new_api_token": new_api_token,
             "setup_status": get_setup_status(request, global_settings),
             "pending_requests_count": get_pending_requests_count(),
-            "active_tab": "system"
-        }
+            "active_tab": "system",
+        },
     )
 
 
@@ -63,7 +67,7 @@ async def create_setup_admin_user(
     username: str = Form(...),
     password: str = Form(...),
     confirm_password: str = Form(...),
-    user = Depends(require_admin)
+    user=Depends(require_admin),
 ):
     if is_default_session_secret():
         return RedirectResponse(
@@ -74,12 +78,18 @@ async def create_setup_admin_user(
     if password != confirm_password:
         return RedirectResponse(url="/admin/system?error=Passwords+do+not+match", status_code=303)
     if len(password) < 8:
-        return RedirectResponse(url="/admin/system?error=Password+must+be+at+least+8+characters", status_code=303)
+        return RedirectResponse(
+            url="/admin/system?error=Password+must+be+at+least+8+characters", status_code=303
+        )
 
     with get_db_connection() as conn:
-        existing_admin = conn.execute("SELECT COUNT(*) AS count FROM users WHERE is_admin = 1").fetchone()["count"]
+        existing_admin = conn.execute(
+            "SELECT COUNT(*) AS count FROM users WHERE is_admin = 1"
+        ).fetchone()["count"]
         if existing_admin:
-            return RedirectResponse(url="/admin/system?error=Admin+user+already+exists", status_code=303)
+            return RedirectResponse(
+                url="/admin/system?error=Admin+user+already+exists", status_code=303
+            )
 
         conn.execute(
             "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, 1)",
@@ -97,10 +107,13 @@ async def create_setup_admin_user(
 
     return RedirectResponse(url="/login?success=Admin+account+created", status_code=303)
 
+
 def _ensure_admin(conn):
     # Check if ANY admin user exists (regardless of username)
     # This prevents re-creating 'admin' if the user renamed their account
-    admin_exists = conn.execute("SELECT COUNT(*) as count FROM users WHERE is_admin = 1").fetchone()['count']
+    admin_exists = conn.execute(
+        "SELECT COUNT(*) as count FROM users WHERE is_admin = 1"
+    ).fetchone()["count"]
 
     if not admin_exists:
         # Create admin user with random password
@@ -109,23 +122,26 @@ def _ensure_admin(conn):
 
         conn.execute(
             "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)",
-            ("admin", password_hash, 1)
+            ("admin", password_hash, 1),
         )
 
         # Store initial password and set require_password_change
         conn.execute(
             "UPDATE app_settings SET initial_password = ?, require_password_change = 1 WHERE id = 1",
-            (initial_password,)
+            (initial_password,),
         )
+
 
 def _regenerate_feeds(app_external_url: str | None) -> None:
     try:
         from app.core.rss_gen import RSSGenerator
+
         logger.info(f"Public URL changed to '{app_external_url}', regenerating all RSS feeds...")
         rss_gen = RSSGenerator()
 
         # Get all subscriptions
         from app.infra.repository import SubscriptionRepository
+
         sub_repo = SubscriptionRepository()
         subs = sub_repo.get_all()
 
@@ -141,13 +157,17 @@ def _regenerate_feeds(app_external_url: str | None) -> None:
 def _settings_error(redirect_to: str | None, message: str) -> RedirectResponse:
     url = _safe_local_redirect(redirect_to, "/admin/system")
     separator = "&" if "?" in url else "?"
-    return RedirectResponse(url=f"{url}{separator}error={message}",status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(
+        url=f"{url}{separator}error={message}", status_code=status.HTTP_303_SEE_OTHER
+    )
 
 
 def _feed_credentials(current, username: str | None, password_hash: str | None, enabled: bool):
     if not current:
         return username, password_hash
-    return username or current["feed_auth_username"], password_hash or (current["feed_auth_password"] if enabled else None)
+    return username or current["feed_auth_username"], password_hash or (
+        current["feed_auth_password"] if enabled else None
+    )
 
 
 _SYSTEM_UPDATE = """
@@ -174,11 +194,13 @@ _SYSTEM_UPDATE = """
     WHERE id = 1
 """
 
+
 @router.post("/admin/system/update")
 async def update_system_settings(
     request: Request,
     download_max_redirects: Annotated[int | None, Form(ge=0, le=50)] = None,
-    *, concurrent_downloads: int = Form(2),
+    *,
+    concurrent_downloads: int = Form(2),
     retention_days: int = Form(30),
     check_interval_minutes: int = Form(60),
     whisper_cpu_threads: int = Form(0),
@@ -198,7 +220,7 @@ async def update_system_settings(
     public_subscribe_page_enabled: bool = Form(False),
     section: Annotated[str | None, Form()] = None,
     redirect_to: str = Form(None),
-    admin_user = Depends(require_admin)
+    admin_user=Depends(require_admin),
 ):
     current = get_global_settings()
     if processing_paused is None or section not in {None, "system"}:
@@ -234,7 +256,9 @@ async def update_system_settings(
     from app.infra.database import get_db_connection
 
     if (auth_enabled or enable_feed_auth) and is_default_session_secret():
-        return _settings_error(redirect_to, "Set+SESSION_SECRET_KEY+before+enabling+dashboard+or+feed+authentication")
+        return _settings_error(
+            redirect_to, "Set+SESSION_SECRET_KEY+before+enabling+dashboard+or+feed+authentication"
+        )
 
     # Standalone feed password is retained for Basic Auth compatibility.
     # Generated podcast links now prefer feed tokens instead.
@@ -246,58 +270,90 @@ async def update_system_settings(
             "SELECT auth_enabled, feed_auth_username, feed_auth_password, whitelist_mode FROM app_settings WHERE id = 1"
         ).fetchone()
 
-        effective_feed_username, hashed_feed_password = _feed_credentials(current_settings,
-            feed_auth_username, hashed_feed_password, enable_feed_auth)
-        if enable_feed_auth and not auth_enabled and not (effective_feed_username and hashed_feed_password):
-            return _settings_error(redirect_to, "Standalone+feed+authentication+requires+a+username+and+password")
+        effective_feed_username, hashed_feed_password = _feed_credentials(
+            current_settings, feed_auth_username, hashed_feed_password, enable_feed_auth
+        )
+        if (
+            enable_feed_auth
+            and not auth_enabled
+            and not (effective_feed_username and hashed_feed_password)
+        ):
+            return _settings_error(
+                redirect_to, "Standalone+feed+authentication+requires+a+username+and+password"
+            )
         # Check if auth is being enabled for the first time
-        if auth_enabled and (not current_settings or not current_settings['auth_enabled']):
+        if auth_enabled and (not current_settings or not current_settings["auth_enabled"]):
             _ensure_admin(conn)
         # Check if app_external_url is changing
         old_url = conn.execute("SELECT app_external_url FROM app_settings WHERE id = 1").fetchone()
-        url_changed = old_url and old_url['app_external_url'] != app_external_url
+        url_changed = old_url and old_url["app_external_url"] != app_external_url
 
         next_whitelist_mode = 0
 
         # Update settings
         whisper_cpu_threads = max(0, min(64, whisper_cpu_threads or 0))
         ffmpeg_threads = max(0, min(64, ffmpeg_threads or 0))
-        ai_api_default_requests_per_minute = max(1, min(10000, ai_api_default_requests_per_minute or 60))
-        ai_api_default_requests_per_day = max(1, min(1000000, ai_api_default_requests_per_day or 1000))
-        ai_api_unauth_requests_per_minute = max(1, min(1000, ai_api_unauth_requests_per_minute or 10))
+        ai_api_default_requests_per_minute = max(
+            1, min(10000, ai_api_default_requests_per_minute or 60)
+        )
+        ai_api_default_requests_per_day = max(
+            1, min(1000000, ai_api_default_requests_per_day or 1000)
+        )
+        ai_api_unauth_requests_per_minute = max(
+            1, min(1000, ai_api_unauth_requests_per_minute or 10)
+        )
 
-        conn.execute(_SYSTEM_UPDATE, (concurrent_downloads,download_max_redirects,retention_days,check_interval_minutes,
-            whisper_cpu_threads, ffmpeg_threads, 1 if unload_whisper_after_job else 0, int(processing_paused),
-            1 if ai_api_enabled else 0,
-            ai_api_default_requests_per_minute,
-            ai_api_default_requests_per_day,
-            ai_api_unauth_requests_per_minute,
-            app_external_url,
-            1 if auth_enabled else 0, ip_allowlist,
-            1 if enable_feed_auth else 0, 
-            effective_feed_username if enable_feed_auth else (feed_auth_username if feed_auth_username else None),
-            hashed_feed_password if hashed_feed_password else None,
-            1 if public_subscribe_page_enabled else 0,
-            next_whitelist_mode))
+        conn.execute(
+            _SYSTEM_UPDATE,
+            (
+                concurrent_downloads,
+                download_max_redirects,
+                retention_days,
+                check_interval_minutes,
+                whisper_cpu_threads,
+                ffmpeg_threads,
+                1 if unload_whisper_after_job else 0,
+                int(processing_paused),
+                1 if ai_api_enabled else 0,
+                ai_api_default_requests_per_minute,
+                ai_api_default_requests_per_day,
+                ai_api_unauth_requests_per_minute,
+                app_external_url,
+                1 if auth_enabled else 0,
+                ip_allowlist,
+                1 if enable_feed_auth else 0,
+                effective_feed_username
+                if enable_feed_auth
+                else (feed_auth_username if feed_auth_username else None),
+                hashed_feed_password if hashed_feed_password else None,
+                1 if public_subscribe_page_enabled else 0,
+                next_whitelist_mode,
+            ),
+        )
         conn.commit()
     if url_changed:
         await asyncio.to_thread(_regenerate_feeds, app_external_url)
     url = _safe_local_redirect(redirect_to, "/admin/system?success=System+settings+updated")
     return RedirectResponse(url=url, status_code=status.HTTP_303_SEE_OTHER)
+
+
 @router.post("/admin/api-tokens")
 async def create_api_token(
     request: Request,
     name: str = Form(...),
-    *, user_id: int = Form(...),
+    *,
+    user_id: int = Form(...),
     scopes: list[str] = Form(["read"]),
     requests_per_minute: int = Form(None),
     requests_per_day: int = Form(None),
-    admin_user = Depends(require_admin),
+    admin_user=Depends(require_admin),
 ):
     with get_db_connection() as conn:
         token_user = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
         if not token_user:
-            return RedirectResponse(url="/admin/users?error=Select+a+valid+user+for+the+API+token", status_code=303)
+            return RedirectResponse(
+                url="/admin/users?error=Select+a+valid+user+for+the+API+token", status_code=303
+            )
 
     allowed_scopes = ApiTokenRepository.VALID_SCOPES
     selected_scopes = [scope for scope in scopes if scope in allowed_scopes]
@@ -316,10 +372,8 @@ async def create_api_token(
 
 
 @router.post("/admin/api-tokens/{token_id}/revoke")
-async def revoke_api_token(token_id: int, admin_user = Depends(require_admin)):
+async def revoke_api_token(token_id: int, admin_user=Depends(require_admin)):
     revoked = api_token_repo.revoke_by_id(token_id)
     if not revoked:
         return RedirectResponse(url="/admin/users?error=API+token+not+found", status_code=303)
     return RedirectResponse(url="/admin/users?success=API+token+revoked", status_code=303)
-
-

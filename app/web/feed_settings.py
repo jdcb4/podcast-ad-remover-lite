@@ -42,6 +42,7 @@ from app.web.views import (
 
 router = APIRouter()
 
+
 @router.get("/artwork/unified/{filename}")
 async def unified_artwork(filename: str):
     if not re.fullmatch(r"[a-f0-9]{64}\.jpg", filename):
@@ -49,7 +50,11 @@ async def unified_artwork(filename: str):
     path = Path(runtime_settings.ARTWORK_DIR) / "unified" / filename
     if not path.is_file():
         raise HTTPException(404)
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    return FileResponse(
+        path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 # --- Admin: Podcast Preferences ---
@@ -72,7 +77,10 @@ async def admin_unified_feed(
             "settings": feed_settings,
             "feed_url": links["direct"],
             "artwork_preview_url": resolve_unified_feed_artwork_preview(
-                feed_settings["artwork_url"] if feed_settings["artwork_source"] != "default" else None, get_request_base_origin(request),
+                feed_settings["artwork_url"]
+                if feed_settings["artwork_source"] != "default"
+                else None,
+                get_request_base_origin(request),
             ),
             "default_title": DEFAULT_UNIFIED_FEED_TITLE,
             "default_description": DEFAULT_UNIFIED_FEED_DESCRIPTION,
@@ -85,7 +93,8 @@ async def admin_unified_feed(
 async def update_unified_feed_settings(
     background_tasks: BackgroundTasks,
     unified_feed_title: str = Form(...),
-    *, unified_feed_description: str = Form(DEFAULT_UNIFIED_FEED_DESCRIPTION),
+    *,
+    unified_feed_description: str = Form(DEFAULT_UNIFIED_FEED_DESCRIPTION),
     artwork_source: str = Form("default"),
     artwork_upload: UploadFile | None = File(None),
     unified_feed_include_podcast_name: bool = Form(False),
@@ -106,6 +115,7 @@ async def update_unified_feed_settings(
         )
 
     from app.core.feed_artwork import MAX_UPLOAD_BYTES, save_artwork
+
     upload_name = get_global_settings().get("unified_feed_artwork_upload")
     try:
         if artwork_source not in {"default", "url", "upload"}:
@@ -138,7 +148,8 @@ async def update_unified_feed_settings(
                 normalized["description"],
                 1 if normalized["include_podcast_name"] else 0,
                 normalized["custom_artwork_url"],
-                artwork_source, upload_name,
+                artwork_source,
+                upload_name,
             ),
         )
         conn.commit()
@@ -185,6 +196,7 @@ async def reset_unified_feed_settings(
 @router.get("/admin/global-subscription-settings", response_class=HTMLResponse)
 async def admin_global_subscription_settings(request: Request):
     from app.core.podcast_titles import podcast_feed_title
+
     user = get_current_user(request)
 
     with get_db_connection() as conn:
@@ -199,14 +211,16 @@ async def admin_global_subscription_settings(request: Request):
             "settings": settings_row,
             "active_tab": "global_subs",
             "podcast_title_example": podcast_feed_title("The Rest is History", dict(settings_row)),
-        }
+        },
     )
+
 
 @router.post("/admin/global-subscription-settings/update")
 async def update_global_subscription_settings(
     request: Request,
     background_tasks: BackgroundTasks,
-    *, default_remove_ads: bool = Form(False),
+    *,
+    default_remove_ads: bool = Form(False),
     default_remove_promos: bool = Form(False),
     default_remove_intros: bool = Form(False),
     default_remove_outros: bool = Form(False),
@@ -228,36 +242,47 @@ async def update_global_subscription_settings(
     podcast_title_prefix: str | None = Form(None),
     podcast_title_suffix_enabled: bool = Form(False),
     podcast_title_suffix: str | None = Form(None),
-    admin_user = Depends(require_admin)
+    admin_user=Depends(require_admin),
 ):
     saved = get_global_settings()
     from app.core.podcast_titles import validate_title_affix
+
     title_updates = {}
     if podcast_titles_present:
         try:
             for kind, enabled, value in (
-                ('prefix', podcast_title_prefix_enabled, podcast_title_prefix),
-                ('suffix', podcast_title_suffix_enabled, podcast_title_suffix),
+                ("prefix", podcast_title_prefix_enabled, podcast_title_prefix),
+                ("suffix", podcast_title_suffix_enabled, podcast_title_suffix),
             ):
                 # Disabled inputs are omitted by browsers; keep their saved text.
-                text = saved[f'podcast_title_{kind}'] if value is None and not enabled else (value or '')
-                title_updates[f'podcast_title_{kind}'] = validate_title_affix(text, kind.capitalize(), enabled)
-                title_updates[f'podcast_title_{kind}_enabled'] = enabled
+                text = (
+                    saved[f"podcast_title_{kind}"]
+                    if value is None and not enabled
+                    else (value or "")
+                )
+                title_updates[f"podcast_title_{kind}"] = validate_title_affix(
+                    text, kind.capitalize(), enabled
+                )
+                title_updates[f"podcast_title_{kind}_enabled"] = enabled
         except ValueError as exc:
-            return RedirectResponse('/admin/global-subscription-settings?error=' + quote(str(exc)), status_code=303)
+            return RedirectResponse(
+                "/admin/global-subscription-settings?error=" + quote(str(exc)), status_code=303
+            )
     if not speech_ready(saved):
-        default_ai_audio_summary = bool(saved.get('default_ai_audio_summary'))
-        default_append_title_intro = bool(saved.get('default_append_title_intro'))
+        default_ai_audio_summary = bool(saved.get("default_ai_audio_summary"))
+        default_append_title_intro = bool(saved.get("default_append_title_intro"))
     from app.core.timeline import WORKFLOWS
+
     if default_processing_workflow is not None and default_processing_workflow not in WORKFLOWS:
-        raise HTTPException(400, 'Unknown processing workflow')
+        raise HTTPException(400, "Unknown processing workflow")
     if default_minimum_retained_seconds is not None and default_minimum_retained_seconds != 10:
         raise HTTPException(400, "Retained-island timing is fixed at 10 seconds")
     if timeline_settings_present:
         default_remove_editorial_non_speech = bool(default_remove_editorial_non_speech)
         default_remove_non_editorial_non_speech = bool(default_remove_non_editorial_non_speech)
     with get_db_connection() as conn:
-        conn.execute("""
+        conn.execute(
+            """
             UPDATE app_settings 
             SET default_remove_ads = ?, 
                 default_remove_promos = ?, 
@@ -277,22 +302,42 @@ async def update_global_subscription_settings(
                 default_remove_non_editorial_non_speech = COALESCE(?, default_remove_non_editorial_non_speech),
                 default_minimum_retained_seconds = COALESCE(?, default_minimum_retained_seconds)
             WHERE id = 1
-        """, (
-            default_remove_ads, default_remove_promos, default_remove_intros, default_remove_outros,
-            default_ai_rewrite_description, default_ai_audio_summary, default_append_title_intro,
-            default_watermark_artwork,
-            default_retention_limit, default_retention_days, default_manual_retention_days,
-            None, 0,
-            default_processing_workflow, default_remove_editorial_non_speech,
-            default_remove_non_editorial_non_speech, default_minimum_retained_seconds
-        ))
-        conn.execute("UPDATE app_settings SET cut_tone_enabled=?, default_processing_workflow='complete_timeline', default_remove_editorial_non_speech=0, whitelist_mode=0, default_custom_instructions=NULL WHERE id=1", (cut_tone_enabled,))
+        """,
+            (
+                default_remove_ads,
+                default_remove_promos,
+                default_remove_intros,
+                default_remove_outros,
+                default_ai_rewrite_description,
+                default_ai_audio_summary,
+                default_append_title_intro,
+                default_watermark_artwork,
+                default_retention_limit,
+                default_retention_days,
+                default_manual_retention_days,
+                None,
+                0,
+                default_processing_workflow,
+                default_remove_editorial_non_speech,
+                default_remove_non_editorial_non_speech,
+                default_minimum_retained_seconds,
+            ),
+        )
+        conn.execute(
+            "UPDATE app_settings SET cut_tone_enabled=?, default_processing_workflow='complete_timeline', default_remove_editorial_non_speech=0, whitelist_mode=0, default_custom_instructions=NULL WHERE id=1",
+            (cut_tone_enabled,),
+        )
         if title_updates:
-            conn.execute('UPDATE app_settings SET ' + ', '.join(f'{key}=?' for key in title_updates) + ' WHERE id=1', tuple(title_updates.values()))
+            conn.execute(
+                "UPDATE app_settings SET "
+                + ", ".join(f"{key}=?" for key in title_updates)
+                + " WHERE id=1",
+                tuple(title_updates.values()),
+            )
         conn.commit()
 
     background_tasks.add_task(_reconcile_artwork_and_feeds)
 
-    return RedirectResponse(url="/admin/global-subscription-settings?success=Settings updated", status_code=303)
-
-
+    return RedirectResponse(
+        url="/admin/global-subscription-settings?success=Settings updated", status_code=303
+    )

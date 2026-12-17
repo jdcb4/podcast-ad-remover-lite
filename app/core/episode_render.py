@@ -1,4 +1,5 @@
 """Build reports, edited audio and optional spoken introductions before publication."""
+
 import asyncio
 import json
 import logging
@@ -17,8 +18,11 @@ from app.infra.repository import EpisodeRepository
 
 logger = logging.getLogger(__name__)
 
+
 class EpisodeRenderer:
-    def __init__(self, repository: EpisodeRepository, detector: AdDetector, directory: Path, threads: int):
+    def __init__(
+        self, repository: EpisodeRepository, detector: AdDetector, directory: Path, threads: int
+    ):
         self.ep_repo = repository
         self.ad_detector = detector
         self.directory = directory
@@ -34,9 +38,9 @@ class EpisodeRenderer:
             "episode_id": ep.id,
             "guid": ep.guid,
             "segments": ad_segments,
-            "transcript_path": transcript_path
+            "transcript_path": transcript_path,
         }
-        report_data.update(workflow='complete_timeline', analysis=analysis, edit_policy=edit_policy)
+        report_data.update(workflow="complete_timeline", analysis=analysis, edit_policy=edit_policy)
         async with aiofiles.open(report_path, "w", encoding="utf-8") as f:
             await f.write(json.dumps(report_data, indent=2))
 
@@ -48,30 +52,37 @@ class EpisodeRenderer:
         async with aiofiles.open(human_report_path, "w", encoding="utf-8") as f:
             await f.write(html_content)
 
-        self.ep_repo.update_progress(ep.id, "removing_ads", 75, ad_report_path=report_path, report_path=human_report_path)
+        self.ep_repo.update_progress(
+            ep.id, "removing_ads", 75, ad_report_path=report_path, report_path=human_report_path
+        )
 
     async def edit(self, ep: Episode, input_path: str, ad_segments, analysis, tones: bool) -> None:
         output_path = self.output
         ffmpeg_threads = self.threads
         await asyncio.to_thread(require_scratch, ep.duration, os.path.getsize(input_path))
         logger.info("Rendering edited audio...")
-        tone_options = {position: tones
-                        for position in ('start', 'middle', 'end')}
-        audio_options = {'warning_tones': tone_options} if any(
-            tone_options[position] for position in ('start', 'middle', 'end')) else {}
+        tone_options = {position: tones for position in ("start", "middle", "end")}
+        audio_options = (
+            {"warning_tones": tone_options}
+            if any(tone_options[position] for position in ("start", "middle", "end"))
+            else {}
+        )
 
         await asyncio.to_thread(
-            AudioProcessor.remove_segments, 
-            input_path, 
-            output_path, 
+            AudioProcessor.remove_segments,
+            input_path,
+            output_path,
             ad_segments,
             ffmpeg_threads=ffmpeg_threads,
             **audio_options,
         )
         logger.info(f"Saved cleaned audio to {output_path}")
-        if analysis.get('summary_retry_at'):
-            raise RateLimitError(analysis['summary_error'], provider='gemini',
-                                 retry_at=datetime.fromisoformat(analysis['summary_retry_at']))
+        if analysis.get("summary_retry_at"):
+            raise RateLimitError(
+                analysis["summary_error"],
+                provider="gemini",
+                retry_at=datetime.fromisoformat(analysis["summary_retry_at"]),
+            )
 
     async def _speech(self, text: str, filename: str, *, validate: bool = False) -> str | None:
         path = str(self.directory / filename)
@@ -98,7 +109,9 @@ class EpisodeRenderer:
             logger.warning("Combined summary unavailable for episode %s", ep.id)
             return None
         try:
-            await asyncio.to_thread((self.directory / "summary.txt").write_text, text, encoding="utf8")
+            await asyncio.to_thread(
+                (self.directory / "summary.txt").write_text, text, encoding="utf8"
+            )
         except OSError as exc:
             logger.warning("Optional summary file could not be saved: %s", exc)
         if sub.ai_audio_summary:
@@ -109,7 +122,9 @@ class EpisodeRenderer:
         # Commit only a fully assembled file. A partial concat must never replace clean audio.
         candidate = self.directory / "with-intros.mp3"
         try:
-            AudioProcessor.concat_files(str(candidate), [*clips, self.output], ffmpeg_threads=self.threads)
+            AudioProcessor.concat_files(
+                str(candidate), [*clips, self.output], ffmpeg_threads=self.threads
+            )
             candidate.replace(self.output)
             for clip in clips:
                 Path(clip).unlink(missing_ok=True)
@@ -122,7 +137,7 @@ class EpisodeRenderer:
         try:
             if sub.append_title_intro:
                 logger.info("Generating Title Intro...")
-                date_str = ep.pub_date.strftime('%B %d, %Y') if ep.pub_date else "recently"
+                date_str = ep.pub_date.strftime("%B %d, %Y") if ep.pub_date else "recently"
                 p_title = sub.title or "Podcast"
                 e_title = ep.title or "Episode"
                 intro_text = f"You're listening to {p_title} from {date_str}, {e_title}"

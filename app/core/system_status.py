@@ -1,13 +1,13 @@
 import os
+import shutil
 import time
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
-from app.core.worker_health import worker_status
-import shutil
-from datetime import timedelta
 
 from app.core.config import settings
 from app.core.time_utils import utc_iso, with_utc_timestamps
+from app.core.worker_health import worker_status
 from app.infra.database import get_db_connection
 
 
@@ -38,15 +38,31 @@ def _read_load_average():
 
 
 def _read_memory():
-    for usage_path, limit_path in [('/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory.max'), ('/sys/fs/cgroup/memory/memory.usage_in_bytes', '/sys/fs/cgroup/memory/memory.limit_in_bytes')]:
+    for usage_path, limit_path in [
+        ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
+        (
+            "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+        ),
+    ]:
         try:
-            used, total = int(Path(usage_path).read_text().strip()), int(Path(limit_path).read_text().strip())
-            if total <= 0 or total > 2 ** 60:
+            used, total = (
+                int(Path(usage_path).read_text().strip()),
+                int(Path(limit_path).read_text().strip()),
+            )
+            if total <= 0 or total > 2**60:
                 continue
             available = max(0, total - used)
-            return {'scope': 'container', 'total': total, 'used': used, 'available': available,
-                    'used_percent': round(used / total * 100, 1), 'total_display': _format_bytes(total),
-                    'used_display': _format_bytes(used), 'available_display': _format_bytes(available)}
+            return {
+                "scope": "container",
+                "total": total,
+                "used": used,
+                "available": available,
+                "used_percent": round(used / total * 100, 1),
+                "total_display": _format_bytes(total),
+                "used_display": _format_bytes(used),
+                "available_display": _format_bytes(available),
+            }
         except (OSError, ValueError):
             pass
     meminfo_path = "/proc/meminfo"
@@ -155,8 +171,12 @@ def get_operation_status() -> dict:
             "SELECT check_interval_minutes FROM app_settings WHERE id = 1"
         ).fetchone()
 
-        pending_publications = conn.execute('SELECT COUNT(*) FROM episodes WHERE publication_pending=1').fetchone()[0]
-        usage_row = conn.execute("SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens FROM provider_calls WHERE started_at >= datetime(CURRENT_TIMESTAMP,'-1 day')").fetchone()
+        pending_publications = conn.execute(
+            "SELECT COUNT(*) FROM episodes WHERE publication_pending=1"
+        ).fetchone()[0]
+        usage_row = conn.execute(
+            "SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens FROM provider_calls WHERE started_at >= datetime(CURRENT_TIMESTAMP,'-1 day')"
+        ).fetchone()
         queue_counts = {
             row["status"]: row["count"]
             for row in conn.execute(
@@ -164,9 +184,13 @@ def get_operation_status() -> dict:
             ).fetchall()
         }
 
-    interval_minutes = settings_row["check_interval_minutes"] if settings_row else settings.CHECK_INTERVAL_MINUTES
+    interval_minutes = (
+        settings_row["check_interval_minutes"] if settings_row else settings.CHECK_INTERVAL_MINUTES
+    )
     worker = worker_status()
-    next_feed_check = worker.get('next_feed_check') or ('Disabled' if worker['state'] == 'disabled' else 'Not yet scheduled')
+    next_feed_check = worker.get("next_feed_check") or (
+        "Disabled" if worker["state"] == "disabled" else "Not yet scheduled"
+    )
 
     return {
         "active_job": with_utc_timestamps(active_job) if active_job else None,

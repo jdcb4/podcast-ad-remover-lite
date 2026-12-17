@@ -65,10 +65,7 @@ def get_notification_settings() -> NotificationSettings:
     return NotificationSettings(
         enabled=bool(row["notifications_enabled"]),
         urls=_parse_urls(row["notification_urls"]),
-        events={
-            event: bool(row[column])
-            for event, column in EVENT_COLUMNS.items()
-        },
+        events={event: bool(row[column]) for event, column in EVENT_COLUMNS.items()},
     )
 
 
@@ -116,7 +113,9 @@ def send_notification(event: str, title: str, body: str, severity: str = "info")
         return False
 
 
-async def send_notification_async(event: str, title: str, body: str, severity: str = "info") -> bool:
+async def send_notification_async(
+    event: str, title: str, body: str, severity: str = "info"
+) -> bool:
     return await asyncio.to_thread(send_notification, event, title, body, severity)
 
 

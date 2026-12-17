@@ -4,6 +4,7 @@ New timestamps use naive UTC, matching SQLite's CURRENT_TIMESTAMP.
 Historical last_login and processed_at values can have an unknown timezone;
 their provenance flags prevent serializers from treating them as UTC.
 """
+
 from collections.abc import Iterable
 from datetime import datetime, timezone
 

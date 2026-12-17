@@ -1,9 +1,9 @@
 import sqlite3
 
-from app.infra.database import get_db_connection, init_db
-from app.core.models import SubscriptionCreate
-from app.infra.repository import EpisodeRepository, JobRepository, SubscriptionRepository
 from app.core.config import settings
+from app.core.models import SubscriptionCreate
+from app.infra.database import get_db_connection, init_db
+from app.infra.repository import EpisodeRepository, JobRepository, SubscriptionRepository
 
 
 def test_fresh_init_does_not_create_migration_backup(isolated_data_dir):
@@ -63,16 +63,13 @@ def test_init_db_creates_formal_migration_tables(isolated_data_dir):
 
     with get_db_connection() as conn:
         access_request_columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(access_requests)").fetchall()
+            row["name"] for row in conn.execute("PRAGMA table_info(access_requests)").fetchall()
         }
         settings_columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(app_settings)").fetchall()
+            row["name"] for row in conn.execute("PRAGMA table_info(app_settings)").fetchall()
         }
         subscription_columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(subscriptions)").fetchall()
+            row["name"] for row in conn.execute("PRAGMA table_info(subscriptions)").fetchall()
         }
 
     assert "password_hash" in access_request_columns
@@ -324,8 +321,7 @@ def test_user_podcast_library_migration_backfills_existing_users(isolated_data_d
 
     with get_db_connection() as migrated:
         subscription_columns = {
-            row["name"]
-            for row in migrated.execute("PRAGMA table_info(subscriptions)").fetchall()
+            row["name"] for row in migrated.execute("PRAGMA table_info(subscriptions)").fetchall()
         }
         rows = migrated.execute(
             "SELECT user_id, subscription_id FROM user_subscriptions ORDER BY user_id, subscription_id"
@@ -579,7 +575,12 @@ def test_running_job_with_recent_heartbeat_is_not_recovered(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status, processing_step, progress)
             VALUES (?, ?, ?, ?, 'processing', 'transcribing', 42)
             """,
-            (subscription_id, "heartbeat-episode", "Heartbeat Episode", "https://example.com/heartbeat.mp3"),
+            (
+                subscription_id,
+                "heartbeat-episode",
+                "Heartbeat Episode",
+                "https://example.com/heartbeat.mp3",
+            ),
         ).lastrowid
         conn.execute(
             """
@@ -609,7 +610,12 @@ def test_running_job_progress_updates_heartbeat(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status)
             VALUES (?, ?, ?, ?, 'processing')
             """,
-            (subscription_id, "progress-episode", "Progress Episode", "https://example.com/progress.mp3"),
+            (
+                subscription_id,
+                "progress-episode",
+                "Progress Episode",
+                "https://example.com/progress.mp3",
+            ),
         ).lastrowid
         conn.execute(
             """
@@ -684,7 +690,12 @@ def test_pending_episode_without_active_job_is_repaired(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status)
             VALUES (?, ?, ?, ?, 'pending')
             """,
-            (subscription_id, "missing-job", "Missing Job Episode", "https://example.com/missing.mp3"),
+            (
+                subscription_id,
+                "missing-job",
+                "Missing Job Episode",
+                "https://example.com/missing.mp3",
+            ),
         ).lastrowid
         conn.execute(
             """
@@ -728,7 +739,12 @@ def test_failed_episode_without_retry_job_is_repaired(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status, next_retry_at)
             VALUES (?, ?, ?, ?, 'failed', CURRENT_TIMESTAMP)
             """,
-            (subscription_id, "missing-retry", "Missing Retry Episode", "https://example.com/retry.mp3"),
+            (
+                subscription_id,
+                "missing-retry",
+                "Missing Retry Episode",
+                "https://example.com/retry.mp3",
+            ),
         ).lastrowid
         conn.commit()
 

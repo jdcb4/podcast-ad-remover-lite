@@ -7,8 +7,7 @@ from app.core.rss_gen import _cdata, _get_feed_base_url, _serialize_rss
 
 def test_serialize_rss_emits_html_description_as_cdata():
     description = (
-        '<p>Hosted by <a href="https://example.com">Example</a></p>'
-        '<p>Tom &amp; Jerry&nbsp;</p>'
+        '<p>Hosted by <a href="https://example.com">Example</a></p><p>Tom &amp; Jerry&nbsp;</p>'
     )
     rss = Element("rss")
     item = SubElement(rss, "item")
@@ -45,7 +44,10 @@ def test_serialize_rss_restores_cdata_marker_after_serialization():
 
 
 def test_feed_base_url_prefers_configured_external_url():
-    assert _get_feed_base_url({"app_external_url": "https://podcasts.example.com/"}) == "https://podcasts.example.com"
+    assert (
+        _get_feed_base_url({"app_external_url": "https://podcasts.example.com/"})
+        == "https://podcasts.example.com"
+    )
 
 
 def test_feed_base_url_preserves_existing_lan_fallback(monkeypatch):

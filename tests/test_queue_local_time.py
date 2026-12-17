@@ -15,9 +15,7 @@ def unnormalized_timestamps(row: dict) -> dict:
     return {
         key: value
         for key, value in row.items()
-        if isinstance(value, str)
-        and _RAW_DB_TIMESTAMP.match(value)
-        and not value.endswith("Z")
+        if isinstance(value, str) and _RAW_DB_TIMESTAMP.match(value) and not value.endswith("Z")
     }
 
 
@@ -80,8 +78,9 @@ def test_queue_refresh_js_localizes_timestamps():
 
 
 def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir):
-    from app.web.queue_views import api_queue_status
     import asyncio
+
+    from app.web.queue_views import api_queue_status
 
     init_db()
     record_heartbeat("test-worker")
@@ -114,8 +113,9 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir)
     raw 'YYYY-MM-DD HH:MM:SS' strings alongside Z-suffixed siblings in the
     same row.
     """
-    from app.web.queue_views import api_queue_status
     import asyncio
+
+    from app.web.queue_views import api_queue_status
 
     init_db()
     seed_queue_and_history()
@@ -130,11 +130,11 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir)
 
 def test_v1_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir):
     """The two endpoints build one payload, so they cannot drift again."""
-    from app.web.queue_views import api_queue_status
     import asyncio
 
-    from tests.conftest import auth_header, enable_ai_api, make_client
     from app.infra.repository import ApiTokenRepository
+    from app.web.queue_views import api_queue_status
+    from tests.conftest import auth_header, enable_ai_api, make_client
 
     init_db()
     enable_ai_api()

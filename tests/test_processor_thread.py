@@ -87,9 +87,7 @@ def test_shutdown_releases_claim_and_does_not_refill(cloud_worker, monkeypatch):
         assert jobs.count_running() == 1
         # A web handler must never become a second scheduler in this interpreter.
         web = Processor()
-        monkeypatch.setattr(
-            web.job_repo, "count_running", lambda: pytest.fail("web polled queue")
-        )
+        monkeypatch.setattr(web.job_repo, "count_running", lambda: pytest.fail("web polled queue"))
         asyncio.run(web.process_queue())
     finally:
         worker.request_stop()

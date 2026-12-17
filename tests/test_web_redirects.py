@@ -3,7 +3,10 @@ from app.web.views import _safe_local_redirect
 
 def test_safe_local_redirect_preserves_local_paths():
     assert _safe_local_redirect("/admin/access", "/admin/system") == "/admin/access"
-    assert _safe_local_redirect("/admin/access?tab=users", "/admin/system") == "/admin/access?tab=users"
+    assert (
+        _safe_local_redirect("/admin/access?tab=users", "/admin/system")
+        == "/admin/access?tab=users"
+    )
 
 
 def test_safe_local_redirect_rejects_external_targets():

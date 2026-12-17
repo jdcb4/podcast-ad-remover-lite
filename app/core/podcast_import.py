@@ -1,9 +1,10 @@
 """Bounded OPML/text import. Preview is local; adding rechecks shared-library identity."""
+
 import re
 import threading
-from app.core.feed_urls import feed_key
 from xml.etree import ElementTree
 
+from app.core.feed_urls import feed_key
 from app.core.models import SubscriptionCreate
 from app.core.sources import resolve_source
 from app.infra.repository import SubscriptionRepository
@@ -11,7 +12,6 @@ from app.infra.repository import SubscriptionRepository
 MAX_BYTES = 1024 * 1024
 MAX_FEEDS = 100
 _create_lock = threading.Lock()
-
 
 
 def parse_import(content: str) -> list[dict]:
@@ -35,13 +35,22 @@ def parse_import(content: str) -> list[dict]:
             if node.tag.rsplit("}", 1)[-1].lower() == "outline":
                 attrs = {key.lower(): val for key, val in node.attrib.items()}
                 if "xmlurl" in attrs:
-                    entries.append({"url": attrs["xmlurl"].strip(), "title": attrs.get("title") or attrs.get("text") or ""})
+                    entries.append(
+                        {
+                            "url": attrs["xmlurl"].strip(),
+                            "title": attrs.get("title") or attrs.get("text") or "",
+                        }
+                    )
     else:
-        entries = [{"url": line.strip(), "title": ""} for line in content.splitlines() if line.strip()]
+        entries = [
+            {"url": line.strip(), "title": ""} for line in content.splitlines() if line.strip()
+        ]
     if not entries:
         raise ValueError("No feed URLs were found. OPML subscriptions need an xmlUrl attribute.")
     if len(entries) > MAX_FEEDS:
-        raise ValueError(f"Import up to {MAX_FEEDS} feeds at a time. Split this list into smaller batches.")
+        raise ValueError(
+            f"Import up to {MAX_FEEDS} feeds at a time. Split this list into smaller batches."
+        )
     return entries
 
 
@@ -63,7 +72,12 @@ def preview_import(content: str, user_id: int | None) -> list[dict]:
     seen = set()
     rows = []
     for entry in entries:
-        row = {**entry, "status": "ready", "detail": "New feed — checked when imported", "subscription_id": None}
+        row = {
+            **entry,
+            "status": "ready",
+            "detail": "New feed — checked when imported",
+            "subscription_id": None,
+        }
         try:
             key = feed_key(entry["url"])
             row["url"] = key
@@ -75,13 +89,19 @@ def preview_import(content: str, user_id: int | None) -> list[dict]:
                 if sub:
                     row.update(title=sub.title, subscription_id=sub.id)
                     if sub.deletion_status:
-                        row.update(status="invalid", detail="This podcast is being deleted. Try again later.")
+                        row.update(
+                            status="invalid",
+                            detail="This podcast is being deleted. Try again later.",
+                        )
                     elif not user_id or repo.is_in_user_library(user_id, sub.id):
                         row.update(status="existing", detail="Already in My Podcasts")
                     else:
                         row.update(status="join", detail="Add from the existing library")
         except (ValueError, UnicodeError):
-            row.update(status="invalid", detail="Invalid feed URL. Use HTTP or HTTPS without spaces or embedded credentials.")
+            row.update(
+                status="invalid",
+                detail="Invalid feed URL. Use HTTP or HTTPS without spaces or embedded credentials.",
+            )
         rows.append(row)
     return rows
 
@@ -95,7 +115,12 @@ def import_feed(url: str, user_id: int | None) -> dict:
         if sub.deletion_status:
             raise ValueError("This podcast is being deleted. Try again later.")
         added = repo.add_to_user_library(user_id, sub.id)
-        return {"url": url, "title": sub.title, "status": "joined" if added else "existing", "subscription_id": sub.id}
+        return {
+            "url": url,
+            "title": sub.title,
+            "status": "joined" if added else "existing",
+            "subscription_id": sub.id,
+        }
 
     existing = _existing(repo, url)
     if existing:
@@ -105,20 +130,31 @@ def import_feed(url: str, user_id: int | None) -> dict:
         source = resolve_source(url)
     except Exception as exc:
         # Provider exceptions can contain private URLs/credentials. Do not reflect them.
-        raise ValueError("Could not read this feed. Check its URL and availability, then retry.") from exc
+        raise ValueError(
+            "Could not read this feed. Check its URL and availability, then retry."
+        ) from exc
     with _create_lock:
-        existing = repo.get_by_source_identity(source.source_type, source.external_id) or _existing(repo, source.canonical_url)
+        existing = repo.get_by_source_identity(source.source_type, source.external_id) or _existing(
+            repo, source.canonical_url
+        )
         if existing:
             return reuse(existing)
         try:
             sub = repo.create(
-                SubscriptionCreate(feed_url=feed_key(source.canonical_url)), source.title,
-                repo.available_slug(source.slug, source.external_id), image_url=source.image_url, description=source.description,
-                owner_user_id=user_id, source_type=source.source_type, source_external_id=source.external_id,
+                SubscriptionCreate(feed_url=feed_key(source.canonical_url)),
+                source.title,
+                repo.available_slug(source.slug, source.external_id),
+                image_url=source.image_url,
+                description=source.description,
+                owner_user_id=user_id,
+                source_type=source.source_type,
+                source_external_id=source.external_id,
             )
         except ValueError:
             # A different worker/single-add request may have won the unique constraint.
-            existing = repo.get_by_source_identity(source.source_type, source.external_id) or _existing(repo, source.canonical_url)
+            existing = repo.get_by_source_identity(
+                source.source_type, source.external_id
+            ) or _existing(repo, source.canonical_url)
             if existing:
                 return reuse(existing)
             raise ValueError("This podcast could not be added. Retry the import.") from None

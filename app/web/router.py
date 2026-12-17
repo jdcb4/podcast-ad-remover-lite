@@ -1,4 +1,5 @@
 """Register HTTP handlers in matching order. Shared view state lives in views.py."""
+
 from fastapi import APIRouter
 
 from app.web import (

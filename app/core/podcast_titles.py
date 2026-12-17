@@ -1,4 +1,5 @@
 """Global presentation of individual RSS channel titles; source names stay intact."""
+
 import unicodedata
 
 MAX_TITLE_AFFIX_LENGTH = 40
@@ -10,8 +11,13 @@ def validate_title_affix(value: str, label: str, enabled: bool) -> str:
     # Preserve intentional spacing (including the default prefix's final space).
     if len(value) > MAX_TITLE_AFFIX_LENGTH:
         raise ValueError(f"{label} must be {MAX_TITLE_AFFIX_LENGTH} characters or fewer")
-    if any(unicodedata.category(char).startswith("C") or char in "<>\r\n\t\u2028\u2029" for char in value):
-        raise ValueError(f"{label} must be a single line of plain text without markup or control characters")
+    if any(
+        unicodedata.category(char).startswith("C") or char in "<>\r\n\t\u2028\u2029"
+        for char in value
+    ):
+        raise ValueError(
+            f"{label} must be a single line of plain text without markup or control characters"
+        )
     if enabled and not value.strip():
         raise ValueError(f"{label} is required when enabled")
     return value

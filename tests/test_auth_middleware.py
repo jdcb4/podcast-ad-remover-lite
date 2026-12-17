@@ -1,5 +1,6 @@
-import pytest
 import base64
+
+import pytest
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -55,26 +56,41 @@ async def test_auth_disabled_rejects_cross_origin_management_writes(isolated_dat
         calls.append(request.url.path)
         return Response("ok")
 
-    response = await auth_middleware(make_request(
-        "/admin/system/storage", method=method,
-        headers={"origin": "https://unrelated.example"},
-    ), call_next)
+    response = await auth_middleware(
+        make_request(
+            "/admin/system/storage",
+            method=method,
+            headers={"origin": "https://unrelated.example"},
+        ),
+        call_next,
+    )
     assert response.status_code == 403
     assert calls == []
 
     for headers in ({"origin": "http://testserver"}, {}):
-        response = await auth_middleware(make_request(
-            "/admin/system/storage", method=method, headers=headers,
-        ), call_next)
+        response = await auth_middleware(
+            make_request(
+                "/admin/system/storage",
+                method=method,
+                headers=headers,
+            ),
+            call_next,
+        )
         assert response.status_code == 200
 
-    response = await auth_middleware(make_request(
-        "/admin/system/storage", headers={"origin": "https://unrelated.example"},
-    ), call_next)
+    response = await auth_middleware(
+        make_request(
+            "/admin/system/storage",
+            headers={"origin": "https://unrelated.example"},
+        ),
+        call_next,
+    )
     assert response.status_code == 200
 
 
-def set_feed_auth(enabled: bool, username: str | None = None, password_hash: str | None = None) -> None:
+def set_feed_auth(
+    enabled: bool, username: str | None = None, password_hash: str | None = None
+) -> None:
     with get_db_connection() as conn:
         conn.execute(
             """

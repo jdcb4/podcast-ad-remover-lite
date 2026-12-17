@@ -6,11 +6,11 @@ from pathlib import Path
 from urllib.parse import urljoin
 from xml.etree.ElementTree import fromstring
 
-import pytest
 import httpx
-from PIL import Image
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.core.artwork import BADGE_PATH, ArtworkWatermarker, effective_artwork_url
@@ -19,20 +19,26 @@ from app.core.models import SubscriptionCreate
 from app.core.rss_gen import RSSGenerator
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
-from app.web.router import router as web_router
 from app.web.feeds import serve_watermarked_artwork
+from app.web.router import router as web_router
 from app.web.security_headers import SecurityHeadersMiddleware
-
 
 CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
-@pytest.mark.parametrize("browser_origin", [
-    "http://podcasts.lan:8000", "https://podcasts.example",
-])
+@pytest.mark.parametrize(
+    "browser_origin",
+    [
+        "http://podcasts.lan:8000",
+        "https://podcasts.example",
+    ],
+)
 @pytest.mark.parametrize("suffix", [".jpg", ".png"])
 def test_ui_artwork_uses_browser_origin_and_rss_keeps_public_url(
-    isolated_data_dir, monkeypatch, browser_origin, suffix,
+    isolated_data_dir,
+    monkeypatch,
+    browser_origin,
+    suffix,
 ):
     repo, sub = _watermarked_subscription("origin", _image_bytes(), monkeypatch)
     artwork = Path(settings.ARTWORK_DIR) / f"{sub.id}{suffix}"
@@ -61,7 +67,9 @@ def test_ui_artwork_uses_browser_origin_and_rss_keeps_public_url(
             assert response.status_code == 200
             assert f'src="{local_url}"' in response.text
             assert f'src="{public_url}/artwork/' not in response.text
-            assert "img-src 'self' data: blob: https:;" in response.headers["content-security-policy"]
+            assert (
+                "img-src 'self' data: blob: https:;" in response.headers["content-security-policy"]
+            )
             assert public_url not in response.headers["content-security-policy"]
             image = client.get(urljoin(str(response.url), local_url))
             assert image.status_code == 200
@@ -73,37 +81,56 @@ def test_ui_artwork_uses_browser_origin_and_rss_keeps_public_url(
     assert effective_artwork_url(repo.get_by_id(sub.id)) == local_url
 
 
-@pytest.mark.parametrize("content_type,valid_image,accepted", [
-    ("Application/Octet-Stream ; charset=binary", True, True),
-    ("application/octet-stream", False, False),
-    ("text/html", True, False),
-])
+@pytest.mark.parametrize(
+    "content_type,valid_image,accepted",
+    [
+        ("Application/Octet-Stream ; charset=binary", True, True),
+        ("application/octet-stream", False, False),
+        ("text/html", True, False),
+    ],
+)
 def test_artwork_download_validates_generic_binary_responses(
-    isolated_data_dir, monkeypatch, content_type, valid_image, accepted,
+    isolated_data_dir,
+    monkeypatch,
+    content_type,
+    valid_image,
+    accepted,
 ):
     init_db()
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET default_watermark_artwork=1 WHERE id=1")
         conn.commit()
     repo = SubscriptionRepository()
-    sub = repo.create(SubscriptionCreate(feed_url="https://example.com/feed.xml"),
-                      "Binary artwork", "binary-artwork", image_url="https://example.com/cover")
+    sub = repo.create(
+        SubscriptionCreate(feed_url="https://example.com/feed.xml"),
+        "Binary artwork",
+        "binary-artwork",
+        image_url="https://example.com/cover",
+    )
     legacy = Path(settings.ARTWORK_DIR) / f"{sub.id}.png"
     legacy.parent.mkdir(parents=True, exist_ok=True)
     legacy.write_bytes(_image_bytes())
     with get_db_connection() as conn:
-        conn.execute("UPDATE subscriptions SET watermarked_image_path=?,watermarked_image_hash=? WHERE id=?",
-                     (str(legacy), "legacy", sub.id))
+        conn.execute(
+            "UPDATE subscriptions SET watermarked_image_path=?,watermarked_image_hash=? WHERE id=?",
+            (str(legacy), "legacy", sub.id),
+        )
         conn.commit()
     source = io.BytesIO()
     Image.new("RGB", (1534, 1534), (180, 40, 80)).save(source, format="JPEG")
     body = source.getvalue() if valid_image else b"<html>Temporarily unavailable</html>"
-    transport = httpx.MockTransport(lambda request: httpx.Response(
-        200, headers={"content-type": content_type, "content-length": str(len(body))}, content=body,
-    ))
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            headers={"content-type": content_type, "content-length": str(len(body))},
+            content=body,
+        )
+    )
     client_type = httpx.Client
     monkeypatch.setattr(settings, "ALLOW_PRIVATE_FEEDS", True)
-    monkeypatch.setattr("app.core.artwork.httpx.Client", lambda **kwargs: client_type(transport=transport, **kwargs))
+    monkeypatch.setattr(
+        "app.core.artwork.httpx.Client", lambda **kwargs: client_type(transport=transport, **kwargs)
+    )
     if accepted:
         output = ArtworkWatermarker().reconcile(sub.id)
         with Image.open(output) as image:
@@ -148,9 +175,7 @@ def _watermarked_subscription(slug, source_bytes, monkeypatch):
         slug,
         image_url=f"https://example.com/{slug}.png",
     )
-    monkeypatch.setattr(
-        ArtworkWatermarker, "_download", staticmethod(lambda url: source_bytes)
-    )
+    monkeypatch.setattr(ArtworkWatermarker, "_download", staticmethod(lambda url: source_bytes))
     return repo, sub
 
 
@@ -303,6 +328,7 @@ async def test_failed_jpeg_publication_keeps_legacy_artwork_available(
     @contextmanager
     def failing_connection():
         with get_db_connection() as conn:
+
             class FailingPublication:
                 def execute(self, *args):
                     if failure_point == "execute":
@@ -363,6 +389,7 @@ async def test_artwork_route_serves_jpeg_with_immutable_caching(isolated_data_di
 def test_artwork_route_still_accepts_the_legacy_png_path():
     """Clients holding stale feed XML must not get a 404 for the old .png URL."""
     from fastapi import FastAPI
+
     application = FastAPI()
     application.include_router(web_router)
     paths = application.openapi()["paths"]

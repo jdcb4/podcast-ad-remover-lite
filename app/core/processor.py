@@ -44,7 +44,9 @@ class Processor(EpisodePipeline):
         self._active_task_ids = set()
         self._queue_lock = asyncio.Lock()
         self.sub_repo = SubscriptionRepository()
-        super().__init__(EpisodeRepository(), JobRepository(), Transcriber(), AdDetector(), RSSGenerator())
+        super().__init__(
+            EpisodeRepository(), JobRepository(), Transcriber(), AdDetector(), RSSGenerator()
+        )
         self._tasks: set[asyncio.Task[None]] = set()
 
     def _schedule(self, coroutine) -> None:
@@ -69,10 +71,12 @@ class Processor(EpisodePipeline):
             return False
 
         from app.core.media_storage import delete_media
+
         if conn is None:
             from app.infra.database import get_db_connection
+
             with get_db_connection() as db:
-                db.execute('BEGIN IMMEDIATE')
+                db.execute("BEGIN IMMEDIATE")
                 delete_media(relative.as_posix(), db)
                 db.commit()
         else:
@@ -101,8 +105,9 @@ class Processor(EpisodePipeline):
             return False
         from app.core.media_storage import delete_media
         from app.infra.database import get_db_connection
+
         with get_db_connection() as db:
-            db.execute('BEGIN IMMEDIATE')
+            db.execute("BEGIN IMMEDIATE")
             delete_media(relative.as_posix(), db)
             db.commit()
         if not target.exists():
@@ -171,7 +176,7 @@ class Processor(EpisodePipeline):
             subs = self.sub_repo.get_all()
 
         for sub in subs:
-            if get_global_settings().get('processing_paused') or sub.processing_paused:
+            if get_global_settings().get("processing_paused") or sub.processing_paused:
                 continue
             try:
                 source_type = getattr(sub, "source_type", "rss")
@@ -181,25 +186,27 @@ class Processor(EpisodePipeline):
                     continue
                 source_adapter = get_source_adapter(source_type)
                 actual_limit = sub.retention_limit if sub.retention_limit is not None else limit
-                # Use subscription limit if set, else default. 
+                # Use subscription limit if set, else default.
                 # Limit of 0 is valid (means skip initial downloads)
-                logger.info(f"Checking {sub.title} (Sub Limit: {sub.retention_limit}, Ref Limit: {limit}, Final Limit: {actual_limit})...")
+                logger.info(
+                    f"Checking {sub.title} (Sub Limit: {sub.retention_limit}, Ref Limit: {limit}, Final Limit: {actual_limit})..."
+                )
 
                 # Fetch ALL episodes
                 discovery = await source_adapter.discover(source_type, sub.feed_url)
                 episodes = discovery.entries
 
                 for i, ep_data in enumerate(episodes):
-                    ep_data['subscription_id'] = sub.id
-                    ep_data['_source_feed_url'] = sub.feed_url
+                    ep_data["subscription_id"] = sub.id
+                    ep_data["_source_feed_url"] = sub.feed_url
 
                     # Determine status based on limit
                     should_be_pending = i < actual_limit
 
                     if should_be_pending:
-                        ep_data['status'] = 'pending'
+                        ep_data["status"] = "pending"
                     else:
-                        ep_data['status'] = 'unprocessed'
+                        ep_data["status"] = "unprocessed"
 
                     # Try to create. If exists, it returns False.
                     if self.ep_repo.create_or_ignore(ep_data):
@@ -210,15 +217,18 @@ class Processor(EpisodePipeline):
                         # If we want it pending, and it's currently unprocessed (or failed), retry it.
                         if should_be_pending:
                             self.ep_repo.update_status_by_guid(
-                                sub.id, 
-                                ep_data['guid'], 
-                                'pending', 
-                                condition_status='unprocessed', expected_feed_url=sub.feed_url
+                                sub.id,
+                                ep_data["guid"],
+                                "pending",
+                                condition_status="unprocessed",
+                                expected_feed_url=sub.feed_url,
                             )
                 self.sub_repo.record_check_success(sub.id)
             except Exception as e:
                 logger.error("Error checking feed for podcast %s (%s)", sub.id, type(e).__name__)
-                self.sub_repo.record_check_error(sub.id, "Feed check failed; check the source URL and availability.")
+                self.sub_repo.record_check_error(
+                    sub.id, "Feed check failed; check the source URL and availability."
+                )
 
     async def delete_episode(self, episode_id: int, *, automatic: bool = False):
         """Ignore an episode, wait for its worker, then remove artifacts safely."""
@@ -231,7 +241,9 @@ class Processor(EpisodePipeline):
         if not sub:
             return False
 
-        if not await asyncio.to_thread(self.ep_repo.request_deletion, episode_id, automatic=automatic):
+        if not await asyncio.to_thread(
+            self.ep_repo.request_deletion, episode_id, automatic=automatic
+        ):
             return False
 
         deadline = asyncio.get_running_loop().time() + self.DELETION_ACK_TIMEOUT_SECONDS
@@ -253,29 +265,48 @@ class Processor(EpisodePipeline):
 
     def _finalize_episode_deletion(self, episode_id: int):
         from app.core.media_storage import StorageUnavailable
+
         try:
             return self._finalize_episode_deletion_when_available(episode_id)
         except StorageUnavailable as exc:
-            logger.info('Episode %s cleanup deferred until storage is available: %s', episode_id, exc)
+            logger.info(
+                "Episode %s cleanup deferred until storage is available: %s", episode_id, exc
+            )
             return False
 
     def _finalize_episode_deletion_when_available(self, episode_id: int):
         from app.infra.database import get_db_connection
+
         with get_db_connection() as conn:
-            conn.execute('BEGIN IMMEDIATE')
-            row = conn.execute("SELECT e.*, s.slug FROM episodes e JOIN subscriptions s ON s.id=e.subscription_id WHERE e.id=? AND e.status='ignored'", (episode_id,)).fetchone()
-            running = conn.execute("SELECT 1 FROM jobs WHERE episode_id=? AND status='running'", (episode_id,)).fetchone()
-            if not row or running or row['processing_step'] == 'skipped/non-episode':
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT e.*, s.slug FROM episodes e JOIN subscriptions s ON s.id=e.subscription_id WHERE e.id=? AND e.status='ignored'",
+                (episode_id,),
+            ).fetchone()
+            running = conn.execute(
+                "SELECT 1 FROM jobs WHERE episode_id=? AND status='running'", (episode_id,)
+            ).fetchone()
+            if not row or running or row["processing_step"] == "skipped/non-episode":
                 return
-            self._remove_episode_directory(str(episode_directory(row['slug'], episode_id)), 'delete', conn)
-            legacy = legacy_directory(row['slug'], row['guid'])
+            self._remove_episode_directory(
+                str(episode_directory(row["slug"], episode_id)), "delete", conn
+            )
+            legacy = legacy_directory(row["slug"], row["guid"])
             # Legacy GUID sanitization was lossy. Never delete a directory another
             # episode could be using, even when this episode was explicitly deleted.
             if legacy:
-                others = conn.execute('SELECT guid FROM episodes WHERE subscription_id=? AND id!=?', (row['subscription_id'], episode_id)).fetchall()
-                if not any(legacy_directory(row['slug'], other['guid']) == legacy for other in others):
-                    self._remove_episode_directory(str(legacy), 'delete', conn)
-            conn.execute("UPDATE episodes SET processing_step='deleted', file_size=0, publication_pending=1 WHERE id=?", (episode_id,))
+                others = conn.execute(
+                    "SELECT guid FROM episodes WHERE subscription_id=? AND id!=?",
+                    (row["subscription_id"], episode_id),
+                ).fetchall()
+                if not any(
+                    legacy_directory(row["slug"], other["guid"]) == legacy for other in others
+                ):
+                    self._remove_episode_directory(str(legacy), "delete", conn)
+            conn.execute(
+                "UPDATE episodes SET processing_step='deleted', file_size=0, publication_pending=1 WHERE id=?",
+                (episode_id,),
+            )
             conn.commit()
 
     def _finalize_subscription_deletion(self, subscription_id: int) -> str:
@@ -290,6 +321,7 @@ class Processor(EpisodePipeline):
             if not self._remove_subscription_feed(sub["slug"]):
                 raise RuntimeError("subscription feed failed path-containment validation")
             from app.core.artwork import ArtworkWatermarker
+
             ArtworkWatermarker().clear(subscription_id)
             self.rss_gen.generate_unified_feed()
             self.sub_repo.delete(subscription_id)
@@ -358,18 +390,23 @@ class Processor(EpisodePipeline):
         async with self._queue_lock:
             # 1. Fetch limit from settings
             from app.core.utils import get_global_settings
+
             db_settings = get_global_settings()
-            limit = db_settings.get('concurrent_downloads', 2)
-            if not limit or limit < 1: limit = 2
+            limit = db_settings.get("concurrent_downloads", 2)
+            if not limit or limit < 1:
+                limit = 2
             if settings.CLOUD_AUDIO:
                 from app.core.provider_settings import credential
-                if not credential(db_settings.get('stt_provider', 'openrouter'), db_settings):
+
+                if not credential(db_settings.get("stt_provider", "openrouter"), db_settings):
                     return
                 limit = 1
 
             repaired_jobs = self.job_repo.repair_missing_active_jobs()
             if repaired_jobs:
-                logger.warning(f"Recreated {repaired_jobs} missing processing job(s) for queued episode(s)")
+                logger.warning(
+                    f"Recreated {repaired_jobs} missing processing job(s) for queued episode(s)"
+                )
 
             recovered_jobs = self.job_repo.recover_stale_running()
             if recovered_jobs:
@@ -387,7 +424,7 @@ class Processor(EpisodePipeline):
                 return
 
             for ep_dict in claimed:
-                ep_id = ep_dict['id']
+                ep_id = ep_dict["id"]
 
                 # Skip if already in our in-process tracking (for this process)
                 if ep_id in self._active_task_ids:
@@ -401,7 +438,7 @@ class Processor(EpisodePipeline):
 
     async def _process_single_episode_task(self, ep_dict: dict):
         """Wrapper to manage active task state and call the actual processor."""
-        ep_id = ep_dict['id']
+        ep_id = ep_dict["id"]
         try:
             # Re-validate episode and subscription
             ep = Episode.model_validate(ep_dict)
@@ -424,9 +461,9 @@ class Processor(EpisodePipeline):
             # Actually run the processing
             worker = copy.copy(self)
             worker.ad_detector = copy.copy(self.ad_detector)
-            worker.ep_repo = EpisodeRepository(attempt=(ep_dict['job_id'], ep_dict['claim_token']))
+            worker.ep_repo = EpisodeRepository(attempt=(ep_dict["job_id"], ep_dict["claim_token"]))
             heartbeat = asyncio.create_task(self._heartbeat_claim(ep_dict))
-            budget_token = current_claim.set((ep_dict['job_id'], ep_dict['claim_token']))
+            budget_token = current_claim.set((ep_dict["job_id"], ep_dict["claim_token"]))
             try:
                 await worker._process_episode_inner(ep, sub, ep_dict)
             finally:
@@ -446,12 +483,13 @@ class Processor(EpisodePipeline):
                 severity="error",
             )
         finally:
-            self.job_repo.acknowledge(ep_dict['job_id'], ep_dict['claim_token'])
+            self.job_repo.acknowledge(ep_dict["job_id"], ep_dict["claim_token"])
             await asyncio.to_thread(self._finalize_episode_deletion, ep_id)
             # Ensure ID is removed from active set
             self._active_task_ids.discard(ep_id)
             try:
                 from app.core.utils import get_global_settings
+
                 global_settings = get_global_settings()
                 if (
                     not self._active_task_ids
@@ -467,18 +505,34 @@ class Processor(EpisodePipeline):
 
     async def _heartbeat_claim(self, claim):
         while True:
-            await asyncio.to_thread(self.job_repo.heartbeat, claim['job_id'], claim['claim_token'])
+            await asyncio.to_thread(self.job_repo.heartbeat, claim["job_id"], claim["claim_token"])
             await asyncio.sleep(20)
 
     def _cleanup_abandoned_attempts(self, max_age_hours=48):
         from app.infra.database import get_db_connection
+
         with get_db_connection() as conn:
-            protected = {Path(row[0]).resolve() for row in conn.execute("SELECT work_directory FROM jobs WHERE status IN ('running','queued','retry_scheduled','rate_limited') AND work_directory IS NOT NULL")}
-            protected.update(Path(row[0]).resolve().parent for row in conn.execute("SELECT local_filename FROM episodes WHERE local_filename IS NOT NULL"))
+            protected = {
+                Path(row[0]).resolve()
+                for row in conn.execute(
+                    "SELECT work_directory FROM jobs WHERE status IN ('running','queued','retry_scheduled','rate_limited') AND work_directory IS NOT NULL"
+                )
+            }
+            protected.update(
+                Path(row[0]).resolve().parent
+                for row in conn.execute(
+                    "SELECT local_filename FROM episodes WHERE local_filename IS NOT NULL"
+                )
+            )
         root = Path(settings.PODCASTS_DIR).resolve()
         cutoff = datetime.now().timestamp() - max_age_hours * 3600
-        for directory in root.glob('*/episode-*/attempt-*'):
-            if directory.resolve() != directory or not directory.is_dir() or directory in protected or (directory / 'published.json').exists():
+        for directory in root.glob("*/episode-*/attempt-*"):
+            if (
+                directory.resolve() != directory
+                or not directory.is_dir()
+                or directory in protected
+                or (directory / "published.json").exists()
+            ):
                 continue
             if directory.stat().st_mtime < cutoff:
                 shutil.rmtree(directory)
@@ -492,11 +546,10 @@ class Processor(EpisodePipeline):
         try:
             await asyncio.to_thread(self._cleanup_abandoned_attempts)
             # Clean up login_attempts table
-            thirty_days_ago = (now_utc() - timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S')
+            thirty_days_ago = (now_utc() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
             with get_db_connection() as conn:
                 result = conn.execute(
-                    "DELETE FROM login_attempts WHERE timestamp < ?",
-                    (thirty_days_ago,)
+                    "DELETE FROM login_attempts WHERE timestamp < ?", (thirty_days_ago,)
                 )
                 if result.rowcount > 0:
                     logger.info(f"Cleaned up {result.rowcount} old login attempts")
@@ -533,9 +586,13 @@ class Processor(EpisodePipeline):
                         if os.path.exists(sub_path) and not os.listdir(sub_path):
                             try:
                                 os.rmdir(sub_path)
-                                logger.info(f"Deleted empty subscription folder: {subscription_folder}")
+                                logger.info(
+                                    f"Deleted empty subscription folder: {subscription_folder}"
+                                )
                             except Exception as e:
-                                logger.warning(f"Failed to delete empty subscription folder {sub_path}: {e}")
+                                logger.warning(
+                                    f"Failed to delete empty subscription folder {sub_path}: {e}"
+                                )
 
                     if deleted_folders > 0:
                         logger.info(f"Cleaned up {deleted_folders} empty episode folders")
@@ -548,11 +605,18 @@ class Processor(EpisodePipeline):
     async def cleanup_old_episodes(self):
         """Clean up episodes per retention policies: Manual (Time) + Auto (Count)."""
         from app.infra.database import get_db_connection
+
         try:
             ids_to_delete = []
             with get_db_connection() as conn:
                 from app.core.media_storage import processing_blocked
-                if processing_blocked(conn) or conn.execute("SELECT processing_paused FROM app_settings WHERE id=1").fetchone()[0]:
+
+                if (
+                    processing_blocked(conn)
+                    or conn.execute(
+                        "SELECT processing_paused FROM app_settings WHERE id=1"
+                    ).fetchone()[0]
+                ):
                     return
                 # 1. Manual Downloads (Time Based)
                 # processed_at < now - manual_retention_days
@@ -574,7 +638,7 @@ class Processor(EpisodePipeline):
                 """)
                 for row in cursor.fetchall():
                     logger.info(f"Cleanup: Expired Manual Download: {row['title']}")
-                    ids_to_delete.append(row['id'])
+                    ids_to_delete.append(row["id"])
 
                 # 2. Auto Downloads (Count Based - Keep Last N)
                 # Uses Window Functions (SQLite 3.25+)
@@ -600,8 +664,8 @@ class Processor(EpisodePipeline):
                         END
                     """)
                     for row in cursor.fetchall():
-                         logger.info(f"Cleanup: Auto Download Exceeds Limit: {row['title']}")
-                         ids_to_delete.append(row['id'])
+                        logger.info(f"Cleanup: Auto Download Exceeds Limit: {row['title']}")
+                        ids_to_delete.append(row["id"])
                 except Exception as e:
                     logger.error(f"Cleanup Auto Error (Window Function?): {e}")
 
@@ -625,22 +689,29 @@ class Processor(EpisodePipeline):
 
         # Track last feed check
         from datetime import datetime
+
         last_feed_check = datetime.min
 
         while True:
             # Get latest interval from DB
             from app.core.utils import get_global_settings
+
             db_settings = get_global_settings()
-            interval_minutes = db_settings.get('check_interval_minutes', settings.CHECK_INTERVAL_MINUTES)
+            interval_minutes = db_settings.get(
+                "check_interval_minutes", settings.CHECK_INTERVAL_MINUTES
+            )
             interval_seconds = interval_minutes * 60
 
             try:
                 await self.publish_pending_feeds()
                 from app.infra.database import get_db_connection
+
                 with get_db_connection() as conn:
-                    deleted = conn.execute("SELECT id FROM episodes WHERE status='ignored' AND processing_step='cancellation requested'").fetchall()
+                    deleted = conn.execute(
+                        "SELECT id FROM episodes WHERE status='ignored' AND processing_step='cancellation requested'"
+                    ).fetchall()
                 for row in deleted:
-                    await asyncio.to_thread(self._finalize_episode_deletion, row['id'])
+                    await asyncio.to_thread(self._finalize_episode_deletion, row["id"])
                 # 1. Finish any subscription deletions whose workers have acknowledged cancellation.
                 await self.finalize_pending_subscription_deletions()
 
@@ -656,6 +727,7 @@ class Processor(EpisodePipeline):
                     await self.check_feeds()
                     last_feed_check = datetime.now()
                     from app.core.worker_health import record_feed_check
+
                     await asyncio.to_thread(record_feed_check, interval_minutes)
 
             except Exception as e:
@@ -669,4 +741,3 @@ class Processor(EpisodePipeline):
 
             # Short sleep to be responsive to new queue items (e.g. Manual Download/Reprocess)
             await asyncio.sleep(10)
-

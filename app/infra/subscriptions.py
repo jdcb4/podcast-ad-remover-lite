@@ -13,6 +13,7 @@ def _feed_identity(url: str) -> str:
     except (ValueError, UnicodeError):
         return url  # Preserve lookup compatibility for historical URLs.
 
+
 class SubscriptionRepository:
     @staticmethod
     def _global_settings(conn) -> dict:
@@ -39,9 +40,12 @@ class SubscriptionRepository:
         with get_db_connection() as conn:
             cursor = conn.cursor()
             try:
-                conn.execute('BEGIN IMMEDIATE')
+                conn.execute("BEGIN IMMEDIATE")
                 identity = _feed_identity(sub.feed_url)
-                if any(_feed_identity(row[0]) == identity for row in conn.execute('SELECT feed_url FROM subscriptions')):
+                if any(
+                    _feed_identity(row[0]) == identity
+                    for row in conn.execute("SELECT feed_url FROM subscriptions")
+                ):
                     raise ValueError("Subscription already exists")
                 cursor.execute(
                     """
@@ -62,7 +66,7 @@ class SubscriptionRepository:
                         int(inherit_retention),
                         source_type,
                         source_external_id,
-                    )
+                    ),
                 )
                 sub_id = cursor.lastrowid
                 if owner_user_id and owner_user_id > 0:
@@ -199,12 +203,14 @@ class SubscriptionRepository:
             if row:
                 return self._subscription_from_row(row, self._global_settings(conn))
             identity = _feed_identity(url)
-            for row in conn.execute('SELECT * FROM subscriptions'):
-                if _feed_identity(row['feed_url']) == identity:
+            for row in conn.execute("SELECT * FROM subscriptions"):
+                if _feed_identity(row["feed_url"]) == identity:
                     return self._subscription_from_row(row, self._global_settings(conn))
             return None
 
-    def get_by_source_identity(self, source_type: str, external_id: str | None) -> Optional[Subscription]:
+    def get_by_source_identity(
+        self, source_type: str, external_id: str | None
+    ) -> Optional[Subscription]:
         if not external_id:
             return None
         with get_db_connection() as conn:
@@ -219,12 +225,16 @@ class SubscriptionRepository:
     def available_slug(self, base_slug: str, source_external_id: str | None = None) -> str:
         candidate = base_slug or "podcast"
         with get_db_connection() as conn:
-            if not conn.execute("SELECT 1 FROM subscriptions WHERE slug = ?", (candidate,)).fetchone():
+            if not conn.execute(
+                "SELECT 1 FROM subscriptions WHERE slug = ?", (candidate,)
+            ).fetchone():
                 return candidate
             suffix = (source_external_id or "source")[-8:].lower()
             candidate = f"{candidate}-{suffix}"
             counter = 2
-            while conn.execute("SELECT 1 FROM subscriptions WHERE slug = ?", (candidate,)).fetchone():
+            while conn.execute(
+                "SELECT 1 FROM subscriptions WHERE slug = ?", (candidate,)
+            ).fetchone():
                 candidate = f"{base_slug or 'podcast'}-{suffix}-{counter}"
                 counter += 1
             return candidate
@@ -465,17 +475,21 @@ class SubscriptionRepository:
         keep_whole_show: bool | None = None,
     ):
         from app.core.timeline import WORKFLOWS, threshold
+
         if processing_workflow is not None and processing_workflow not in WORKFLOWS:
             raise ValueError("Unknown processing workflow")
         if minimum_retained_seconds is not None:
             minimum_retained_seconds = threshold(minimum_retained_seconds)
         with get_db_connection() as conn:
-            conn.execute('BEGIN IMMEDIATE')
+            conn.execute("BEGIN IMMEDIATE")
             if keep_whole_show and inherit_retention:
-                defaults = conn.execute('SELECT default_retention_limit,default_retention_days,default_manual_retention_days FROM app_settings WHERE id=1').fetchone()
+                defaults = conn.execute(
+                    "SELECT default_retention_limit,default_retention_days,default_manual_retention_days FROM app_settings WHERE id=1"
+                ).fetchone()
                 retention_limit, retention_days, manual_retention_days = defaults
                 inherit_retention = False
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE subscriptions 
                 SET remove_ads = ?, 
                     remove_promos = ?, 
@@ -500,31 +514,38 @@ class SubscriptionRepository:
                     remove_non_editorial_non_speech = COALESCE(?, remove_non_editorial_non_speech),
                     minimum_retained_seconds = COALESCE(?, minimum_retained_seconds)
                 WHERE id = ?
-            """, (
-                remove_ads,
-                remove_promos,
-                remove_intros,
-                remove_outros,
-                custom_instructions,
-                append_summary,
-                append_title_intro,
-                ai_rewrite_description,
-                ai_audio_summary,
-                retention_days,
-                manual_retention_days,
-                retention_limit,
-                None if inherit_content_removal is None else int(inherit_content_removal),
-                None if inherit_retention is None else int(inherit_retention),
-                None if inherit_default_features is None else int(inherit_default_features),
-                None if inherit_custom_instructions is None else int(inherit_custom_instructions),
-                None if watermark_artwork is None else int(watermark_artwork),
-                processing_workflow,
-                inherit_processing_workflow,
-                remove_editorial_non_speech,
-                remove_non_editorial_non_speech,
-                minimum_retained_seconds,
-                id,
-            ))
+            """,
+                (
+                    remove_ads,
+                    remove_promos,
+                    remove_intros,
+                    remove_outros,
+                    custom_instructions,
+                    append_summary,
+                    append_title_intro,
+                    ai_rewrite_description,
+                    ai_audio_summary,
+                    retention_days,
+                    manual_retention_days,
+                    retention_limit,
+                    None if inherit_content_removal is None else int(inherit_content_removal),
+                    None if inherit_retention is None else int(inherit_retention),
+                    None if inherit_default_features is None else int(inherit_default_features),
+                    None
+                    if inherit_custom_instructions is None
+                    else int(inherit_custom_instructions),
+                    None if watermark_artwork is None else int(watermark_artwork),
+                    processing_workflow,
+                    inherit_processing_workflow,
+                    remove_editorial_non_speech,
+                    remove_non_editorial_non_speech,
+                    minimum_retained_seconds,
+                    id,
+                ),
+            )
             if keep_whole_show is not None:
-                conn.execute('UPDATE subscriptions SET keep_whole_show=?,inherit_retention=CASE WHEN ? THEN 0 ELSE inherit_retention END WHERE id=?', (int(keep_whole_show), int(keep_whole_show), id))
+                conn.execute(
+                    "UPDATE subscriptions SET keep_whole_show=?,inherit_retention=CASE WHEN ? THEN 0 ELSE inherit_retention END WHERE id=?",
+                    (int(keep_whole_show), int(keep_whole_show), id),
+                )
             conn.commit()

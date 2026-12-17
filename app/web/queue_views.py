@@ -26,9 +26,12 @@ from app.web.views import (
 )
 
 router = APIRouter()
+
+
 @router.get("/admin/prompts", response_class=HTMLResponse)
 async def admin_prompts(request: Request):
     from app.core import timeline
+
     current = get_global_settings()
 
     user = get_current_user(request)
@@ -47,9 +50,10 @@ async def admin_prompts(request: Request):
             "timeline_summary_default": timeline.SUMMARY_DEFAULT,
             "preview_subscriptions": sub_repo.get_all(),
             "pending_requests_count": get_pending_requests_count(),
-            "active_tab": "prompts"
-        }
+            "active_tab": "prompts",
+        },
     )
+
 
 # --- Admin: Queue ---
 @router.get("/admin/queue", response_class=HTMLResponse)
@@ -69,45 +73,51 @@ async def admin_queue(request: Request):
             "pending_requests_count": get_pending_requests_count(),
             "active_tab": "queue",
             "csp_nonce": get_csp_nonce(request),
-        }
+        },
     )
 
+
 @router.get("/api/queue/status")
-async def api_queue_status(user = Depends(require_auth)):
+async def api_queue_status(user=Depends(require_auth)):
     return await asyncio.to_thread(get_queue_payload)
 
 
 @router.post("/admin/feed-token/regenerate")
-async def regenerate_feed_token(request: Request, user = Depends(require_admin)):
+async def regenerate_feed_token(request: Request, user=Depends(require_admin)):
     current_token = request.session.get("feed_token")
     if current_token:
         feed_token_repo.revoke(current_token)
-    new_token = feed_token_repo.create(user_id=user.id if user and user.id and user.id > 0 else None, name="Generated subscription links")
+    new_token = feed_token_repo.create(
+        user_id=user.id if user and user.id and user.id > 0 else None,
+        name="Generated subscription links",
+    )
     request.session["feed_token"] = new_token
     return RedirectResponse(url="/admin/users?success=Feed+token+regenerated", status_code=303)
 
 
 @router.post("/admin/feed-token/{token_id}/revoke")
-async def revoke_feed_token(token_id: int, admin_user = Depends(require_admin)):
+async def revoke_feed_token(token_id: int, admin_user=Depends(require_admin)):
     revoked = feed_token_repo.revoke_by_id(token_id)
     if not revoked:
         return RedirectResponse(url="/admin/users?error=Feed+token+not+found", status_code=303)
     return RedirectResponse(url="/admin/users?success=Feed+token+revoked", status_code=303)
 
+
 @router.post("/admin/queue/cancel/{episode_id}")
-async def cancel_episode(episode_id: int, admin_user = Depends(require_admin)):
+async def cancel_episode(episode_id: int, admin_user=Depends(require_admin)):
     from app.infra.repository import JobRepository
 
     JobRepository().cancel_active_for_episode(episode_id)
     ep_repo.reset_status(episode_id)
     return RedirectResponse(url="/admin/queue?success=Queued+job+cancelled", status_code=303)
 
+
 @router.post("/admin/queue/retry/{episode_id}")
-async def retry_episode(episode_id: int, admin_user = Depends(require_admin)):
+async def retry_episode(episode_id: int, admin_user=Depends(require_admin)):
     # Check if already processing?
     status = ep_repo.get_status(episode_id)
-    if status == 'processing':
-         return RedirectResponse(url="/admin/queue", status_code=303)
+    if status == "processing":
+        return RedirectResponse(url="/admin/queue", status_code=303)
 
     # Force to pending (Background processor will pick it up)
     proc = Processor()
@@ -116,19 +126,23 @@ async def retry_episode(episode_id: int, admin_user = Depends(require_admin)):
     await proc.process_queue()
     return RedirectResponse(url="/admin/queue", status_code=303)
 
+
 @router.post("/api/episodes/{episode_id}/reprocess")
-async def api_reprocess_episode(episode_id: int, skip_transcription: bool = False, user = Depends(require_auth)):
+async def api_reprocess_episode(
+    episode_id: int, skip_transcription: bool = False, user=Depends(require_auth)
+):
     require_episode_management(user, episode_id)
     import json
+
     logger.info(f"Reprocess request for {episode_id} with skip_transcription={skip_transcription}")
 
     # API version of retry - force status to pending
     current_status = ep_repo.get_status(episode_id)
-    if current_status == 'processing':
-         raise HTTPException(409, "Episode is already processing")
+    if current_status == "processing":
+        raise HTTPException(409, "Episode is already processing")
 
     # Set processing flags (like subscriptions.py does)
-    flags = {'skip_transcription': skip_transcription}
+    flags = {"skip_transcription": skip_transcription}
     flags_json = json.dumps(flags)
 
     # Reset status with flags so processor respects skip_transcription
@@ -139,16 +153,18 @@ async def api_reprocess_episode(episode_id: int, skip_transcription: bool = Fals
     await proc.process_queue()
     return {"status": "ok"}
 
+
 @router.post("/api/episodes/{episode_id}/ignore")
-async def api_ignore_episode(episode_id: int, user = Depends(require_auth)):
+async def api_ignore_episode(episode_id: int, user=Depends(require_auth)):
     require_episode_management(user, episode_id)
     # API version of cancel/delete - soft delete
     proc = Processor()
     await proc.delete_episode(episode_id)
     return {"status": "ok"}
 
+
 @router.post("/episodes/{episode_id}/download")
-async def manual_download_episode(episode_id: int, request: Request, user = Depends(require_auth)):
+async def manual_download_episode(episode_id: int, request: Request, user=Depends(require_auth)):
     require_episode_management(user, episode_id)
     # Update DB to pending
     with get_db_connection() as conn:
@@ -158,11 +174,12 @@ async def manual_download_episode(episode_id: int, request: Request, user = Depe
     ep_repo.update_status(episode_id, "pending")
 
     from app.core.processor import Processor
+
     proc = Processor()
     await proc.process_queue()
 
-    if 'application/json' in request.headers.get('accept', ''):
-        return JSONResponse({'status': 'queued'})
+    if "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"status": "queued"})
     return RedirectResponse(url=request.headers.get("referer") or "/", status_code=303)
 
 
@@ -170,6 +187,7 @@ async def manual_download_episode(episode_id: int, request: Request, user = Depe
 @router.get("/admin/logs", response_class=HTMLResponse)
 async def admin_logs(request: Request, lines: int = 1000, level: str = "ALL"):
     from app.core.config import settings
+
     log_path = os.path.join(settings.DATA_DIR, "app.log")
     logs = ""
 
@@ -181,7 +199,7 @@ async def admin_logs(request: Request, lines: int = 1000, level: str = "ALL"):
             with open(log_path, "r", encoding="utf-8", errors="replace") as f:
                 f.seek(0, 2)
                 size = f.tell()
-                f.seek(max(0, size - 1024 * 1024)) # 1MB
+                f.seek(max(0, size - 1024 * 1024))  # 1MB
                 raw_logs = f.read()
 
             log_lines = raw_logs.splitlines()
@@ -201,7 +219,6 @@ async def admin_logs(request: Request, lines: int = 1000, level: str = "ALL"):
     else:
         logs = "Log file not found."
 
-
     user = get_current_user(request)
 
     return templates.TemplateResponse(
@@ -214,11 +231,13 @@ async def admin_logs(request: Request, lines: int = 1000, level: str = "ALL"):
             "pending_requests_count": get_pending_requests_count(),
             "active_tab": "logs",
             "current_lines": lines,
-            "current_level": level
-        }
+            "current_level": level,
+        },
     )
 
+
 # --- Admin: Access ---
+
 
 @router.get("/subscribe/apple", response_class=HTMLResponse)
 async def apple_subscribe_page(request: Request, url: str):
@@ -247,5 +266,3 @@ async def subscribe_instruction_page(request: Request, client_key: str, url: str
             "client": context,
         },
     )
-
-

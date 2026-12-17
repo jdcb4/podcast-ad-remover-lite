@@ -11,7 +11,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPOSITORY = "jdcb4/podcast-ad-remover-lite"
 TAG_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -77,8 +76,12 @@ def main() -> int:
     parser.add_argument("--skip-verify", action="store_true", help="Skip verification checks.")
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY, help="Docker image repository.")
     parser.add_argument("--platform", default="linux/amd64", help="Docker build platform.")
-    parser.add_argument("--tag", action="append", dest="tags", help="Non-release tag to build. Repeatable.")
-    parser.add_argument("--build-arg", action="append", default=[], help="Docker build argument. Repeatable.")
+    parser.add_argument(
+        "--tag", action="append", dest="tags", help="Non-release tag to build. Repeatable."
+    )
+    parser.add_argument(
+        "--build-arg", action="append", default=[], help="Docker build argument. Repeatable."
+    )
     args = parser.parse_args()
 
     tags = validate_tags(args.tags or default_tags())

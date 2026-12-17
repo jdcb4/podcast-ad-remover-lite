@@ -33,25 +33,30 @@ from app.web.views import (
 )
 
 router = APIRouter()
+
+
 @router.post("/add", response_class=HTMLResponse)
 async def add_subscription(
     request: Request,
     background_tasks: BackgroundTasks,
     feed_url: str = Form(...),
     initial_count: str = Form("inherit"),
-    user = Depends(require_auth),
+    user=Depends(require_auth),
 ):
     try:
         source = await asyncio.to_thread(resolve_source, feed_url)
         feed_url = source.canonical_url
 
-        existing = (
-            sub_repo.get_by_source_identity(source.source_type, source.external_id)
-            or sub_repo.get_by_url(feed_url)
-        )
+        existing = sub_repo.get_by_source_identity(
+            source.source_type, source.external_id
+        ) or sub_repo.get_by_url(feed_url)
         if existing:
             added = sub_repo.add_to_user_library(_real_user_id(user), existing.id)
-            message = "Podcast added to My Podcasts from the library" if added else "Podcast is already in My Podcasts"
+            message = (
+                "Podcast added to My Podcasts from the library"
+                if added
+                else "Podcast is already in My Podcasts"
+            )
             return RedirectResponse(url=f"/?view=mine&success={quote(message)}", status_code=303)
 
         with get_db_connection() as conn:
@@ -91,28 +96,30 @@ async def add_subscription(
         # Apply other global defaults immediately
         sub_repo.update_settings(
             new_sub.id,
-            remove_ads=bool(app_settings['default_remove_ads']),
-            remove_promos=bool(app_settings['default_remove_promos']),
-            remove_intros=bool(app_settings['default_remove_intros']),
-            remove_outros=bool(app_settings['default_remove_outros']),
-            custom_instructions=app_settings['default_custom_instructions'],
+            remove_ads=bool(app_settings["default_remove_ads"]),
+            remove_promos=bool(app_settings["default_remove_promos"]),
+            remove_intros=bool(app_settings["default_remove_intros"]),
+            remove_outros=bool(app_settings["default_remove_outros"]),
+            custom_instructions=app_settings["default_custom_instructions"],
             append_summary=False,
-            append_title_intro=bool(app_settings['default_append_title_intro']),
-            ai_rewrite_description=bool(app_settings['default_ai_rewrite_description']),
-            ai_audio_summary=bool(app_settings['default_ai_audio_summary']),
-            retention_days=app_settings['default_retention_days'] or 30,
-            manual_retention_days=app_settings['default_manual_retention_days'] or 14,
-            retention_limit=retention_limit
+            append_title_intro=bool(app_settings["default_append_title_intro"]),
+            ai_rewrite_description=bool(app_settings["default_ai_rewrite_description"]),
+            ai_audio_summary=bool(app_settings["default_ai_audio_summary"]),
+            retention_days=app_settings["default_retention_days"] or 30,
+            manual_retention_days=app_settings["default_manual_retention_days"] or 14,
+            retention_limit=retention_limit,
         )
-
 
         async def setup_subscription(sub_id: int, title: str, limit: int):
             from app.core.processor import Processor
+
             try:
                 try:
                     ArtworkWatermarker().reconcile(sub_id)
                 except Exception as exc:
-                    logger.warning("Initial artwork generation failed for subscription %s: %s", sub_id, exc)
+                    logger.warning(
+                        "Initial artwork generation failed for subscription %s: %s", sub_id, exc
+                    )
 
                 await send_notification_async(
                     EVENT_NEW_PODCAST,
@@ -148,7 +155,7 @@ async def update_user_library_membership(
     id: int,
     action: str = Form("toggle"),
     redirect_to: str = Form(None),
-    user = Depends(require_auth),
+    user=Depends(require_auth),
 ):
     sub = sub_repo.get_by_id(id)
     if not sub:
@@ -164,7 +171,9 @@ async def update_user_library_membership(
         message = "Podcast added to My Podcasts" if changed else "Podcast is already in My Podcasts"
     elif action == "remove" or (action == "toggle" and is_member):
         changed = sub_repo.remove_from_user_library(user_id, id)
-        message = "Podcast removed from My Podcasts" if changed else "Podcast was not in My Podcasts"
+        message = (
+            "Podcast removed from My Podcasts" if changed else "Podcast was not in My Podcasts"
+        )
     else:
         message = "No library change made"
 
@@ -190,7 +199,7 @@ async def update_user_library_membership(
 async def update_subscription_owner(
     id: int,
     owner_user_id: str = Form(""),
-    admin_user = Depends(require_admin),
+    admin_user=Depends(require_admin),
 ):
     owner_user_id = owner_user_id.strip()
     new_owner_id = None
@@ -204,15 +213,18 @@ async def update_subscription_owner(
 
     updated = sub_repo.set_owner(id, new_owner_id)
     if not updated:
-        return RedirectResponse(url=f"/subscriptions/{id}?error=Owner+or+podcast+not+found", status_code=303)
+        return RedirectResponse(
+            url=f"/subscriptions/{id}?error=Owner+or+podcast+not+found", status_code=303
+        )
 
     message = "Podcast owner updated" if new_owner_id else "Podcast owner cleared"
     return RedirectResponse(url=f"/subscriptions/{id}?success={quote(message)}", status_code=303)
 
 
-@router.post('/subscriptions/export-opml')
-async def export_selected_podcasts(request: Request, subscription_ids: list[int] = Form(...),
-                                   user=Depends(require_auth)):
+@router.post("/subscriptions/export-opml")
+async def export_selected_podcasts(
+    request: Request, subscription_ids: list[int] = Form(...), user=Depends(require_auth)
+):
     from xml.etree import ElementTree as ET
 
     from app.web.podcast_import import require_import_origin
@@ -220,28 +232,48 @@ async def export_selected_podcasts(request: Request, subscription_ids: list[int]
     require_import_origin(request)
     ids = list(dict.fromkeys(subscription_ids))
     if not ids or len(subscription_ids) > 1500 or len(ids) > 500:
-        raise HTTPException(400, 'Select between 1 and 500 podcasts to export.')
+        raise HTTPException(400, "Select between 1 and 500 podcasts to export.")
     subscriptions = [sub_repo.get_by_id(identifier) for identifier in ids]
     if any(sub is None or sub.deletion_status is not None for sub in subscriptions):
-        raise HTTPException(404, 'One or more selected podcasts are no longer available.')
+        raise HTTPException(404, "One or more selected podcasts are no longer available.")
     # Shared Library podcasts are subscribable even when this user cannot manage
     # their processing settings. Export never changes membership or processing.
     global_settings = get_global_settings()
-    root = ET.Element('opml', version='2.0')
-    ET.SubElement(ET.SubElement(root, 'head'), 'title').text = 'PAR subscriptions'
-    body = ET.SubElement(root, 'body')
+    root = ET.Element("opml", version="2.0")
+    ET.SubElement(ET.SubElement(root, "head"), "title").text = "PAR subscriptions"
+    body = ET.SubElement(root, "body")
     for sub in subscriptions:
-        ET.SubElement(body, 'outline', text=sub.title, title=sub.title, type='rss',
-                      xmlUrl=generate_rss_links(request, sub, global_settings, user)['rss'])
-    return Response(ET.tostring(root, encoding='utf-8', xml_declaration=True),
-                    media_type='text/x-opml', headers={
-                        'Content-Disposition': 'attachment; filename="par-subscriptions.opml"',
-                        'Cache-Control': 'private, no-store',
-                        'X-Content-Type-Options': 'nosniff',
-                    })
+        ET.SubElement(
+            body,
+            "outline",
+            text=sub.title,
+            title=sub.title,
+            type="rss",
+            xmlUrl=generate_rss_links(request, sub, global_settings, user)["rss"],
+        )
+    return Response(
+        ET.tostring(root, encoding="utf-8", xml_declaration=True),
+        media_type="text/x-opml",
+        headers={
+            "Content-Disposition": 'attachment; filename="par-subscriptions.opml"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
-def _validate_selection(user,subscription_ids,*,pause_mode,content_mode,retention_mode,features_mode,instructions_mode,owner_mode,owner_user_id):
+def _validate_selection(
+    user,
+    subscription_ids,
+    *,
+    pause_mode,
+    content_mode,
+    retention_mode,
+    features_mode,
+    instructions_mode,
+    owner_mode,
+    owner_user_id,
+):
     if pause_mode not in {"unchanged", "pause", "resume"}:
         raise HTTPException(422, "Invalid pause mode")
     if pause_mode != "unchanged" and not user.is_admin:
@@ -254,8 +286,7 @@ def _validate_selection(user,subscription_ids,*,pause_mode,content_mode,retentio
 
     valid_group_modes = {"unchanged", "inherit", "override"}
     if any(
-        mode not in valid_group_modes
-        for mode in (content_mode, retention_mode, features_mode)
+        mode not in valid_group_modes for mode in (content_mode, retention_mode, features_mode)
     ) or instructions_mode not in {"unchanged", "inherit", "override", "clear"}:
         raise HTTPException(status_code=400, detail="Invalid bulk settings mode")
     if owner_mode not in {"unchanged", "set", "clear"}:
@@ -280,7 +311,8 @@ def _validate_selection(user,subscription_ids,*,pause_mode,content_mode,retentio
             raise HTTPException(status_code=400, detail="Select a valid owner") from exc
         if owner_id <= 0:
             raise HTTPException(status_code=400, detail="Select a valid owner")
-    return ids,owner_id
+    return ids, owner_id
+
 
 def _apply_bulk_settings(ids, owner_mode, owner_id, assignments, values):
     placeholders = ",".join("?" for _ in ids)
@@ -305,11 +337,13 @@ def _apply_bulk_settings(ids, owner_mode, owner_id, assignments, values):
             )
         conn.commit()
 
+
 @router.post("/subscriptions/bulk-settings")
 async def bulk_update_subscription_settings(
     background_tasks: BackgroundTasks,
     subscription_ids: list[int] = Form(...),
-    *, content_mode: str = Form("unchanged"),
+    *,
+    content_mode: str = Form("unchanged"),
     pause_mode: Annotated[str, Form()] = "unchanged",
     remove_ads: bool = Form(False),
     remove_promos: bool = Form(False),
@@ -328,14 +362,26 @@ async def bulk_update_subscription_settings(
     custom_instructions: str = Form(""),
     owner_mode: str = Form("unchanged"),
     owner_user_id: str = Form(""),
-    user = Depends(require_auth),
+    user=Depends(require_auth),
 ):
-    ids,owner_id=_validate_selection(user,subscription_ids,pause_mode=pause_mode, content_mode=content_mode,retention_mode=retention_mode,features_mode=features_mode,instructions_mode=instructions_mode,owner_mode=owner_mode,owner_user_id=owner_user_id)
+    ids, owner_id = _validate_selection(
+        user,
+        subscription_ids,
+        pause_mode=pause_mode,
+        content_mode=content_mode,
+        retention_mode=retention_mode,
+        features_mode=features_mode,
+        instructions_mode=instructions_mode,
+        owner_mode=owner_mode,
+        owner_user_id=owner_user_id,
+    )
     custom_instructions = custom_instructions.strip()
     if retention_mode == "override" and (
         retention_limit < 0 or retention_days < 1 or manual_retention_days < 1
     ):
-        raise HTTPException(status_code=400, detail="Retention values are outside the allowed range")
+        raise HTTPException(
+            status_code=400, detail="Retention values are outside the allowed range"
+        )
 
     assignments = []
     values = []
@@ -359,7 +405,9 @@ async def bulk_update_subscription_settings(
         ):
             set_value(column, int(value))
 
-    _apply_retention(set_value, retention_mode, retention_limit, retention_days, manual_retention_days)
+    _apply_retention(
+        set_value, retention_mode, retention_limit, retention_days, manual_retention_days
+    )
     if features_mode == "inherit":
         set_value("inherit_default_features", 1)
     elif features_mode == "override":
@@ -370,7 +418,9 @@ async def bulk_update_subscription_settings(
             ("append_title_intro", append_title_intro),
             ("watermark_artwork", watermark_artwork),
         ):
-            if column in ('ai_audio_summary','append_title_intro') and not speech_ready(get_global_settings()):
+            if column in ("ai_audio_summary", "append_title_intro") and not speech_ready(
+                get_global_settings()
+            ):
                 continue
             set_value(column, int(value))
 
@@ -394,7 +444,8 @@ async def bulk_update_subscription_settings(
             status_code=303,
         )
 
-    _apply_bulk_settings(ids,owner_mode,owner_id,assignments,values)
+    _apply_bulk_settings(ids, owner_mode, owner_id, assignments, values)
+
     async def post_bulk_update_tasks():
         await asyncio.to_thread(_reconcile_artwork_and_feeds, ids)
         processor = Processor()
@@ -415,7 +466,7 @@ async def bulk_delete_subscriptions(
     background_tasks: BackgroundTasks,
     subscription_ids: list[int] = Form(...),
     delete_confirmation: str = Form(""),
-    admin_user = Depends(require_admin),
+    admin_user=Depends(require_admin),
 ):
     """Start the normal durable deletion workflow for selected subscriptions."""
     ids = list(dict.fromkeys(subscription_ids))
@@ -448,17 +499,18 @@ async def bulk_delete_subscriptions(
     background_tasks.add_task(finish_bulk_deletion)
     return RedirectResponse(
         url="/?view=library&success="
-        + quote(
-            f"Deletion started for {len(ids)} podcast{'s' if len(ids) != 1 else ''}"
-        ),
+        + quote(f"Deletion started for {len(ids)} podcast{'s' if len(ids) != 1 else ''}"),
         status_code=303,
     )
 
 
-
-
-def _apply_retention(set_value, retention_mode: str, retention_limit: int, retention_days: int,
-                     manual_retention_days: int) -> None:
+def _apply_retention(
+    set_value,
+    retention_mode: str,
+    retention_limit: int,
+    retention_days: int,
+    manual_retention_days: int,
+) -> None:
     if retention_mode == "inherit":
         set_value("inherit_retention", 1)
     elif retention_mode == "override":
@@ -466,4 +518,3 @@ def _apply_retention(set_value, retention_mode: str, retention_limit: int, reten
         set_value("retention_limit", retention_limit)
         set_value("retention_days", retention_days)
         set_value("manual_retention_days", manual_retention_days)
-

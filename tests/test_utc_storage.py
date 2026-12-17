@@ -4,8 +4,8 @@ import pytest
 
 from app.core.processor import Processor
 from app.core.system_status import get_operation_status
-from app.infra.database import get_db_connection, init_db
 from app.core.worker_health import record_feed_check, record_heartbeat
+from app.infra.database import get_db_connection, init_db
 from app.infra.repository import EpisodeRepository
 from tests.conftest import assert_local_clock_skewed
 
@@ -80,7 +80,6 @@ def test_next_feed_check_is_utc_iso_z(isolated_data_dir, non_utc_timezone):
     assert timedelta(0) <= (parsed - utc_now) <= timedelta(hours=12)
 
 
-
 def test_next_feed_check_keeps_its_label_when_nothing_is_scheduled(isolated_data_dir):
     """utc_iso() cannot parse these labels and returns None for them.
 
@@ -90,6 +89,7 @@ def test_next_feed_check_keeps_its_label_when_nothing_is_scheduled(isolated_data
     init_db()
 
     assert get_operation_status()["next_feed_check"] == "Not yet scheduled"
+
 
 def test_next_retry_next_run_at_is_utc_iso_z(isolated_data_dir):
     init_db()

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from app.core.http_downloads import async_stream_get
-
 import asyncio
 import os
 import shutil
@@ -17,6 +15,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.feed import FeedManager
+from app.core.http_downloads import async_stream_get
 from app.core.url_utils import is_audio_content_type, validate_http_url, validate_redirect_target
 
 
@@ -84,7 +83,9 @@ def validate_rss_download_response(
             "Episode download would leave less than the configured minimum free disk space"
         )
     if not is_audio_content_type(headers.get("Content-Type")):
-        raise RuntimeError(f"Episode URL did not return audio content: {headers.get('Content-Type')}")
+        raise RuntimeError(
+            f"Episode URL did not return audio content: {headers.get('Content-Type')}"
+        )
     return total
 
 
@@ -143,11 +144,18 @@ class RssSourceAdapter:
                             await handle.write(chunk)
                             downloaded += len(chunk)
                             if downloaded - last_space_check >= 8 * 1024 * 1024:
-                                if shutil.disk_usage(settings.DATA_DIR).free < settings.MIN_FREE_SPACE_BYTES:
-                                    raise RuntimeError("Download stopped at minimum free disk space")
+                                if (
+                                    shutil.disk_usage(settings.DATA_DIR).free
+                                    < settings.MIN_FREE_SPACE_BYTES
+                                ):
+                                    raise RuntimeError(
+                                        "Download stopped at minimum free disk space"
+                                    )
                                 last_space_check = downloaded
                             if downloaded > settings.MAX_DOWNLOAD_BYTES:
-                                raise RuntimeError("Episode download exceeds configured maximum size")
+                                raise RuntimeError(
+                                    "Episode download exceeds configured maximum size"
+                                )
                             if (datetime.now() - last_cancel_check).total_seconds() > 2.0:
                                 if cancellation_callback and cancellation_callback():
                                     raise RuntimeError("CancelledByUser")
@@ -170,7 +178,7 @@ RSS_SOURCE_ADAPTER = RssSourceAdapter()
 
 
 def get_source_adapter(source_type: str) -> SourceAdapter:
-    if source_type == 'rss':
+    if source_type == "rss":
         return RSS_SOURCE_ADAPTER
     raise ValueError("Only RSS sources can be processed in this build")
 

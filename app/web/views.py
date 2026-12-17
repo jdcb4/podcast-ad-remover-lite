@@ -32,19 +32,22 @@ TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates")
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 templates.env.globals["cloud_audio"] = runtime_settings.CLOUD_AUDIO
 templates.env.globals["speech_ready"] = speech_ready
-templates.env.globals["processing_is_paused"] = lambda: bool(get_global_settings().get("processing_paused"))
+templates.env.globals["processing_is_paused"] = lambda: bool(
+    get_global_settings().get("processing_paused")
+)
+
 
 # Helper to get CSP nonce from request
 def get_csp_nonce(request: Request) -> str:
     """Extract CSP nonce from request state (set by SecurityHeadersMiddleware)"""
-    return getattr(request.state, 'csp_nonce', '')
+    return getattr(request.state, "csp_nonce", "")
 
 
-templates.env.filters['simple_markdown'] = safe_simple_markdown
-templates.env.filters['clean_description'] = safe_clean_description
-templates.env.filters['compact_datetime'] = compact_datetime
-templates.env.filters['local_time'] = local_time
-templates.env.filters['utc_isoformat'] = utc_isoformat
+templates.env.filters["simple_markdown"] = safe_simple_markdown
+templates.env.filters["clean_description"] = safe_clean_description
+templates.env.filters["compact_datetime"] = compact_datetime
+templates.env.filters["local_time"] = local_time
+templates.env.filters["utc_isoformat"] = utc_isoformat
 configure_static_asset_versioning(templates)
 
 sub_repo = SubscriptionRepository()
@@ -60,7 +63,7 @@ def _append_feed_access_to_enclosures(xml_content: str, param_name: str, token_v
     def inject_auth(match):
         url = match.group(2)
         separator = "&amp;" if "?" in url else "?"
-        return f'{match.group(1)}{url}{separator}{param_name}={encoded_value}'
+        return f"{match.group(1)}{url}{separator}{param_name}={encoded_value}"
 
     return re.sub(r'(enclosure\s+url=")(https?://[^"]+)', inject_auth, xml_content)
 
@@ -73,6 +76,7 @@ def _safe_local_redirect(target: str | None, fallback: str) -> str:
         return fallback
     return target
 
+
 # Helper to get settings
 
 
@@ -81,14 +85,14 @@ def _real_user_id(user) -> int | None:
     return user_id if user_id and user_id > 0 else None
 
 
-
-
 def _reconcile_artwork_and_feeds(subscription_ids: list[int] | None = None) -> None:
     from app.core.rss_gen import RSSGenerator
 
     service = ArtworkWatermarker()
     subscriptions = sub_repo.get_all()
-    selected = [sub for sub in subscriptions if subscription_ids is None or sub.id in subscription_ids]
+    selected = [
+        sub for sub in subscriptions if subscription_ids is None or sub.id in subscription_ids
+    ]
     for sub in selected:
         try:
             service.reconcile(sub.id)
@@ -101,16 +105,25 @@ def _reconcile_artwork_and_feeds(subscription_ids: list[int] | None = None) -> N
     generator.generate_unified_feed()
 
 
-
-def _build_rss_links(request: Request, feed_path: str, global_settings: dict, user_obj=None, include_auth_token: bool = True):
+def _build_rss_links(
+    request: Request,
+    feed_path: str,
+    global_settings: dict,
+    user_obj=None,
+    include_auth_token: bool = True,
+):
     """Consolidated logic for generating RSS links with optional auth injection."""
     base_url = get_app_base_url(global_settings, request)
 
     rss_url = f"{base_url}{feed_path}"
 
     # Inject Auth if Enabled
-    auth_enabled_val = global_settings.get('enable_feed_auth')
-    is_auth_enabled = str(auth_enabled_val).lower() in ('1', 'true', 'yes', 'on') if auth_enabled_val is not None else False
+    auth_enabled_val = global_settings.get("enable_feed_auth")
+    is_auth_enabled = (
+        str(auth_enabled_val).lower() in ("1", "true", "yes", "on")
+        if auth_enabled_val is not None
+        else False
+    )
 
     if is_auth_enabled and include_auth_token:
         token = get_or_create_feed_token(request, user_obj)
@@ -121,28 +134,48 @@ def _build_rss_links(request: Request, feed_path: str, global_settings: dict, us
     return build_subscription_links(rss_url)
 
 
-def generate_rss_links(request: Request, sub, global_settings: dict, user_obj=None, include_auth_token: bool = True):
+def generate_rss_links(
+    request: Request, sub, global_settings: dict, user_obj=None, include_auth_token: bool = True
+):
     return _build_rss_links(
-        request, f"/feeds/{sub.slug}.xml", global_settings, user_obj, include_auth_token,
+        request,
+        f"/feeds/{sub.slug}.xml",
+        global_settings,
+        user_obj,
+        include_auth_token,
     )
 
 
 # Helper to get pending access requests count for sidebar badge
 def get_pending_requests_count():
     from app.infra.database import get_db_connection
+
     with get_db_connection() as conn:
-        result = conn.execute("SELECT COUNT(*) FROM access_requests WHERE status = 'pending'").fetchone()
+        result = conn.execute(
+            "SELECT COUNT(*) FROM access_requests WHERE status = 'pending'"
+        ).fetchone()
         return result[0] if result else 0
 
 
 def get_setup_status(request: Request, global_settings: dict) -> dict:
     with get_db_connection() as conn:
-        admin_count = conn.execute("SELECT COUNT(*) AS count FROM users WHERE is_admin = 1").fetchone()["count"]
-        subscription_count = conn.execute("SELECT COUNT(*) AS count FROM subscriptions").fetchone()["count"]
+        admin_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM users WHERE is_admin = 1"
+        ).fetchone()["count"]
+        subscription_count = conn.execute("SELECT COUNT(*) AS count FROM subscriptions").fetchone()[
+            "count"
+        ]
 
     base_url = get_app_base_url(global_settings, request)
-    feed_auth_enabled = str(global_settings.get("enable_feed_auth")).lower() in ("1", "true", "yes", "on")
-    public_subscribe_enabled = str(global_settings.get("public_subscribe_page_enabled")).lower() in ("1", "true", "yes", "on")
+    feed_auth_enabled = str(global_settings.get("enable_feed_auth")).lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    public_subscribe_enabled = str(
+        global_settings.get("public_subscribe_page_enabled")
+    ).lower() in ("1", "true", "yes", "on")
     auth_enabled = bool(global_settings.get("auth_enabled"))
     security_warnings = []
     if is_default_session_secret():
@@ -150,7 +183,11 @@ def get_setup_status(request: Request, global_settings: dict) -> dict:
             "SESSION_SECRET_KEY is still using the default value. "
             "Set a unique SESSION_SECRET_KEY before enabling dashboard or feed authentication."
         )
-    if (auth_enabled or feed_auth_enabled) and base_url.lower().startswith("https://") and not runtime_settings.COOKIE_SECURE:
+    if (
+        (auth_enabled or feed_auth_enabled)
+        and base_url.lower().startswith("https://")
+        and not runtime_settings.COOKIE_SECURE
+    ):
         security_warnings.append(
             "COOKIE_SECURE is false while authentication is enabled on an HTTPS base URL. "
             "Set COOKIE_SECURE=true when users access this app through HTTPS."
@@ -169,6 +206,7 @@ def get_setup_status(request: Request, global_settings: dict) -> dict:
         "public_subscribe_enabled": public_subscribe_enabled,
         "security_warnings": security_warnings,
     }
+
 
 def get_or_create_feed_token(request: Request, user_obj=None) -> str:
     """Return the current session's feed token, creating one if needed."""
@@ -192,5 +230,3 @@ def _admin_context(request: Request, active_tab: str) -> dict:
         "app_base_url": get_app_base_url(settings, request),
         "pending_requests_count": get_pending_requests_count(),
     }
-
-

@@ -1,4 +1,5 @@
 """Supervise the heartbeat and private scheduler event loop."""
+
 import asyncio
 import logging
 import os
@@ -11,6 +12,7 @@ from app.core.processor import Processor
 
 logger = logging.getLogger(__name__)
 
+
 def setup_background_logging():
     """Configure logging for the background process."""
     import logging
@@ -20,9 +22,7 @@ def setup_background_logging():
     log_formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
     fh = RotatingFileHandler(
-        log_file,
-        maxBytes=settings.LOG_MAX_BYTES,
-        backupCount=settings.LOG_BACKUP_COUNT
+        log_file, maxBytes=settings.LOG_MAX_BYTES, backupCount=settings.LOG_BACKUP_COUNT
     )
     fh.setFormatter(log_formatter)
 
@@ -34,6 +34,7 @@ def setup_background_logging():
     root.addHandler(fh)
     root.addHandler(sh)
 
+
 async def run_worker(stop):
     """Run one scheduler and heartbeat on the worker's private event loop."""
     from app.core.worker_health import record_heartbeat
@@ -42,7 +43,7 @@ async def run_worker(stop):
     processor._is_background_worker = True
 
     async def heartbeat():
-        worker_id = f'{os.getpid()}:{uuid4().hex}'
+        worker_id = f"{os.getpid()}:{uuid4().hex}"
         while True:
             await asyncio.to_thread(record_heartbeat, worker_id)
             await asyncio.sleep(10)

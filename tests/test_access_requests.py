@@ -10,10 +10,15 @@ from app.web.users import approve_access_request
 def test_access_request_submission_hashes_requested_password():
     router_source = Path("app/web/accounts.py").read_text(encoding="utf-8")
     request_template = Path("app/web/templates/request_access.html").read_text(encoding="utf-8")
-    admin_template = Path("app/web/templates/admin/access_requests.html").read_text(encoding="utf-8")
+    admin_template = Path("app/web/templates/admin/access_requests.html").read_text(
+        encoding="utf-8"
+    )
 
     assert "hash_password(password)" in router_source
-    assert "INSERT INTO access_requests (username, email, reason, password_hash, ip_address)" in router_source
+    assert (
+        "INSERT INTO access_requests (username, email, reason, password_hash, ip_address)"
+        in router_source
+    )
     assert 'name="password"' in request_template
     assert 'name="confirm_password"' in request_template
     assert "Temporary Password" not in admin_template
@@ -35,11 +40,17 @@ async def test_approving_access_request_uses_stored_password_hash(isolated_data_
         ).lastrowid
         conn.commit()
 
-    response = await approve_access_request(request=None, request_id=request_id, admin_user=object())
+    response = await approve_access_request(
+        request=None, request_id=request_id, admin_user=object()
+    )
 
     with get_db_connection() as conn:
-        user = conn.execute("SELECT username, password_hash FROM users WHERE username = ?", ("newuser",)).fetchone()
-        access_request = conn.execute("SELECT status FROM access_requests WHERE id = ?", (request_id,)).fetchone()
+        user = conn.execute(
+            "SELECT username, password_hash FROM users WHERE username = ?", ("newuser",)
+        ).fetchone()
+        access_request = conn.execute(
+            "SELECT status FROM access_requests WHERE id = ?", (request_id,)
+        ).fetchone()
 
     assert response.status_code == 303
     assert "approved=newuser" in response.headers["location"]
@@ -63,11 +74,15 @@ async def test_legacy_access_request_without_password_hash_is_not_approved(isola
         ).lastrowid
         conn.commit()
 
-    response = await approve_access_request(request=None, request_id=request_id, admin_user=object())
+    response = await approve_access_request(
+        request=None, request_id=request_id, admin_user=object()
+    )
 
     with get_db_connection() as conn:
         user = conn.execute("SELECT id FROM users WHERE username = ?", ("legacyuser",)).fetchone()
-        access_request = conn.execute("SELECT status FROM access_requests WHERE id = ?", (request_id,)).fetchone()
+        access_request = conn.execute(
+            "SELECT status FROM access_requests WHERE id = ?", (request_id,)
+        ).fetchone()
 
     assert response.status_code == 303
     assert "password+capture" in response.headers["location"]

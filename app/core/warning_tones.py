@@ -5,7 +5,6 @@ import struct
 import wave
 from pathlib import Path
 
-
 TONE_STYLES = {
     "soft": {"label": "Soft chime", "notes": (440, 554.37, 659.25), "low": 220},
     "warm": {"label": "Warm mellow", "notes": (330, 440, 550), "low": 165},
@@ -42,10 +41,10 @@ def generate_assets():
                     phase = 2 * math.pi * frequency * i / rate
                     signal = math.sin(phase)
                     if style == "bell":
-                        signal = (signal + .25 * math.sin(phase * 2.76)) / 1.25
+                        signal = (signal + 0.25 * math.sin(phase * 2.76)) / 1.25
                         envelope *= math.exp(-3 * i / count)
                     elif style == "wooden":
-                        signal = (signal + .3 * math.sin(phase * 3)) / 1.3
+                        signal = (signal + 0.3 * math.sin(phase * 3)) / 1.3
                         envelope *= math.exp(-5 * i / count)
                     elif style == "sonar":
                         envelope *= math.sin(math.pi * i / count)

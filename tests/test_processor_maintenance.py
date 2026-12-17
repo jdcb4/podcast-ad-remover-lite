@@ -1,6 +1,6 @@
-from pathlib import Path
-from datetime import datetime, timedelta
 import os
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -14,7 +14,9 @@ from app.infra.repository import SubscriptionRepository
 
 def test_processor_log_cleanup_does_not_rewrite_app_log():
     source = Path("app/core/processor.py").read_text(encoding="utf-8")
-    cleanup_body = source.split("async def cleanup_old_logs", 1)[1].split("async def cleanup_old_episodes", 1)[0]
+    cleanup_body = source.split("async def cleanup_old_logs", 1)[1].split(
+        "async def cleanup_old_episodes", 1
+    )[0]
 
     assert "app.log" not in cleanup_body
     assert "readlines()" not in cleanup_body
@@ -205,9 +207,9 @@ async def test_cleanup_uses_current_global_retention_for_inheriting_podcasts(
             """,
             (subscription.id,),
         ).lastrowid
-        oldest_auto_id = conn.execute(
-            "SELECT id FROM episodes WHERE guid = 'auto-3'"
-        ).fetchone()["id"]
+        oldest_auto_id = conn.execute("SELECT id FROM episodes WHERE guid = 'auto-3'").fetchone()[
+            "id"
+        ]
         conn.commit()
 
     deleted = []

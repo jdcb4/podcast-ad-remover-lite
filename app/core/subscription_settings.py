@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-
 GROUP_FIELDS = {
-    "content_removal": ("remove_ads", "remove_promos", "remove_intros", "remove_outros",
-                        "remove_editorial_non_speech", "remove_non_editorial_non_speech", "minimum_retained_seconds"),
+    "content_removal": (
+        "remove_ads",
+        "remove_promos",
+        "remove_intros",
+        "remove_outros",
+        "remove_editorial_non_speech",
+        "remove_non_editorial_non_speech",
+        "minimum_retained_seconds",
+    ),
     "processing_workflow": ("processing_workflow",),
     "retention": ("retention_limit", "retention_days", "manual_retention_days"),
     "default_features": (

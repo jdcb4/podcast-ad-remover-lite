@@ -1,10 +1,11 @@
 """Offline migration and restore rehearsal. Only synthetic data in a private temporary directory."""
+
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "c90a97c26feb06bd6bd4afdfbd39db4f0ac59886"
@@ -37,7 +38,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lite-rehearsal-") as tmp:
         workspace = Path(tmp)
         archive = workspace / "original.zip"
-        subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), BASELINE, "app"], cwd=ROOT, check=True)
+        subprocess.run(
+            ["git", "archive", "--format=zip", "-o", str(archive), BASELINE, "app"],
+            cwd=ROOT,
+            check=True,
+        )
         original = workspace / "original"
         with zipfile.ZipFile(archive) as source:
             source.extractall(original)
@@ -45,14 +50,19 @@ def main():
         restored = workspace / "restored"
 
         def run(code, checkout, directory):
-            env = dict(os.environ, DATA_DIR=str(directory), PROCESSOR_ENABLED="false",
-                       MEDIA_DIR=str(workspace / "media"), PYTHONPATH=str(checkout))
+            env = dict(
+                os.environ,
+                DATA_DIR=str(directory),
+                PROCESSOR_ENABLED="false",
+                MEDIA_DIR=str(workspace / "media"),
+                PYTHONPATH=str(checkout),
+            )
             subprocess.run([sys.executable, "-c", code], cwd=checkout, env=env, check=True)
 
         run(SETUP, original, data)
         run(CHECK + UPGRADE, ROOT, data)
         run(CHECK + UPGRADE, ROOT, data)
-        snapshot, = (data / "backups").glob("podcasts-before-migration-*.db")
+        (snapshot,) = (data / "backups").glob("podcasts-before-migration-*.db")
         (restored / "db").mkdir(parents=True)
         (restored / "db" / "podcasts.db").write_bytes(snapshot.read_bytes())
         run(CHECK + RESTORE, original, restored)

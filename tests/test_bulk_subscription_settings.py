@@ -233,7 +233,7 @@ def test_bulk_delete_control_is_admin_only_and_warns_about_file_removal():
     template = open("app/web/templates/index.html", encoding="utf-8").read()
     script = open("app/web/static/js/bulk-subscriptions.js", encoding="utf-8").read()
 
-    assert '{% if user.is_admin %}' in template
+    assert "{% if user.is_admin %}" in template
     assert 'formaction="/subscriptions/bulk-delete"' in template
     assert 'data-bulk-action="delete"' in template
     assert "downloaded audio, processed files, transcripts, reports" in script
@@ -251,11 +251,11 @@ def test_dashboard_scripts_use_content_derived_cache_busting():
 
     assert static_asset_version("js/bulk-subscriptions.js") == expected
     assert (
-        "/static/js/bulk-subscriptions.js?v={{ "
-        "static_asset_version('js/bulk-subscriptions.js') }}"
+        "/static/js/bulk-subscriptions.js?v={{ static_asset_version('js/bulk-subscriptions.js') }}"
     ) in template
 
     from app.web.error_handlers import templates as error_templates
+
     assert error_templates.env.globals["static_asset_version"] is static_asset_version
 
 

@@ -32,9 +32,7 @@ def identity(values):
     ):
         raise ValueError("Choose a transcription provider and valid model ID")
     if provider == "openai" and model not in ("whisper-1", "gpt-4o-transcribe-diarize"):
-        raise ValueError(
-            "Choose whisper-1 or gpt-4o-transcribe-diarize for timed OpenAI output"
-        )
+        raise ValueError("Choose whisper-1 or gpt-4o-transcribe-diarize for timed OpenAI output")
     if provider == "gemini" and "/" in model:
         raise ValueError("Enter the native Gemini model ID")
     if route and not re.fullmatch(r"[a-z0-9][a-z0-9_/-]{0,80}", route):
@@ -71,8 +69,7 @@ def request(client, clip, key, meta):
     provider, model = meta["stt_provider"], meta["stt_model"]
     if provider == "gemini":
         properties = {
-            k: {"type": "STRING" if k == "text" else "NUMBER"}
-            for k in ("start", "end", "text")
+            k: {"type": "STRING" if k == "text" else "NUMBER"} for k in ("start", "end", "text")
         }
         response = client.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -84,9 +81,7 @@ def request(client, clip, key, meta):
                             {
                                 "inlineData": {
                                     "mimeType": "audio/mpeg",
-                                    "data": base64.b64encode(
-                                        clip.read_bytes()
-                                    ).decode(),
+                                    "data": base64.b64encode(clip.read_bytes()).decode(),
                                 }
                             },
                             {
@@ -117,9 +112,7 @@ def request(client, clip, key, meta):
     if provider == "openai" and model.endswith("-diarize"):
         data.update(response_format="diarized_json", chunking_strategy="auto")
     if meta["stt_route"]:
-        data["provider"] = json.dumps(
-            {"only": [meta["stt_route"]], "allow_fallbacks": False}
-        )
+        data["provider"] = json.dumps({"only": [meta["stt_route"]], "allow_fallbacks": False})
     if provider == "openrouter":
         data["timestamp_granularities[]"] = ["word", "segment"]
     with clip.open("rb") as audio:
@@ -182,7 +175,8 @@ def _gap_phrases(result, offset: float, bounds: tuple[float, float], duration: f
     """Only include individually timed words wholly inside the missing interval."""
     lo, hi = bounds
     words = [
-        word for word in result.get("words") or []
+        word
+        for word in result.get("words") or []
         if lo <= float(word["start"]) + offset < float(word["end"]) + offset <= hi
     ]
     return normalize({"words": words}, duration) if len(words) >= 4 else []
@@ -272,13 +266,11 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
                 pending[:0] = [(start, middle + half), (middle - half, stop)]
                 continue
             left = (previous + start) / 2 * audio.frame_time
-            right = (
-                (stop + pending[0][0]) / 2 * audio.frame_time
-                if pending
-                else audio.duration
-            )
+            right = (stop + pending[0][0]) / 2 * audio.frame_time if pending else audio.duration
             offset = start * audio.frame_time - entry["delay"]
-            collected.extend(_owned_rows(entry["rows"], offset, left, right, audio.duration, len(usages)))
+            collected.extend(
+                _owned_rows(entry["rows"], offset, left, right, audio.duration, len(usages))
+            )
             previous = stop
             usages.append({k: entry[k] for k in ("seconds", "cost")})
             if progress:
@@ -303,9 +295,7 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
                             chunk_index=len(usages),
                         )
                     )
-                usages.append(
-                    dict(seconds=entry["seconds"], cost=entry["cost"], gap_repair=True)
-                )
+                usages.append(dict(seconds=entry["seconds"], cost=entry["cost"], gap_repair=True))
     segments = merge_chunk_segments(collected)
     if not segments:
         raise ValueError("Missing transcript")
@@ -323,4 +313,4 @@ def _owned_rows(rows, offset: float, left: float, right: float, duration: float,
         start = max(0, offset + row["start"])
         end = min(duration, offset + row["end"])
         if end > left and start < right and end > start:
-            yield {"start":start,"end":end,"text":row["text"],"chunk_index":chunk}
+            yield {"start": start, "end": end, "text": row["text"], "chunk_index": chunk}
