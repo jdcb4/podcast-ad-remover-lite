@@ -8,7 +8,6 @@ from urllib.parse import urlsplit
 
 from app.core.url_utils import validate_http_url
 
-
 DEFAULT_UNIFIED_FEED_TITLE = "Unified Feed (Ad-Free)"
 DEFAULT_UNIFIED_FEED_DESCRIPTION = "All your ad-free podcasts in one place."
 DEFAULT_UNIFIED_FEED_INCLUDE_PODCAST_NAME = True
@@ -52,20 +51,16 @@ def normalize_unified_feed_settings(
     if not normalized_title:
         raise ValueError("Feed name is required")
     if len(normalized_title) > MAX_UNIFIED_FEED_TITLE_LENGTH:
-        raise ValueError(
-            f"Feed name must be {MAX_UNIFIED_FEED_TITLE_LENGTH} characters or fewer"
-        )
+        raise ValueError(f"Feed name must be {MAX_UNIFIED_FEED_TITLE_LENGTH} characters or fewer")
     if not normalized_description:
         raise ValueError("Feed description is required")
     if len(normalized_description) > MAX_UNIFIED_FEED_DESCRIPTION_LENGTH:
         raise ValueError(
-            "Feed description must be "
-            f"{MAX_UNIFIED_FEED_DESCRIPTION_LENGTH} characters or fewer"
+            f"Feed description must be {MAX_UNIFIED_FEED_DESCRIPTION_LENGTH} characters or fewer"
         )
     if len(normalized_artwork_url) > MAX_UNIFIED_FEED_ARTWORK_URL_LENGTH:
         raise ValueError(
-            "Artwork URL must be "
-            f"{MAX_UNIFIED_FEED_ARTWORK_URL_LENGTH} characters or fewer"
+            f"Artwork URL must be {MAX_UNIFIED_FEED_ARTWORK_URL_LENGTH} characters or fewer"
         )
     if normalized_artwork_url:
         validate_http_url(normalized_artwork_url, allow_private=True)
@@ -83,15 +78,17 @@ def resolve_unified_feed_settings(
     base_url: str,
 ) -> dict[str, Any]:
     """Resolve stored settings with backward-compatible defaults."""
-    title = _INVALID_XML_CHARACTERS.sub("", str(
-        global_settings.get("unified_feed_title") or DEFAULT_UNIFIED_FEED_TITLE
-    )).strip()
+    title = _INVALID_XML_CHARACTERS.sub(
+        "", str(global_settings.get("unified_feed_title") or DEFAULT_UNIFIED_FEED_TITLE)
+    ).strip()
     description = DEFAULT_UNIFIED_FEED_DESCRIPTION
-    custom_artwork_url = _INVALID_XML_CHARACTERS.sub("", str(
-        global_settings.get("unified_feed_artwork_url") or ""
-    )).strip()
+    custom_artwork_url = _INVALID_XML_CHARACTERS.sub(
+        "", str(global_settings.get("unified_feed_artwork_url") or "")
+    ).strip()
 
-    source = global_settings.get("unified_feed_artwork_source") or ("url" if custom_artwork_url else "default")
+    source = global_settings.get("unified_feed_artwork_source") or (
+        "url" if custom_artwork_url else "default"
+    )
     upload = str(global_settings.get("unified_feed_artwork_upload") or "")
     artwork = f"{base_url.rstrip('/')}{DEFAULT_UNIFIED_FEED_ARTWORK_PATH}"
     if source == "upload" and re.fullmatch(r"[a-f0-9]{64}\.jpg", upload):
@@ -114,7 +111,8 @@ def resolve_unified_feed_settings(
 
 
 def resolve_unified_feed_artwork_preview(
-    custom_artwork_url: str | None, page_origin: str | None,
+    custom_artwork_url: str | None,
+    page_origin: str | None,
 ) -> str | None:
     """Preview HTTPS or same-origin HTTP artwork without relaxing the page CSP."""
     if not custom_artwork_url:
@@ -124,9 +122,10 @@ def resolve_unified_feed_artwork_preview(
         page = urlsplit(page_origin or "")
         if artwork.scheme == "https":
             return custom_artwork_url
-        if artwork.scheme == page.scheme == "http" and (
-            artwork.hostname, artwork.port or 80
-        ) == (page.hostname, page.port or 80):
+        if artwork.scheme == page.scheme == "http" and (artwork.hostname, artwork.port or 80) == (
+            page.hostname,
+            page.port or 80,
+        ):
             return custom_artwork_url
     except ValueError:
         pass

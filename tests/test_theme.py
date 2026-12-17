@@ -1,4 +1,5 @@
 """Browser preference behavior against the real shared header and theme script."""
+
 import json
 import shutil
 import subprocess
@@ -12,17 +13,17 @@ from app.infra.database import init_db
 from app.web import router as web
 
 
-def test_browser_theme_preference(isolated_data_dir):
+def test_browser_theme_preference(isolated_data_dir: Path):
     init_db()
     app = FastAPI()
-    app.add_middleware(SessionMiddleware, secret_key='theme-test-only')
+    app.add_middleware(SessionMiddleware, secret_key="theme-test-only")
     app.include_router(web.router)
     with TestClient(app) as client:
-        html = client.get('/').text
-        for path in ['/admin/system', '/login', '/request-access']:
-            assert 'data-theme-toggle' in client.get(path).text
-    assert html.index('/static/js/theme.js') < html.index('/static/css/output.css')
-    script = r'''
+        html = client.get("/").text
+        for path in ["/admin/system", "/login", "/request-access"]:
+            assert "data-theme-toggle" in client.get(path).text
+    assert html.index("/static/js/theme.js") < html.index("/static/css/output.css")
+    script = r"""
 const assert = require('node:assert/strict');
 const {JSDOM} = require('jsdom');
 const fs = require('node:fs');
@@ -72,7 +73,12 @@ blocked.button.click();
 assert.equal(blocked.root.dataset.theme,'dark');
 blocked.dom.window.close();
 console.log('Theme default, toggle, persistence, reload, storage events and blocked storage passed');
-'''
-    result = subprocess.run([shutil.which('node'), '-e', script], input=json.dumps(html),
-                            text=True, capture_output=True, timeout=30)
+"""
+    result = subprocess.run(
+        [shutil.which("node"), "-e", script],
+        input=json.dumps(html),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
     assert result.returncode == 0, result.stdout + result.stderr

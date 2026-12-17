@@ -1,4 +1,5 @@
 """Optional, pinned NVIDIA libraries. Never installs packages into the application."""
+
 import hashlib
 import importlib.metadata
 import json
@@ -46,39 +47,54 @@ def update_state(**changes):
         row = conn.execute("SELECT state_json FROM cuda_runtime WHERE id=1").fetchone()
         value = json.loads(row[0]) if row else {}
         value.update(changes)
-        conn.execute("INSERT OR REPLACE INTO cuda_runtime(id,state_json) VALUES(1,?)", (json.dumps(value),))
+        conn.execute(
+            "INSERT OR REPLACE INTO cuda_runtime(id,state_json) VALUES(1,?)", (json.dumps(value),)
+        )
         conn.commit()
 
 
 def prerequisites():
     if platform.system() != "Linux" or platform.machine().lower() not in {"x86_64", "amd64"}:
-        raise RuntimeError("GPU setup requires a Linux x86-64 container (Linux Docker or Windows Docker Desktop with WSL2).")
+        raise RuntimeError(
+            "GPU setup requires a Linux x86-64 container (Linux Docker or Windows Docker Desktop with WSL2)."
+        )
     if importlib.metadata.version("ctranslate2") != MANIFEST["ctranslate2"]:
-        raise RuntimeError("This application needs a matching reviewed CUDA bundle for its transcription engine.")
+        raise RuntimeError(
+            "This application needs a matching reviewed CUDA bundle for its transcription engine."
+        )
     code = "import ctypes; d=ctypes.CDLL('libcuda.so.1'); n=ctypes.c_int(); assert d.cuInit(0)==0; assert d.cuDeviceGetCount(ctypes.byref(n))==0 and n.value>0"
     try:
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("NVIDIA driver probe timed out. Check the host driver and Docker GPU access.") from exc
+        raise RuntimeError(
+            "NVIDIA driver probe timed out. Check the host driver and Docker GPU access."
+        ) from exc
     if result.returncode:
-        raise RuntimeError("NVIDIA GPU is not accessible. Install the host driver and enable Docker GPU access; then recreate the container.")
+        raise RuntimeError(
+            "NVIDIA GPU is not accessible. Install the host driver and enable Docker GPU access; then recreate the container."
+        )
 
 
 def installed(verify=False):
     try:
         marker = json.loads((bundle() / "installed.json").read_text())
-        if marker != MANIFEST or not all((bundle() / "nvidia" / name / "lib").is_dir() for name in ("cublas", "cudnn")):
+        if marker != MANIFEST or not all(
+            (bundle() / "nvidia" / name / "lib").is_dir() for name in ("cublas", "cudnn")
+        ):
             return False
         inventory = json.loads((bundle() / "inventory.json").read_text())
         if not inventory:
             return False
         for name, expected in inventory.items():
             file = bundle() / name
-            if not file.resolve().is_relative_to(bundle().resolve()) or file.stat().st_size != expected['size']:
+            if (
+                not file.resolve().is_relative_to(bundle().resolve())
+                or file.stat().st_size != expected["size"]
+            ):
                 return False
             if verify:
-                with file.open('rb') as stream:
-                    if hashlib.file_digest(stream, 'sha256').hexdigest() != expected['sha256']:
+                with file.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected["sha256"]:
                         return False
         return True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -116,11 +132,19 @@ def install_bundle():
         return
     root().mkdir(parents=True, exist_ok=True)
     for abandoned in root().glob("staging-*"):
-        if abandoned.is_dir() and not abandoned.is_symlink() and abandoned.resolve().parent == root().resolve():
+        if (
+            abandoned.is_dir()
+            and not abandoned.is_symlink()
+            and abandoned.resolve().parent == root().resolve()
+        ):
             shutil.rmtree(abandoned)
     if shutil.disk_usage(root()).free < 6 * 1024**3:
         raise RuntimeError("CUDA setup needs at least 6 GiB free in persistent storage.")
-    update_state(phase="downloading", message="Downloading optional NVIDIA libraries (about 1.3 GB).", downloaded=0)
+    update_state(
+        phase="downloading",
+        message="Downloading optional NVIDIA libraries (about 1.3 GB).",
+        downloaded=0,
+    )
     downloaded = 0
     deadline = time.monotonic() + 3600
     with tempfile.TemporaryDirectory(prefix="staging-", dir=root()) as temporary:
@@ -143,7 +167,8 @@ def install_bundle():
                         size += len(data)
                         if size > package["size"]:
                             raise ValueError("CUDA download exceeds expected size")
-                        output.write(data); digest.update(data)
+                        output.write(data)
+                        digest.update(data)
                         if time.monotonic() - last_update > 1:
                             update_state(downloaded=downloaded + size)
                             last_update = time.monotonic()
@@ -153,10 +178,13 @@ def install_bundle():
                 wheel.unlink()
                 downloaded += size
         inventory = {}
-        for file in payload.rglob('*'):
+        for file in payload.rglob("*"):
             if file.is_file():
-                with file.open('rb') as stream:
-                    inventory[str(file.relative_to(payload))] = {'size': file.stat().st_size, 'sha256': hashlib.file_digest(stream, 'sha256').hexdigest()}
+                with file.open("rb") as stream:
+                    inventory[str(file.relative_to(payload))] = {
+                        "size": file.stat().st_size,
+                        "sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
+                    }
         (payload / "inventory.json").write_text(json.dumps(inventory))
         (payload / "installed.json").write_text(json.dumps(MANIFEST))
         # An incomplete bundle is not active. Preserve it for diagnosis rather than overwrite.

@@ -1,4 +1,5 @@
 """Consistent SQLite snapshots, including committed WAL transactions."""
+
 import os
 import sqlite3
 import tempfile
@@ -14,17 +15,17 @@ def backup_database(source: str | Path, destination: str | Path) -> Path:
         raise FileNotFoundError(source)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Refuse overwriting a database, including a previous recovery point.
-    with destination.open('xb'):
+    with destination.open("xb"):
         pass
-    fd, temporary = tempfile.mkstemp(prefix='.snapshot-', dir=destination.parent)
+    fd, temporary = tempfile.mkstemp(prefix=".snapshot-", dir=destination.parent)
     os.close(fd)
     try:
-        with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as src:
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
             with closing(sqlite3.connect(temporary)) as dst:
                 src.backup(dst, pages=256, sleep=0.05)
-                if dst.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                    raise RuntimeError('Snapshot integrity check failed')
-        with open(temporary, 'r+b') as snapshot:
+                if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Snapshot integrity check failed")
+        with open(temporary, "r+b") as snapshot:
             os.fsync(snapshot.fileno())
         os.replace(temporary, destination)
         return destination

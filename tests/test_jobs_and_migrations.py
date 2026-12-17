@@ -1,12 +1,13 @@
 import sqlite3
+from pathlib import Path
 
-from app.infra.database import get_db_connection, init_db
-from app.core.models import SubscriptionCreate
-from app.infra.repository import EpisodeRepository, JobRepository, SubscriptionRepository
 from app.core.config import settings
+from app.core.models import SubscriptionCreate
+from app.infra.database import get_db_connection, init_db
+from app.infra.repository import EpisodeRepository, JobRepository, SubscriptionRepository
 
 
-def test_fresh_init_does_not_create_migration_backup(isolated_data_dir):
+def test_fresh_init_does_not_create_migration_backup(isolated_data_dir: Path):
     init_db()
 
     backup_dir = isolated_data_dir / "backups"
@@ -14,7 +15,7 @@ def test_fresh_init_does_not_create_migration_backup(isolated_data_dir):
     assert not backup_dir.exists()
 
 
-def test_existing_database_is_backed_up_before_formal_migrations(isolated_data_dir):
+def test_existing_database_is_backed_up_before_formal_migrations(isolated_data_dir: Path):
     db_path = isolated_data_dir / "db" / "podcasts.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
     db_path.write_bytes(b"")
@@ -28,7 +29,7 @@ def test_existing_database_is_backed_up_before_formal_migrations(isolated_data_d
     assert len(backups) == 1
 
 
-def test_init_db_creates_formal_migration_tables(isolated_data_dir):
+def test_init_db_creates_formal_migration_tables(isolated_data_dir: Path):
     init_db()
 
     with get_db_connection() as conn:
@@ -63,16 +64,13 @@ def test_init_db_creates_formal_migration_tables(isolated_data_dir):
 
     with get_db_connection() as conn:
         access_request_columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(access_requests)").fetchall()
+            row["name"] for row in conn.execute("PRAGMA table_info(access_requests)").fetchall()
         }
         settings_columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(app_settings)").fetchall()
+            row["name"] for row in conn.execute("PRAGMA table_info(app_settings)").fetchall()
         }
         subscription_columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(subscriptions)").fetchall()
+            row["name"] for row in conn.execute("PRAGMA table_info(subscriptions)").fetchall()
         }
 
     assert "password_hash" in access_request_columns
@@ -111,7 +109,7 @@ def test_init_db_creates_formal_migration_tables(isolated_data_dir):
     }.issubset(settings_columns)
 
 
-def test_init_db_creates_resource_tuning_defaults(isolated_data_dir):
+def test_init_db_creates_resource_tuning_defaults(isolated_data_dir: Path):
     init_db()
 
     with get_db_connection() as conn:
@@ -154,7 +152,7 @@ def test_init_db_creates_resource_tuning_defaults(isolated_data_dir):
     assert row["unified_feed_artwork_url"] is None
 
 
-def test_database_connections_use_wal_and_busy_timeout(isolated_data_dir):
+def test_database_connections_use_wal_and_busy_timeout(isolated_data_dir: Path):
     init_db()
 
     with get_db_connection() as conn:
@@ -165,7 +163,7 @@ def test_database_connections_use_wal_and_busy_timeout(isolated_data_dir):
     assert busy_timeout == 30000
 
 
-def test_legacy_database_rows_survive_and_pending_work_is_backfilled(isolated_data_dir):
+def test_legacy_database_rows_survive_and_pending_work_is_backfilled(isolated_data_dir: Path):
     db_path = isolated_data_dir / "db" / "podcasts.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -266,7 +264,7 @@ def test_legacy_database_rows_survive_and_pending_work_is_backfilled(isolated_da
     assert len(backups) == 1
 
 
-def test_user_podcast_library_migration_backfills_existing_users(isolated_data_dir):
+def test_user_podcast_library_migration_backfills_existing_users(isolated_data_dir: Path):
     db_path = isolated_data_dir / "db" / "podcasts.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -324,8 +322,7 @@ def test_user_podcast_library_migration_backfills_existing_users(isolated_data_d
 
     with get_db_connection() as migrated:
         subscription_columns = {
-            row["name"]
-            for row in migrated.execute("PRAGMA table_info(subscriptions)").fetchall()
+            row["name"] for row in migrated.execute("PRAGMA table_info(subscriptions)").fetchall()
         }
         rows = migrated.execute(
             "SELECT user_id, subscription_id FROM user_subscriptions ORDER BY user_id, subscription_id"
@@ -340,7 +337,7 @@ def test_user_podcast_library_migration_backfills_existing_users(isolated_data_d
     ]
 
 
-def test_pending_episode_creates_and_claims_job(isolated_data_dir):
+def test_pending_episode_creates_and_claims_job(isolated_data_dir: Path):
     init_db()
 
     with get_db_connection() as conn:
@@ -385,7 +382,7 @@ def test_pending_episode_creates_and_claims_job(isolated_data_dir):
     assert job["locked_by"] == "pytest-worker"
 
 
-def test_subscription_owner_is_member_and_removal_releases_ownership(isolated_data_dir):
+def test_subscription_owner_is_member_and_removal_releases_ownership(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
 
@@ -414,7 +411,7 @@ def test_subscription_owner_is_member_and_removal_releases_ownership(isolated_da
     assert repo.is_in_user_library(user_id, sub.id) is False
 
 
-def test_admin_owner_reassignment_adds_new_owner_to_library(isolated_data_dir):
+def test_admin_owner_reassignment_adds_new_owner_to_library(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
 
@@ -445,7 +442,7 @@ def test_admin_owner_reassignment_adds_new_owner_to_library(isolated_data_dir):
     assert repo.is_in_user_library(first_user_id, sub.id) is True
 
 
-def test_admin_can_clear_subscription_owner(isolated_data_dir):
+def test_admin_can_clear_subscription_owner(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
 
@@ -471,7 +468,7 @@ def test_admin_can_clear_subscription_owner(isolated_data_dir):
     assert repo.is_in_user_library(user_id, sub.id) is True
 
 
-def test_owner_reassignment_rejects_unknown_user(isolated_data_dir):
+def test_owner_reassignment_rejects_unknown_user(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
 
@@ -487,7 +484,7 @@ def test_owner_reassignment_rejects_unknown_user(isolated_data_dir):
     assert repo.get_by_id(sub.id).owner_user_id is None
 
 
-def test_stale_running_job_is_recovered_and_claimable(isolated_data_dir):
+def test_stale_running_job_is_recovered_and_claimable(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(
@@ -537,7 +534,7 @@ def test_stale_running_job_is_recovered_and_claimable(isolated_data_dir):
     assert episode["progress"] == 0
 
 
-def test_recent_running_job_is_not_recovered(isolated_data_dir):
+def test_recent_running_job_is_not_recovered(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(
@@ -567,7 +564,7 @@ def test_recent_running_job_is_not_recovered(isolated_data_dir):
     assert job_repo.count_claimable() == 0
 
 
-def test_running_job_with_recent_heartbeat_is_not_recovered(isolated_data_dir):
+def test_running_job_with_recent_heartbeat_is_not_recovered(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(
@@ -579,7 +576,12 @@ def test_running_job_with_recent_heartbeat_is_not_recovered(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status, processing_step, progress)
             VALUES (?, ?, ?, ?, 'processing', 'transcribing', 42)
             """,
-            (subscription_id, "heartbeat-episode", "Heartbeat Episode", "https://example.com/heartbeat.mp3"),
+            (
+                subscription_id,
+                "heartbeat-episode",
+                "Heartbeat Episode",
+                "https://example.com/heartbeat.mp3",
+            ),
         ).lastrowid
         conn.execute(
             """
@@ -597,7 +599,7 @@ def test_running_job_with_recent_heartbeat_is_not_recovered(isolated_data_dir):
     assert job_repo.count_claimable() == 0
 
 
-def test_running_job_progress_updates_heartbeat(isolated_data_dir):
+def test_running_job_progress_updates_heartbeat(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(
@@ -609,7 +611,12 @@ def test_running_job_progress_updates_heartbeat(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status)
             VALUES (?, ?, ?, ?, 'processing')
             """,
-            (subscription_id, "progress-episode", "Progress Episode", "https://example.com/progress.mp3"),
+            (
+                subscription_id,
+                "progress-episode",
+                "Progress Episode",
+                "https://example.com/progress.mp3",
+            ),
         ).lastrowid
         conn.execute(
             """
@@ -635,7 +642,7 @@ def test_running_job_progress_updates_heartbeat(isolated_data_dir):
     assert row["heartbeat_is_recent"] == 1
 
 
-def test_inconsistent_running_job_does_not_block_capacity(isolated_data_dir):
+def test_inconsistent_running_job_does_not_block_capacity(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(
@@ -672,7 +679,7 @@ def test_inconsistent_running_job_does_not_block_capacity(isolated_data_dir):
     assert "inconsistent" in job["error"]
 
 
-def test_pending_episode_without_active_job_is_repaired(isolated_data_dir):
+def test_pending_episode_without_active_job_is_repaired(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(
@@ -684,7 +691,12 @@ def test_pending_episode_without_active_job_is_repaired(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status)
             VALUES (?, ?, ?, ?, 'pending')
             """,
-            (subscription_id, "missing-job", "Missing Job Episode", "https://example.com/missing.mp3"),
+            (
+                subscription_id,
+                "missing-job",
+                "Missing Job Episode",
+                "https://example.com/missing.mp3",
+            ),
         ).lastrowid
         conn.execute(
             """
@@ -716,7 +728,7 @@ def test_pending_episode_without_active_job_is_repaired(isolated_data_dir):
     assert active_job["status"] == "queued"
 
 
-def test_failed_episode_without_retry_job_is_repaired(isolated_data_dir):
+def test_failed_episode_without_retry_job_is_repaired(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(
@@ -728,7 +740,12 @@ def test_failed_episode_without_retry_job_is_repaired(isolated_data_dir):
             INSERT INTO episodes (subscription_id, guid, title, original_url, status, next_retry_at)
             VALUES (?, ?, ?, ?, 'failed', CURRENT_TIMESTAMP)
             """,
-            (subscription_id, "missing-retry", "Missing Retry Episode", "https://example.com/retry.mp3"),
+            (
+                subscription_id,
+                "missing-retry",
+                "Missing Retry Episode",
+                "https://example.com/retry.mp3",
+            ),
         ).lastrowid
         conn.commit()
 
@@ -754,7 +771,9 @@ def test_failed_episode_without_retry_job_is_repaired(isolated_data_dir):
     assert "Recreated missing" in active_job["error"]
 
 
-def test_pending_status_creates_job_and_reset_cancels_without_deleting_episode(isolated_data_dir):
+def test_pending_status_creates_job_and_reset_cancels_without_deleting_episode(
+    isolated_data_dir: Path,
+):
     init_db()
     with get_db_connection() as conn:
         subscription_id = conn.execute(

@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 from scripts.migration_dry_run import run_migration_dry_run
 
@@ -54,11 +55,13 @@ def table_names(db_path):
     with sqlite3.connect(db_path) as conn:
         return {
             row[0]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
         }
 
 
-def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path):
+def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path: Path):
     source_db = tmp_path / "source" / "podcasts.db"
     dry_run_data = tmp_path / "dry-run-data"
     create_legacy_database(source_db)
@@ -75,7 +78,9 @@ def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path):
 
     with sqlite3.connect(result.copied_db) as migrated:
         migrated.row_factory = sqlite3.Row
-        subscription = migrated.execute("SELECT title, slug FROM subscriptions WHERE id = 1").fetchone()
+        subscription = migrated.execute(
+            "SELECT title, slug FROM subscriptions WHERE id = 1"
+        ).fetchone()
         job_count = migrated.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
 
     assert dict(subscription) == {"title": "Legacy Show", "slug": "legacy-show"}

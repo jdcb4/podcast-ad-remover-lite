@@ -4,8 +4,8 @@ import base64
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
@@ -32,9 +32,7 @@ def identity(values):
     ):
         raise ValueError("Choose a transcription provider and valid model ID")
     if provider == "openai" and model not in ("whisper-1", "gpt-4o-transcribe-diarize"):
-        raise ValueError(
-            "Choose whisper-1 or gpt-4o-transcribe-diarize for timed OpenAI output"
-        )
+        raise ValueError("Choose whisper-1 or gpt-4o-transcribe-diarize for timed OpenAI output")
     if provider == "gemini" and "/" in model:
         raise ValueError("Enter the native Gemini model ID")
     if route and not re.fullmatch(r"[a-z0-9][a-z0-9_/-]{0,80}", route):
@@ -71,8 +69,7 @@ def request(client, clip, key, meta):
     provider, model = meta["stt_provider"], meta["stt_model"]
     if provider == "gemini":
         properties = {
-            k: {"type": "STRING" if k == "text" else "NUMBER"}
-            for k in ("start", "end", "text")
+            k: {"type": "STRING" if k == "text" else "NUMBER"} for k in ("start", "end", "text")
         }
         response = client.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -84,9 +81,7 @@ def request(client, clip, key, meta):
                             {
                                 "inlineData": {
                                     "mimeType": "audio/mpeg",
-                                    "data": base64.b64encode(
-                                        clip.read_bytes()
-                                    ).decode(),
+                                    "data": base64.b64encode(clip.read_bytes()).decode(),
                                 }
                             },
                             {
@@ -117,9 +112,7 @@ def request(client, clip, key, meta):
     if provider == "openai" and model.endswith("-diarize"):
         data.update(response_format="diarized_json", chunking_strategy="auto")
     if meta["stt_route"]:
-        data["provider"] = json.dumps(
-            {"only": [meta["stt_route"]], "allow_fallbacks": False}
-        )
+        data["provider"] = json.dumps({"only": [meta["stt_route"]], "allow_fallbacks": False})
     if provider == "openrouter":
         data["timestamp_granularities[]"] = ["word", "segment"]
     with clip.open("rb") as audio:
@@ -178,6 +171,33 @@ def normalize(result, duration):
     return segments
 
 
+def _gap_phrases(result, offset: float, bounds: tuple[float, float], duration: float):
+    """Only include individually timed words wholly inside the missing interval."""
+    lo, hi = bounds
+    words = [
+        word
+        for word in result.get("words") or []
+        if lo <= float(word["start"]) + offset < float(word["end"]) + offset <= hi
+    ]
+    return normalize({"words": words}, duration) if len(words) >= 4 else []
+
+
+def _repair_candidates(segments, audio: MP3):
+    """Probe at most three internal gaps with three seconds of surrounding speech."""
+    cursor = 0.0
+    probes = 0
+    for row in sorted(segments, key=lambda item: item["start"]):
+        lo, hi = cursor, row["start"]
+        cursor = max(cursor, row["end"])
+        if lo and 12 <= hi - lo <= 35:
+            start = max(0, round((lo - 3) / audio.frame_time))
+            stop = min(audio.count, round((hi + 3) / audio.frame_time))
+            yield start, stop, (lo, hi)
+            probes += 1
+            if probes == 3:
+                return
+
+
 def transcribe(path, values, progress=None, *, fingerprint=None):
     meta = identity(values)
     provider = meta["stt_provider"]
@@ -216,20 +236,7 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
             with provider_request(provider + "_stt", meta["stt_model"]):
                 result = request(client, clip, key, meta)
                 if repair:
-                    # Keep only individually timed words from inside the original gap.
-                    offset = start * audio.frame_time - delay
-                    lo, hi = repair
-                    words = [
-                        w
-                        for w in result.get("words") or []
-                        if lo
-                        <= float(w["start"]) + offset
-                        < float(w["end"]) + offset
-                        <= hi
-                    ]
-                    rows = (
-                        normalize({"words": words}, duration) if len(words) >= 4 else []
-                    )
+                    rows = _gap_phrases(result, start * audio.frame_time - delay, repair, duration)
                 else:
                     rows = normalize(result, duration)
             usage = result.get("usage") or {}
@@ -259,41 +266,23 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
                 pending[:0] = [(start, middle + half), (middle - half, stop)]
                 continue
             left = (previous + start) / 2 * audio.frame_time
-            right = (
-                (stop + pending[0][0]) / 2 * audio.frame_time
-                if pending
-                else audio.duration
-            )
+            right = (stop + pending[0][0]) / 2 * audio.frame_time if pending else audio.duration
             offset = start * audio.frame_time - entry["delay"]
-            for row in entry["rows"]:
-                a = max(0, offset + row["start"])
-                b = min(audio.duration, offset + row["end"])
-                if b > left and a < right and b > a:
-                    collected.append(
-                        dict(start=a, end=b, text=row["text"], chunk_index=len(usages))
-                    )
+            collected.extend(
+                _owned_rows(entry["rows"], offset, left, right, audio.duration, len(usages))
+            )
             previous = stop
             usages.append({k: entry[k] for k in ("seconds", "cost")})
             if progress:
                 progress(min(right, audio.duration), audio.duration)
         if meta["stt_model"] == TURBO and meta["stt_route"] == "deepinfra":
-            # Avoid paying for long silences. Probe up to three suspicious
-            # internal discontinuities, with three seconds of surrounding context.
-            ordered = sorted(collected, key=lambda r: r["start"])
-            cursor = 0
-            probes = 0
-            for row in ordered:
-                lo, hi = cursor, row["start"]
-                cursor = max(cursor, row["end"])
-                if not 12 <= hi - lo <= 35 or probes >= 3 or lo == 0 or calls >= 48:
-                    continue
-                probes += 1
-                start = max(0, round((lo - 3) / audio.frame_time))
-                stop = min(audio.count, round((hi + 3) / audio.frame_time))
+            for start, stop, bounds in _repair_candidates(collected, audio):
+                if calls >= 48:
+                    break
                 if progress:
                     progress(audio.duration, audio.duration)
                 try:
-                    entry = fetch(start, stop, repair=(lo, hi))
+                    entry = fetch(start, stop, repair=bounds)
                 except (ShortenWindow, httpx.TimeoutException):
                     continue
                 offset = start * audio.frame_time - entry["delay"]
@@ -306,9 +295,7 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
                             chunk_index=len(usages),
                         )
                     )
-                usages.append(
-                    dict(seconds=entry["seconds"], cost=entry["cost"], gap_repair=True)
-                )
+                usages.append(dict(seconds=entry["seconds"], cost=entry["cost"], gap_repair=True))
     segments = merge_chunk_segments(collected)
     if not segments:
         raise ValueError("Missing transcript")
@@ -318,3 +305,12 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
         duration=audio.duration,
         _execution={**meta, "uploads": usages},
     )
+
+
+def _owned_rows(rows, offset: float, left: float, right: float, duration: float, chunk: int):
+    """Assign overlapping window edges by midpoint without clipping words at the seam."""
+    for row in rows:
+        start = max(0, offset + row["start"])
+        end = min(duration, offset + row["end"])
+        if end > left and start < right and end > start:
+            yield {"start": start, "end": end, "text": row["text"], "chunk_index": chunk}

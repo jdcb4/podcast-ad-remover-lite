@@ -4,6 +4,8 @@
   "description": "Self-hosted podcast RSS with cloud transcription and local frame editing.",
   "private": true,
   "scripts": {
+    "quality": "python scripts/quality.py",
+    "quality:prune": "python scripts/quality.py --prune",
     "test": "npm run verify",
     "build:css": "tailwindcss -i ./app/web/static/css/input.css -o ./app/web/static/css/output.css --minify",
     "watch:css": "tailwindcss -i ./app/web/static/css/input.css -o ./app/web/static/css/output.css --watch",
@@ -30,10 +32,17 @@
   },
   "homepage": "https://github.com/jdcb4/podcast-ad-remover-lite#readme",
   "devDependencies": {
+    "@types/jsdom": "30.0.0",
+    "@types/node": "24.19.5",
     "autoprefixer": "^10.4.23",
     "jsdom": "^30.0.1",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
     "postcss": "^8.5.6",
-    "tailwindcss": "^3.4.17"
+    "pyright": "1.1.414",
+    "tailwindcss": "^3.4.17",
+    "typescript": "6.0.3"
   },
   "overrides": {
     "postcss-selector-parser": "7.1.6",

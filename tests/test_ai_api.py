@@ -1,7 +1,15 @@
+from pathlib import Path
+
+import pytest
+
+from app.core.models import SubscriptionCreate
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import ApiRateLimitRepository, ApiTokenRepository, SubscriptionRepository
-from app.core.models import SubscriptionCreate
-from tests.conftest import auth_header, enable_ai_api, make_client  # noqa: F401 (re-used by this file's tests)
+from tests.conftest import (  # noqa: F401 (re-used by this file's tests)
+    auth_header,
+    enable_ai_api,
+    make_client,
+)
 
 
 def create_user(username: str, *, is_admin: bool = False) -> int:
@@ -23,13 +31,15 @@ def create_subscription(feed_url: str, title: str, slug: str, *, owner_user_id: 
     )
 
 
-def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir):
+def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir: Path):
     init_db()
 
     with get_db_connection() as conn:
         tables = {
             row["name"]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
         }
         migrations = {
             row["version"]
@@ -54,7 +64,7 @@ def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir):
     assert settings["ai_api_unauth_requests_per_minute"] == 10
 
 
-def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data_dir):
+def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data_dir: Path):
     init_db()
     repo = ApiTokenRepository()
 
@@ -84,7 +94,7 @@ def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data
     assert repo.validate(token) is None
 
 
-def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir):
+def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir: Path):
     init_db()
     client = make_client()
 
@@ -94,7 +104,7 @@ def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir):
     assert response.json()["detail"] == "API not enabled"
 
 
-def test_ai_api_requires_valid_token_and_scope(isolated_data_dir):
+def test_ai_api_requires_valid_token_and_scope(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     token = ApiTokenRepository().create("Reader", scopes=["read"])
@@ -112,14 +122,16 @@ def test_ai_api_requires_valid_token_and_scope(isolated_data_dir):
     assert denied.status_code == 403
 
 
-def test_ai_api_rate_limits_authenticated_tokens(isolated_data_dir, monkeypatch):
+def test_ai_api_rate_limits_authenticated_tokens(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     enable_ai_api(per_minute=1, per_day=100)
     token = ApiTokenRepository().create("Limited", scopes=["read"])
     client = make_client()
 
     # Both calls must be in one fixed window even when the real clock crosses a minute.
-    monkeypatch.setattr("app.infra.repository.time.time", lambda: 1000.0)
+    monkeypatch.setattr("app.infra.tokens.time.time", lambda: 1000.0)
 
     first = client.get("/api/v1/subscriptions", headers=auth_header(token))
     second = client.get("/api/v1/subscriptions", headers=auth_header(token))
@@ -129,18 +141,20 @@ def test_ai_api_rate_limits_authenticated_tokens(isolated_data_dir, monkeypatch)
     assert second.headers["retry-after"]
 
 
-def test_ai_api_rate_limiter_recovers_after_window_changes(isolated_data_dir, monkeypatch):
+def test_ai_api_rate_limiter_recovers_after_window_changes(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     repo = ApiRateLimitRepository()
     times = iter([1000, 1001, 1061])
-    monkeypatch.setattr("app.infra.repository.time.time", lambda: next(times))
+    monkeypatch.setattr("app.infra.tokens.time.time", lambda: next(times))
 
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is True
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is False
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is True
 
 
-def test_ai_api_openapi_schema_includes_v1_paths(isolated_data_dir):
+def test_ai_api_openapi_schema_includes_v1_paths(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     client = make_client()
@@ -155,8 +169,8 @@ def test_ai_api_openapi_schema_includes_v1_paths(isolated_data_dir):
 
 
 def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_duplicate(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     init_db()
     enable_ai_api()
@@ -173,7 +187,14 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
 
     monkeypatch.setattr(
         "app.api.v1.router.FeedManager.parse_feed",
-        staticmethod(lambda url: ("NASA Podcast", "nasa-podcast", "https://example.com/art.jpg", "Space notes")),
+        staticmethod(
+            lambda url: (
+                "NASA Podcast",
+                "nasa-podcast",
+                "https://example.com/art.jpg",
+                "Space notes",
+            )
+        ),
     )
     monkeypatch.setattr("app.api.v1.router._processor", lambda: FakeProcessor())
     monkeypatch.setattr("app.api.v1.router.send_notification_async", fake_send_notification_async)
@@ -193,7 +214,10 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
     assert created.json()["slug"] == "nasa-podcast"
     assert created.json()["is_active"] is True
     with get_db_connection() as conn:
-        row = conn.execute("SELECT retention_limit,inherit_retention FROM subscriptions WHERE id=?", (created.json()["id"],)).fetchone()
+        row = conn.execute(
+            "SELECT retention_limit,inherit_retention FROM subscriptions WHERE id=?",
+            (created.json()["id"],),
+        ).fetchone()
     assert tuple(row) == (0, 0)
     assert checked == [{"subscription_id": created.json()["id"], "limit": 0}]
 
@@ -203,7 +227,7 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
     assert [sub["feed_url"] for sub in listed.json()] == [payload["feed_url"]]
 
 
-def test_create_subscription_rejects_invalid_url(isolated_data_dir):
+def test_create_subscription_rejects_invalid_url(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     token = ApiTokenRepository().create("Writer", scopes=["write"])
@@ -219,7 +243,7 @@ def test_create_subscription_rejects_invalid_url(isolated_data_dir):
     assert response.json()["detail"] == "Only HTTP and HTTPS URLs are supported"
 
 
-def test_linked_user_token_reads_entire_library(isolated_data_dir):
+def test_linked_user_token_reads_entire_library(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     first_user_id = create_user("first")
@@ -249,7 +273,7 @@ def test_linked_user_token_reads_entire_library(isolated_data_dir):
     assert other.status_code == 200
 
 
-def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir):
+def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     first_user_id = create_user("first")
@@ -286,7 +310,9 @@ def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir)
     assert other.json()["detail"] == "Only admins and the podcast owner can change podcast settings"
 
 
-def test_linked_user_token_can_process_owned_subscription_only(isolated_data_dir, monkeypatch):
+def test_linked_user_token_can_process_owned_subscription_only(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     enable_ai_api()
     checked = []
@@ -311,7 +337,9 @@ def test_linked_user_token_can_process_owned_subscription_only(isolated_data_dir
         "second-show",
         owner_user_id=second_user_id,
     )
-    token = ApiTokenRepository().create("First processor", scopes=["process"], user_id=first_user_id)
+    token = ApiTokenRepository().create(
+        "First processor", scopes=["process"], user_id=first_user_id
+    )
     client = make_client()
 
     owned = client.post(f"/api/v1/subscriptions/{first_sub.id}/check", headers=auth_header(token))
@@ -324,15 +352,21 @@ def test_linked_user_token_can_process_owned_subscription_only(isolated_data_dir
     assert other.json()["detail"] == "Only admins and the podcast owner can manage this podcast"
 
 
-def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir):
+def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     admin_user_id = create_user("site-admin", is_admin=True)
     first_user_id = create_user("first")
     second_user_id = create_user("second")
-    create_subscription("https://example.com/first.xml", "First Show", "first-show", owner_user_id=first_user_id)
-    create_subscription("https://example.com/second.xml", "Second Show", "second-show", owner_user_id=second_user_id)
-    token = ApiTokenRepository().create("Admin assistant", scopes=["read", "admin"], user_id=admin_user_id)
+    create_subscription(
+        "https://example.com/first.xml", "First Show", "first-show", owner_user_id=first_user_id
+    )
+    create_subscription(
+        "https://example.com/second.xml", "Second Show", "second-show", owner_user_id=second_user_id
+    )
+    token = ApiTokenRepository().create(
+        "Admin assistant", scopes=["read", "admin"], user_id=admin_user_id
+    )
     client = make_client()
 
     listed = client.get("/api/v1/subscriptions", headers=auth_header(token))
@@ -343,7 +377,7 @@ def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir):
     assert status_response.status_code == 200
 
 
-def test_non_admin_linked_token_with_admin_scope_is_denied_system_status(isolated_data_dir):
+def test_non_admin_linked_token_with_admin_scope_is_denied_system_status(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     user_id = create_user("regular")

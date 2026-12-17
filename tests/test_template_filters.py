@@ -1,14 +1,14 @@
 import re
 from pathlib import Path
 
-from app.web.template_filters import simple_markdown
+from app.web.template_filters import clean_description, simple_markdown
 
 
 def test_router_registers_standalone_template_filters():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    from app.web.views import templates
 
-    assert "templates.env.filters['simple_markdown'] = safe_simple_markdown" in router_source
-    assert "templates.env.filters['clean_description'] = safe_clean_description" in router_source
+    assert templates.env.filters["simple_markdown"] is simple_markdown
+    assert templates.env.filters["clean_description"] is clean_description
 
 
 def test_simple_markdown_escapes_html_before_safe_rendering():
@@ -42,11 +42,15 @@ def test_podcast_search_template_escapes_dynamic_result_fields():
 
 def test_admin_ai_template_escapes_dynamic_model_names():
     from app.web.router import templates
-    template=templates.env.from_string('{% for model in models %}<option value="{{ model }}">{% endfor %}')
-    result=template.render(models=['"><script>alert(1)</script>'])
-    assert '<script>' not in result and '&lt;script&gt;' in result
-    assert 'shuttleManager' not in Path('app/web/templates/admin/ai.html').read_text(encoding='utf-8')
 
+    template = templates.env.from_string(
+        '{% for model in models %}<option value="{{ model }}">{% endfor %}'
+    )
+    result = template.render(models=['"><script>alert(1)</script>'])
+    assert "<script>" not in result and "&lt;script&gt;" in result
+    assert "shuttleManager" not in Path("app/web/templates/admin/ai.html").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_admin_logs_template_escapes_lines_before_highlighting():
@@ -59,16 +63,14 @@ def test_admin_logs_template_escapes_lines_before_highlighting():
 
 
 def test_admin_prompts_alerts_use_text_content():
-    source=Path('app/web/static/js/v2.js').read_text(encoding='utf-8')
-    assert 'status.textContent = error.message' in source
-    assert 'innerHTML' not in source
-
+    source = Path("app/web/static/js/v2.js").read_text(encoding="utf-8")
+    assert "status.textContent = error.message" in source
+    assert "innerHTML" not in source
 
 
 def test_templates_use_app_notifications_instead_of_browser_popups():
     template_sources = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in Path("app/web/templates").rglob("*.html")
+        path.read_text(encoding="utf-8") for path in Path("app/web/templates").rglob("*.html")
     )
 
     assert "function (message, options = {})" in template_sources
@@ -168,10 +170,10 @@ def test_utc_isoformat_returns_plain_attribute_string():
 
 
 def test_router_registers_local_time_filters():
-    router_source = Path("app/web/router.py").read_text(encoding="utf-8")
+    from app.web.views import templates
 
-    assert "templates.env.filters['local_time'] = local_time" in router_source
-    assert "templates.env.filters['utc_isoformat'] = utc_isoformat" in router_source
+    assert templates.env.filters["local_time"] is local_time
+    assert templates.env.filters["utc_isoformat"] is utc_isoformat
 
 
 import jinja2
@@ -179,23 +181,23 @@ import jinja2
 
 def _autoescaping_env():
     env = jinja2.Environment(autoescape=True)
-    env.filters['local_time'] = local_time
-    env.filters['utc_isoformat'] = utc_isoformat
+    env.filters["local_time"] = local_time
+    env.filters["utc_isoformat"] = utc_isoformat
     return env
 
 
 def test_local_time_renders_a_literal_time_element_through_jinja():
-    rendered = _autoescaping_env().from_string("{{ v|local_time }}").render(
-        v="2026-08-27 17:47:12"
-    )
+    rendered = _autoescaping_env().from_string("{{ v|local_time }}").render(v="2026-08-27 17:47:12")
 
     assert rendered.startswith("<time ")
     assert "&lt;time" not in rendered
 
 
 def test_local_time_hostile_fmt_cannot_break_out_of_data_lt_attribute():
-    rendered = _autoescaping_env().from_string("{{ v|local_time(f) }}").render(
-        v="2026-08-27 17:47:12", f='"><script>x</script>'
+    rendered = (
+        _autoescaping_env()
+        .from_string("{{ v|local_time(f) }}")
+        .render(v="2026-08-27 17:47:12", f='"><script>x</script>')
     )
 
     assert "<script>" not in rendered
@@ -203,17 +205,15 @@ def test_local_time_hostile_fmt_cannot_break_out_of_data_lt_attribute():
 
 
 def test_local_time_unparseable_hostile_value_is_escaped_through_jinja():
-    rendered = _autoescaping_env().from_string("{{ v|local_time }}").render(
-        v="<script>x</script>"
-    )
+    rendered = _autoescaping_env().from_string("{{ v|local_time }}").render(v="<script>x</script>")
 
     assert "<script>" not in rendered
     assert rendered == "&lt;script&gt;x&lt;/script&gt;"
 
 
 def test_local_time_safe_filter_does_not_reopen_the_footgun():
-    rendered = _autoescaping_env().from_string("{{ v|local_time|safe }}").render(
-        v="<script>x</script>"
+    rendered = (
+        _autoescaping_env().from_string("{{ v|local_time|safe }}").render(v="<script>x</script>")
     )
 
     assert "<script>" not in rendered
@@ -221,8 +221,8 @@ def test_local_time_safe_filter_does_not_reopen_the_footgun():
 
 
 def test_local_time_safe_filter_is_a_no_op_on_the_success_path():
-    rendered = _autoescaping_env().from_string("{{ v|local_time|safe }}").render(
-        v="2026-08-27 17:47:12"
+    rendered = (
+        _autoescaping_env().from_string("{{ v|local_time|safe }}").render(v="2026-08-27 17:47:12")
     )
 
     assert rendered == (
@@ -256,8 +256,7 @@ def test_no_template_pipes_local_time_into_an_html_attribute():
     for path in sorted(Path("app/web/templates").rglob("*.html")):
         source = path.read_text(encoding="utf-8")
         offenders += [
-            f"{path}: {match.group(0)!r}"
-            for match in _LOCAL_TIME_IN_ATTRIBUTE.finditer(source)
+            f"{path}: {match.group(0)!r}" for match in _LOCAL_TIME_IN_ATTRIBUTE.finditer(source)
         ]
 
     assert offenders == [], (

@@ -7,7 +7,7 @@ from app.core.processor import Processor
 
 
 @pytest.mark.parametrize("suffix", ["", ".", "show", "show/..", "show/."])
-def test_episode_cleanup_rejects_storage_and_subscription_roots(isolated_data_dir, suffix):
+def test_episode_cleanup_rejects_storage_and_subscription_roots(isolated_data_dir: Path, suffix):
     root = Path(settings.PODCASTS_DIR)
     sibling = root / "show" / "keep" / "processed.mp3"
     sibling.parent.mkdir(parents=True)
@@ -16,7 +16,7 @@ def test_episode_cleanup_rejects_storage_and_subscription_roots(isolated_data_di
     assert sibling.read_bytes() == b"published"
 
 
-def test_subscription_cleanup_rejects_nested_paths(isolated_data_dir):
+def test_subscription_cleanup_rejects_nested_paths(isolated_data_dir: Path):
     path = Path(settings.PODCASTS_DIR) / "show" / "episode"
     path.mkdir(parents=True)
     assert not Processor()._remove_subscription_directory("show/episode")

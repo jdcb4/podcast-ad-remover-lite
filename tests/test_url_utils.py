@@ -24,7 +24,7 @@ def test_audio_content_type_rejects_html():
     assert is_audio_content_type("text/html") is False
 
 
-def test_redirect_target_rejects_private_final_url_when_hardened(monkeypatch):
+def test_redirect_target_rejects_private_final_url_when_hardened(monkeypatch: pytest.MonkeyPatch):
     def fake_getaddrinfo(*args, **kwargs):
         return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 80))]
 
@@ -38,7 +38,7 @@ def test_redirect_target_rejects_private_final_url_when_hardened(monkeypatch):
         )
 
 
-def test_redirect_target_allows_public_final_url_when_hardened(monkeypatch):
+def test_redirect_target_allows_public_final_url_when_hardened(monkeypatch: pytest.MonkeyPatch):
     def fake_getaddrinfo(*args, **kwargs):
         return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 443))]
 

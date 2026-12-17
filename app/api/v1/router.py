@@ -1,7 +1,6 @@
-from app.core.artifacts import artifact_path as _artifact_path
+import asyncio
 import json
 import os
-import asyncio
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, status
@@ -23,14 +22,15 @@ from app.api.v1.schemas import (
     SubscriptionSettingsUpdate,
     TranscriptResponse,
 )
+from app.core.artifacts import artifact_path as _artifact_path
 from app.core.config import settings
 from app.core.feed import FeedManager
 from app.core.models import Subscription, SubscriptionCreate
 from app.core.notifications import EVENT_NEW_PODCAST, send_notification_async
 from app.core.processor import Processor
+from app.core.queue_status import get_queue_payload
 from app.core.search import PodcastSearcher
 from app.core.sources import resolve_source
-from app.core.queue_status import get_queue_payload
 from app.core.system_status import get_operation_status
 from app.core.url_utils import validate_http_url
 from app.infra.database import get_db_connection
@@ -51,7 +51,9 @@ def _token_has_global_access(principal: ApiPrincipal) -> bool:
 
 def _require_admin_user(principal: ApiPrincipal) -> None:
     if principal.user_id is not None and not principal.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API token is not linked to an admin user")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="API token is not linked to an admin user"
+        )
 
 
 def _can_manage_subscription(principal: ApiPrincipal, sub: Subscription) -> bool:
@@ -120,9 +122,15 @@ async def api_capabilities(api_settings: dict = Depends(ensure_ai_api_enabled)):
     return {
         "scopes": ["read", "write", "process", "admin"],
         "rate_limits": {
-            "default_requests_per_minute": int(api_settings.get("ai_api_default_requests_per_minute") or 60),
-            "default_requests_per_day": int(api_settings.get("ai_api_default_requests_per_day") or 1000),
-            "unauth_requests_per_minute": int(api_settings.get("ai_api_unauth_requests_per_minute") or 10),
+            "default_requests_per_minute": int(
+                api_settings.get("ai_api_default_requests_per_minute") or 60
+            ),
+            "default_requests_per_day": int(
+                api_settings.get("ai_api_default_requests_per_day") or 1000
+            ),
+            "unauth_requests_per_minute": int(
+                api_settings.get("ai_api_unauth_requests_per_minute") or 10
+            ),
         },
     }
 
@@ -140,30 +148,40 @@ async def api_openapi(_api_settings: dict = Depends(ensure_ai_api_enabled)):
     # HTTP bearer scopes are application permissions, not OAuth scopes. Expose the
     # same dependency metadata the runtime enforces, rather than a second route map.
     for route in router.routes:
-        if not hasattr(route, 'dependant'):
+        if not hasattr(route, "dependant"):
             continue
-        scopes = sorted({scope for dep in route.dependant.dependencies
-                         for scope in getattr(dep.call, 'required_scopes', [])})
+        scopes = sorted(
+            {
+                scope
+                for dep in route.dependant.dependencies
+                for scope in getattr(dep.call, "required_scopes", [])
+            }
+        )
         for method in route.methods:
-            operation = schema['paths']['/api/v1' + route.path][method.lower()]
-            operation['x-required-scopes'] = scopes
+            operation = schema["paths"]["/api/v1" + route.path][method.lower()]
+            operation["x-required-scopes"] = scopes
             if scopes:
-                operation['description'] = (operation.get('description', '') +
-                    '\n\nRequired bearer-token scopes: ' + ', '.join(scopes) +
-                    '. Changing existing podcast settings or processing episodes also requires podcast ownership or an admin-linked token (legacy unlinked tokens retain global access). '
-                    'Scopes are independent; admin does not imply read, write or process.').strip()
+                operation["description"] = (
+                    operation.get("description", "")
+                    + "\n\nRequired bearer-token scopes: "
+                    + ", ".join(scopes)
+                    + ". Changing existing podcast settings or processing episodes also requires podcast ownership or an admin-linked token (legacy unlinked tokens retain global access). "
+                    "Scopes are independent; admin does not imply read, write or process."
+                ).strip()
                 for code, description in {
-                    '400': 'Invalid input or unavailable source.',
-                    '401': 'Missing, invalid or revoked bearer token.',
-                    '403': 'Insufficient scope, ownership or admin access.',
-                    '404': 'API disabled or resource/artifact not found.',
-                    '429': 'Rate limit exceeded; wait for Retry-After seconds.',
+                    "400": "Invalid input or unavailable source.",
+                    "401": "Missing, invalid or revoked bearer token.",
+                    "403": "Insufficient scope, ownership or admin access.",
+                    "404": "API disabled or resource/artifact not found.",
+                    "429": "Rate limit exceeded; wait for Retry-After seconds.",
                 }.items():
-                    operation['responses'].setdefault(code, {'description': description})
-                operation['responses']['429']['headers'] = {'Retry-After': {
-                    'description': 'Seconds until another attempt is allowed.',
-                    'schema': {'type': 'integer'},
-                }}
+                    operation["responses"].setdefault(code, {"description": description})
+                operation["responses"]["429"]["headers"] = {
+                    "Retry-After": {
+                        "description": "Seconds until another attempt is allowed.",
+                        "schema": {"type": "integer"},
+                    }
+                }
     return schema
 
 
@@ -184,25 +202,32 @@ async def list_subscriptions(_principal: ApiPrincipal = Depends(require_scopes([
 
 
 @router.post("/subscriptions/import", response_model=PodcastImportResponse)
-async def import_subscriptions(payload: PodcastImportRequest, principal: ApiPrincipal = Depends(require_scopes(["write"]))):
+async def import_subscriptions(
+    payload: PodcastImportRequest, principal: ApiPrincipal = Depends(require_scopes(["write"]))
+):
     """Preview or import OPML/feed lists. Reuses library entries; never overwrites their settings or owners."""
-    from app.core.podcast_import import preview_import, import_feed
+    from app.core.podcast_import import import_feed, preview_import
+
     try:
         items = await asyncio.to_thread(preview_import, payload.content, principal.user_id)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not payload.dry_run:
         for index, item in enumerate(items):
-            if item['status'] in {'ready', 'join'}:
+            if item["status"] in {"ready", "join"}:
                 try:
-                    items[index] = await asyncio.to_thread(import_feed, item['url'], principal.user_id)
+                    items[index] = await asyncio.to_thread(
+                        import_feed, item["url"], principal.user_id
+                    )
                 except (ValueError, UnicodeError) as exc:
-                    items[index] = {**item, 'status': 'error', 'detail': str(exc)}
-    return {'dry_run': payload.dry_run, 'items': items}
+                    items[index] = {**item, "status": "error", "detail": str(exc)}
+    return {"dry_run": payload.dry_run, "items": items}
 
 
 @router.get("/subscriptions/{subscription_id}", response_model=Subscription)
-async def get_subscription(subscription_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))):
+async def get_subscription(
+    subscription_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))
+):
     return _subscription_or_404(subscription_id)
 
 
@@ -217,7 +242,12 @@ async def list_subscription_episodes(
     _subscription_or_404(subscription_id)
     safe_limit = max(1, min(limit, 100))
     safe_offset = max(0, offset)
-    episodes = [dict(row) for row in ep_repo.get_by_subscription_paginated(subscription_id, safe_limit, safe_offset, search)]
+    episodes = [
+        dict(row)
+        for row in ep_repo.get_by_subscription_paginated(
+            subscription_id, safe_limit, safe_offset, search
+        )
+    ]
     total = ep_repo.count_by_subscription(subscription_id, search)
     return {
         "episodes": episodes,
@@ -230,12 +260,16 @@ async def list_subscription_episodes(
 
 
 @router.get("/episodes/{episode_id}")
-async def get_episode(episode_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))):
+async def get_episode(
+    episode_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))
+):
     return _get_episode_row(episode_id)
 
 
 @router.get("/episodes/{episode_id}/transcript", response_model=TranscriptResponse)
-async def get_episode_transcript(episode_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))):
+async def get_episode_transcript(
+    episode_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))
+):
     row = _get_episode_row(episode_id)
     path = _artifact_path(row, "transcript_path", "transcript.json")
     if not path:
@@ -247,26 +281,38 @@ async def get_episode_transcript(episode_id: int, _principal: ApiPrincipal = Dep
 
 
 @router.get("/episodes/{episode_id}/report", response_model=ReportResponse)
-async def get_episode_report(episode_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))):
+async def get_episode_report(
+    episode_id: int, _principal: ApiPrincipal = Depends(require_scopes(["read"]))
+):
     row = _get_episode_row(episode_id)
-    report_path = _artifact_path(row, "report_path", "report.json") or _artifact_path(row, "ad_report_path", "report.json")
+    report_path = _artifact_path(row, "report_path", "report.json") or _artifact_path(
+        row, "ad_report_path", "report.json"
+    )
     if not report_path:
         episode_slug = f"{row['guid']}".replace("/", "_").replace(" ", "_")
-        html_path = os.path.join(settings.get_episode_dir(row["subscription_slug"], episode_slug), "report.html")
+        html_path = os.path.join(
+            settings.get_episode_dir(row["subscription_slug"], episode_slug), "report.html"
+        )
         report_path = html_path if os.path.exists(html_path) else None
     if not report_path:
         raise HTTPException(status_code=404, detail="Report not found")
 
     if report_path.endswith(".json"):
         with open(report_path, "r", encoding="utf-8") as handle:
-            return {"episode_id": episode_id, "content_type": "application/json", "report": json.load(handle)}
+            return {
+                "episode_id": episode_id,
+                "content_type": "application/json",
+                "report": json.load(handle),
+            }
 
     with open(report_path, "r", encoding="utf-8") as handle:
         return {"episode_id": episode_id, "content_type": "text/html", "report": handle.read()}
 
 
 @router.post("/search")
-async def search_podcasts(request_body: SearchRequest, _principal: ApiPrincipal = Depends(require_scopes(["read"]))):
+async def search_podcasts(
+    request_body: SearchRequest, _principal: ApiPrincipal = Depends(require_scopes(["read"]))
+):
     try:
         return await PodcastSearcher.search(request_body.query)
     except ValueError as exc:
@@ -280,10 +326,9 @@ async def create_subscription(
 ):
     try:
         source = await asyncio.to_thread(resolve_source, request_body.feed_url)
-        existing = (
-            sub_repo.get_by_source_identity(source.source_type, source.external_id)
-            or sub_repo.get_by_url(source.canonical_url)
-        )
+        existing = sub_repo.get_by_source_identity(
+            source.source_type, source.external_id
+        ) or sub_repo.get_by_url(source.canonical_url)
         if existing:
             if principal.user_id:
                 sub_repo.add_to_user_library(principal.user_id, existing.id)
@@ -328,13 +373,25 @@ async def update_subscription_settings(
     )
     updates = request_body.model_dump(exclude_unset=True)
     # New optional fields treat null like omission, including inheritance effects.
-    for field in ('processing_workflow', 'inherit_processing_workflow', 'remove_editorial_non_speech',
-                  'remove_non_editorial_non_speech', 'minimum_retained_seconds'):
+    for field in (
+        "processing_workflow",
+        "inherit_processing_workflow",
+        "remove_editorial_non_speech",
+        "remove_non_editorial_non_speech",
+        "minimum_retained_seconds",
+    ):
         if updates.get(field) is None:
             updates.pop(field, None)
     stored = sub.setting_overrides
-    content_fields = {"remove_ads", "remove_promos", "remove_intros", "remove_outros",
-                      "remove_editorial_non_speech", "remove_non_editorial_non_speech", "minimum_retained_seconds"}
+    content_fields = {
+        "remove_ads",
+        "remove_promos",
+        "remove_intros",
+        "remove_outros",
+        "remove_editorial_non_speech",
+        "remove_non_editorial_non_speech",
+        "minimum_retained_seconds",
+    }
     retention_fields = {"retention_days", "manual_retention_days", "retention_limit"}
     feature_fields = {
         "append_summary",
@@ -360,18 +417,22 @@ async def update_subscription_settings(
 
     sub_repo.update_settings(
         subscription_id,
-        updates.get("remove_ads", stored.get("remove_ads")),
-        updates.get("remove_promos", stored.get("remove_promos")),
-        updates.get("remove_intros", stored.get("remove_intros")),
-        updates.get("remove_outros", stored.get("remove_outros")),
-        updates.get("custom_instructions", stored.get("custom_instructions")),
-        updates.get("append_summary", stored.get("append_summary")),
-        updates.get("append_title_intro", stored.get("append_title_intro")),
-        updates.get("ai_rewrite_description", stored.get("ai_rewrite_description")),
-        updates.get("ai_audio_summary", stored.get("ai_audio_summary")),
-        updates.get("retention_days", stored.get("retention_days") or 30),
-        updates.get("manual_retention_days", stored.get("manual_retention_days") or 14),
-        (
+        remove_ads=updates.get("remove_ads", stored.get("remove_ads")),
+        remove_promos=updates.get("remove_promos", stored.get("remove_promos")),
+        remove_intros=updates.get("remove_intros", stored.get("remove_intros")),
+        remove_outros=updates.get("remove_outros", stored.get("remove_outros")),
+        custom_instructions=updates.get("custom_instructions", stored.get("custom_instructions")),
+        append_summary=updates.get("append_summary", stored.get("append_summary")),
+        append_title_intro=updates.get("append_title_intro", stored.get("append_title_intro")),
+        ai_rewrite_description=updates.get(
+            "ai_rewrite_description", stored.get("ai_rewrite_description")
+        ),
+        ai_audio_summary=updates.get("ai_audio_summary", stored.get("ai_audio_summary")),
+        retention_days=updates.get("retention_days", stored.get("retention_days") or 30),
+        manual_retention_days=updates.get(
+            "manual_retention_days", stored.get("manual_retention_days") or 14
+        ),
+        retention_limit=(
             updates["retention_limit"]
             if "retention_limit" in updates
             else stored.get("retention_limit")
@@ -384,8 +445,9 @@ async def update_subscription_settings(
         inherit_custom_instructions=inherit_custom_instructions,
         watermark_artwork=updates.get("watermark_artwork", stored.get("watermark_artwork")),
         processing_workflow=updates.get("processing_workflow"),
-        inherit_processing_workflow=updates.get("inherit_processing_workflow",
-                                               False if updates.get("processing_workflow") else None),
+        inherit_processing_workflow=updates.get(
+            "inherit_processing_workflow", False if updates.get("processing_workflow") else None
+        ),
         remove_editorial_non_speech=updates.get("remove_editorial_non_speech"),
         remove_non_editorial_non_speech=updates.get("remove_non_editorial_non_speech"),
         minimum_retained_seconds=updates.get("minimum_retained_seconds"),
@@ -414,7 +476,9 @@ async def check_subscription(
 
 
 @router.post("/episodes/{episode_id}/download", response_model=ActionResponse)
-async def download_episode(episode_id: int, principal: ApiPrincipal = Depends(require_scopes(["process"]))):
+async def download_episode(
+    episode_id: int, principal: ApiPrincipal = Depends(require_scopes(["process"]))
+):
     _episode_manage_or_403(principal, episode_id)
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET is_manual_download = 1 WHERE id = ?", (episode_id,))
@@ -436,23 +500,31 @@ async def reprocess_episode(
 
     proc = _processor()
     await proc.version_episode(episode_id)
-    ep_repo.reset_status(episode_id, processing_flags=json.dumps({"skip_transcription": skip_transcription}))
+    ep_repo.reset_status(
+        episode_id, processing_flags=json.dumps({"skip_transcription": skip_transcription})
+    )
     ep_repo.update_status(episode_id, "pending")
     return {"status": "reprocess_queued", "id": episode_id}
 
 
 @router.post("/episodes/{episode_id}/cancel", response_model=ActionResponse)
-async def cancel_episode(episode_id: int, principal: ApiPrincipal = Depends(require_scopes(["process"]))):
+async def cancel_episode(
+    episode_id: int, principal: ApiPrincipal = Depends(require_scopes(["process"]))
+):
     _episode_manage_or_403(principal, episode_id)
     ep_repo.reset_status(episode_id)
     return {"status": "cancelled", "id": episode_id}
 
 
 @router.post("/episodes/{episode_id}/ignore", response_model=ActionResponse)
-async def ignore_episode(episode_id: int, principal: ApiPrincipal = Depends(require_scopes(["process"]))):
+async def ignore_episode(
+    episode_id: int, principal: ApiPrincipal = Depends(require_scopes(["process"]))
+):
     _episode_manage_or_403(principal, episode_id)
     await _processor().delete_episode(episode_id)
     return {"status": "ignored", "id": episode_id}
 
+
 from app.web.podcast_operations import routes as podcast_operation_routes
+
 podcast_operation_routes(api=True, router=router)

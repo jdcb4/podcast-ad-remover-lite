@@ -11,7 +11,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 try:
     from .docker_build import build_image
 except ImportError:
@@ -78,11 +77,18 @@ def main() -> int:
     if not args.skip_verify:
         run([sys.executable, "scripts/verify.py"], "Pre-build verification")
 
-    version = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
-    build_image(args.platform, tags, [], args.push, labels=[
-        f"org.opencontainers.image.revision={git_output('rev-parse', 'HEAD')}",
-        f"org.opencontainers.image.version={version}", 'io.par.channel=dev',
-    ])
+    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    build_image(
+        args.platform,
+        tags,
+        [],
+        args.push,
+        labels=[
+            f"org.opencontainers.image.revision={git_output('rev-parse', 'HEAD')}",
+            f"org.opencontainers.image.version={version}",
+            "io.par.channel=dev",
+        ],
+    )
     print("\nBuilt tags: " + ", ".join(tags))
     return 0
 

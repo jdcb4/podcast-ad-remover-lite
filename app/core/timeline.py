@@ -1,4 +1,5 @@
 """Versioned timeline classification and deterministic editing, independent of providers."""
+
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +8,6 @@ import math
 import re
 
 from app.core.transcript_segments import combine_segments, overlap_groups
-
 
 WORKFLOWS = {"complete_timeline"}
 OUTPUT_MODES = {"strict"}
@@ -60,26 +60,48 @@ Return only a JSON object with segments and summary. Each segment has first_id, 
 """
 
 SCHEMA = {
-    "type": "object", "additionalProperties": False,
+    "type": "object",
+    "additionalProperties": False,
     "properties": {
-        "segments": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False,
-            "properties": {"first_id": {"type": "integer"}, "last_id": {"type": "integer"},
-                           "label": {"type": "string", "enum": list(DEFINITIONS)}, "reason": {"type": "string"}},
-            "required": ["first_id", "last_id", "label", "reason"]}},
-        "summary": {"type": "string"}},
+        "segments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "first_id": {"type": "integer"},
+                    "last_id": {"type": "integer"},
+                    "label": {"type": "string", "enum": list(DEFINITIONS)},
+                    "reason": {"type": "string"},
+                },
+                "required": ["first_id", "last_id", "label", "reason"],
+            },
+        },
+        "summary": {"type": "string"},
+    },
     "required": ["segments", "summary"],
 }
 SUMMARY_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "properties": {"summary": {"type": "string"}}, "required": ["summary"],
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {"summary": {"type": "string"}},
+    "required": ["summary"],
 }
 MODEL_SETTINGS = (
-    "active_ai_provider", "ai_model_cascade", "openai_model", "anthropic_model",
-    "openrouter_model", "custom_llm_model", "custom_llm_base_url", "timeline_output_mode",
+    "active_ai_provider",
+    "ai_model_cascade",
+    "openai_model",
+    "anthropic_model",
+    "openrouter_model",
+    "custom_llm_model",
+    "custom_llm_base_url",
+    "timeline_output_mode",
 )
 CUT_FIELDS = {
-    "Ad": "remove_ads", "Promo": "remove_promos", "Intro": "remove_intros", "Outro": "remove_outros",
+    "Ad": "remove_ads",
+    "Promo": "remove_promos",
+    "Intro": "remove_intros",
+    "Outro": "remove_outros",
     "NonEditorialNonSpeech": "remove_non_editorial_non_speech",
 }
 
@@ -102,38 +124,53 @@ def definitions(settings: dict) -> dict:
 def build_prompt(settings: dict, custom_instructions: str | None = None) -> str:
     custom = ""
     if custom_instructions:
-        custom = ("\nAdditional podcast classification guidance (apply to category meaning, not cut selection; "
-                  "the fixed rules above still apply):\n" + custom_instructions)
-    return PROMPT.format(definitions="\n".join(f"{k}: {v}" for k, v in definitions(settings).items()),
-                         summary=settings.get("timeline_summary_instructions") or SUMMARY_DEFAULT, custom=custom)
+        custom = (
+            "\nAdditional podcast classification guidance (apply to category meaning, not cut selection; "
+            "the fixed rules above still apply):\n" + custom_instructions
+        )
+    return PROMPT.format(
+        definitions="\n".join(f"{k}: {v}" for k, v in definitions(settings).items()),
+        summary=settings.get("timeline_summary_instructions") or SUMMARY_DEFAULT,
+        custom=custom,
+    )
 
 
 def make_snapshot(subscription: dict, settings: dict) -> dict:
     """Freeze the single supported classification workflow without credentials."""
     workflow = "complete_timeline"
-    options = {field: bool(subscription.get(field, label in {"Ad", "Promo", "NonEditorialNonSpeech"}))
-               for label, field in CUT_FIELDS.items()}
+    options = {
+        field: bool(subscription.get(field, label in {"Ad", "Promo", "NonEditorialNonSpeech"}))
+        for label, field in CUT_FIELDS.items()
+    }
     options["minimum_retained_seconds"] = 10
-    return {"version": 1, "workflow": workflow, "prompt_version": PROMPT_VERSION,
-            "schema_version": SCHEMA_VERSION, "prompt": build_prompt(settings, subscription.get("custom_instructions")),
-            "summary_instructions": settings.get("timeline_summary_instructions") or SUMMARY_DEFAULT,
-            "settings": model_settings(settings), "options": options}
+    return {
+        "version": 1,
+        "workflow": workflow,
+        "prompt_version": PROMPT_VERSION,
+        "schema_version": SCHEMA_VERSION,
+        "prompt": build_prompt(settings, subscription.get("custom_instructions")),
+        "summary_instructions": settings.get("timeline_summary_instructions") or SUMMARY_DEFAULT,
+        "settings": model_settings(settings),
+        "options": options,
+    }
 
 
 def model_settings(settings: dict) -> dict:
     """Resolve model defaults now, without creating a client or copying credentials."""
-    from app.core.ai_services import AdDetector
+    from app.core.model_defaults import MODEL_DEFAULTS
+    from app.core.provider_settings import model_selection
+
     result = {k: settings[k] for k in MODEL_SETTINGS if k in settings}
     provider = result.get("active_ai_provider") or "gemini"
     field, default = {
-        "gemini": ("ai_model_cascade", AdDetector.DEFAULT_GEMINI_MODELS),
+        "gemini": ("ai_model_cascade", MODEL_DEFAULTS["gemini"]),
         "openai": ("openai_model", ["gpt-4o"]),
         "anthropic": ("anthropic_model", ["claude-3-5-sonnet-20241022"]),
-        "openrouter": ("openrouter_model", AdDetector.DEFAULT_OPENROUTER_MODELS),
+        "openrouter": ("openrouter_model", MODEL_DEFAULTS["openrouter"]),
         "custom": ("custom_llm_model", []),
     }[provider]
     result["active_ai_provider"] = provider
-    result[field] = json.dumps(AdDetector._parse_model_setting(result.get(field), default))
+    result[field] = json.dumps(model_selection(result.get(field), default))
     result["timeline_output_mode"] = "strict"
     return result
 
@@ -162,8 +199,21 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
         if start >= duration:
             raise TimelineError("Transcript extends beyond the matching audio")
         if end > duration:
-            notes.append({"source_index": i, "reason": "End clamped to measured audio duration", "original_end": end})
-        segments.append({"start": start, "end": min(end, duration), "text": str(source.get("text") or "").strip(), "source_index": i})
+            notes.append(
+                {
+                    "source_index": i,
+                    "reason": "End clamped to measured audio duration",
+                    "original_end": end,
+                }
+            )
+        segments.append(
+            {
+                "start": start,
+                "end": min(end, duration),
+                "text": str(source.get("text") or "").strip(),
+                "source_index": i,
+            }
+        )
     for previous, current in zip(segments, segments[1:]):
         if current["start"] < previous["start"]:
             raise TimelineError("Transcript items are out of chronological order")
@@ -178,14 +228,25 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
                     # midpoint would erase an item or move it beyond its timing.
                     # Preserve this entire connected span as one item instead.
                     combined = combine_segments(group)
-                    indices = [s['source_index'] for s in group]
-                    combined['source_indices'] = indices
+                    indices = [s["source_index"] for s in group]
+                    combined["source_indices"] = indices
                     normalized.append(combined)
-                    notes.append({'source_indices': indices,
-                                  'reason': 'Overlapping transcript group combined; all text retained without word-level boundaries',
-                                  'start': combined['start'], 'end': combined['end']})
+                    notes.append(
+                        {
+                            "source_indices": indices,
+                            "reason": "Overlapping transcript group combined; all text retained without word-level boundaries",
+                            "start": combined["start"],
+                            "end": combined["end"],
+                        }
+                    )
                     break
-                adjustments.append({"source_index": current["source_index"], "reason": "Overlapping segment seam split at midpoint; text unchanged", "boundary": boundary})
+                adjustments.append(
+                    {
+                        "source_index": current["source_index"],
+                        "reason": "Overlapping segment seam split at midpoint; text unchanged",
+                        "boundary": boundary,
+                    }
+                )
                 previous["end"] = current["start"] = boundary
         else:
             normalized.extend(candidates)
@@ -195,7 +256,13 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
     for segment in segments:
         if segment["start"] > cursor + 1e-7:
             units.append({"kind": "GAP", "start": cursor, "end": segment["start"], "text": ""})
-        units.append({**segment, "start": max(cursor, segment["start"]), "kind": "TRANSCRIBED" if segment["text"] else "GAP"})
+        units.append(
+            {
+                **segment,
+                "start": max(cursor, segment["start"]),
+                "kind": "TRANSCRIBED" if segment["text"] else "GAP",
+            }
+        )
         cursor = segment["end"]
     if cursor < duration:
         units.append({"kind": "GAP", "start": cursor, "end": duration, "text": ""})
@@ -206,43 +273,67 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
 
 def source_message(units: list[dict], duration: float, metadata: dict) -> str:
     from app.core.config import settings
+
     if settings.CLOUD_AUDIO:
-        return json.dumps({
-            **metadata, "duration_seconds": round(duration, 2),
-            "columns": ["id", "start_seconds", "end_seconds", "text (null = GAP)"],
-            "timeline": [[u["id"], round(u["start"], 2), round(u["end"], 2), u["text"] or None]
-                         for u in units],
-        }, ensure_ascii=False, separators=(",", ":"))
-    return json.dumps({**metadata, "duration_seconds": duration,
-                       "gap_evidence": "GAP means no transcript text, not measured silence. Infer purpose from context only.",
-                       "timeline": [{k: (round(v, 6) if isinstance(v, float) else v) for k, v in u.items() if k not in {"source_index", "source_indices"}} for u in units]},
-                      ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(
+            {
+                **metadata,
+                "duration_seconds": round(duration, 2),
+                "columns": ["id", "start_seconds", "end_seconds", "text (null = GAP)"],
+                "timeline": [
+                    [u["id"], round(u["start"], 2), round(u["end"], 2), u["text"] or None]
+                    for u in units
+                ],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    return json.dumps(
+        {
+            **metadata,
+            "duration_seconds": duration,
+            "gap_evidence": "GAP means no transcript text, not measured silence. Infer purpose from context only.",
+            "timeline": [
+                {
+                    k: (round(v, 6) if isinstance(v, float) else v)
+                    for k, v in u.items()
+                    if k not in {"source_index", "source_indices"}
+                }
+                for u in units
+            ],
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
 
 def decode_json(text):
     """Unwrap one valid object, without repairing JSON syntax or guessing fields."""
+
     def pairs(items):
         result = {}
         for key, value in items:
             if key in result:
-                raise ValueError('Duplicate JSON key')
+                raise ValueError("Duplicate JSON key")
             result[key] = value
         return result
+
     def invalid_constant(value):
-        raise ValueError('Non-finite JSON number')
+        raise ValueError("Non-finite JSON number")
+
     decoder = json.JSONDecoder(object_pairs_hook=pairs, parse_constant=invalid_constant)
-    value = text.strip().lstrip('\ufeff').strip()
-    if value.startswith('```'):
-        value = re.sub(r'^```(?:json)?\s*', '', value)
-        value = re.sub(r'\s*```$', '', value)
-    start = value.find('{')
+    value = text.strip().lstrip("\ufeff").strip()
+    if value.startswith("```"):
+        value = re.sub(r"^```(?:json)?\s*", "", value)
+        value = re.sub(r"\s*```$", "", value)
+    start = value.find("{")
     if start < 0:
-        raise ValueError('Expected JSON object')
+        raise ValueError("Expected JSON object")
     payload, end = decoder.raw_decode(value, start)
-    if '{' in value[end:] or '}' in value[end:]:
-        raise ValueError('Ambiguous JSON objects')
+    if "{" in value[end:] or "}" in value[end:]:
+        raise ValueError("Ambiguous JSON objects")
     if not isinstance(payload, dict):
-        raise ValueError('Expected JSON object')
+        raise ValueError("Expected JSON object")
     return payload
 
 
@@ -251,16 +342,32 @@ def parse_response(text: str, units: list[dict]) -> tuple[list[dict], str | None
         payload = decode_json(text)
     except (ValueError, TypeError) as error:
         raise TimelineError("Classification did not contain a complete JSON object") from error
-    if not isinstance(payload, dict) or set(payload) - {"segments", "summary"} or not isinstance(payload.get("segments"), list):
+    if (
+        not isinstance(payload, dict)
+        or set(payload) - {"segments", "summary"}
+        or not isinstance(payload.get("segments"), list)
+    ):
         raise TimelineError("Classification must contain segments and summary")
     cursor, result = 1, []
     for row in payload["segments"]:
         if not isinstance(row, dict) or set(row) != {"first_id", "last_id", "label", "reason"}:
             raise TimelineError("Each range must have exactly first_id, last_id, label and reason")
         first, last = row["first_id"], row["last_id"]
-        if type(first) is not int or type(last) is not int or first != cursor or last < first or last > len(units):
-            raise TimelineError(f"Expected an ordered range starting at ID {cursor}, ending no later than {len(units)}")
-        if not isinstance(row["label"], str) or row["label"] not in DEFINITIONS or not isinstance(row["reason"], str):
+        if (
+            type(first) is not int
+            or type(last) is not int
+            or first != cursor
+            or last < first
+            or last > len(units)
+        ):
+            raise TimelineError(
+                f"Expected an ordered range starting at ID {cursor}, ending no later than {len(units)}"
+            )
+        if (
+            not isinstance(row["label"], str)
+            or row["label"] not in DEFINITIONS
+            or not isinstance(row["reason"], str)
+        ):
             raise TimelineError("Unknown category or invalid reason")
         result.append({**row, "start": units[first - 1]["start"], "end": units[last - 1]["end"]})
         cursor = last + 1
@@ -281,8 +388,17 @@ def valid_summary(value) -> bool:
 
 def cache_key(fingerprint: str, transcript: dict, duration: float, snapshot: dict) -> str:
     # Deliberately exclude cut preferences and the short-island threshold.
-    value = [fingerprint, transcript, duration, snapshot["prompt"], snapshot["prompt_version"],
-             snapshot["schema_version"], SCHEMA, snapshot["settings"], NORMALIZATION_VERSION]
+    value = [
+        fingerprint,
+        transcript,
+        duration,
+        snapshot["prompt"],
+        snapshot["prompt_version"],
+        snapshot["schema_version"],
+        SCHEMA,
+        snapshot["settings"],
+        NORMALIZATION_VERSION,
+    ]
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
@@ -299,9 +415,15 @@ def union(intervals: list[dict]) -> list[dict]:
     return result
 
 
-def apply_preferences(classifications: list[dict], options: dict, external_cuts: list[dict] | None = None) -> dict:
+def apply_preferences(
+    classifications: list[dict], options: dict, external_cuts: list[dict] | None = None
+) -> dict:
     selected = [label for label, field in CUT_FIELDS.items() if options.get(field)]
-    model_cuts = [{**r, "source": "llm", "sources": ["llm"]} for r in classifications if r["label"] in selected]
+    model_cuts = [
+        {**r, "source": "llm", "sources": ["llm"]}
+        for r in classifications
+        if r["label"] in selected
+    ]
     external = external_cuts or []
     base = union(model_cuts + external)
     minimum = threshold(options.get("minimum_retained_seconds", 10))
@@ -309,16 +431,38 @@ def apply_preferences(classifications: list[dict], options: dict, external_cuts:
     for left, right in zip(base, base[1:]):
         gap = right["start"] - left["end"]
         if minimum and 0 < round(gap, 6) < minimum:
-            islands.append({"start": left["end"], "end": right["start"], "label": "ShortIsland",
-                            "source": "short_island", "sources": ["short_island"],
-                            "reason": f"Retained island shorter than {minimum:g}s between two selected removal intervals"})
+            islands.append(
+                {
+                    "start": left["end"],
+                    "end": right["start"],
+                    "label": "ShortIsland",
+                    "source": "short_island",
+                    "sources": ["short_island"],
+                    "reason": f"Retained island shorter than {minimum:g}s between two selected removal intervals",
+                }
+            )
     evidence = model_cuts + external + islands
     final = []
     for r in union(base + islands):
         overlapping = [e for e in evidence if e["start"] < r["end"] and e["end"] > r["start"]]
-        sources = sorted({s for e in overlapping for s in e.get("sources", [e.get("source", "llm")])})
-        final.append({**r, "label": "Removal", "reason": "Selected categories and any short-island cuts",
-                      "sources": sources, "evidence": overlapping})
-    return {"segments": final, "remove_categories": selected, "minimum_retained_seconds": minimum,
-            "category_cuts": model_cuts, "external_cuts": external, "island_cuts": islands,
-            "island_seconds": sum(r["end"] - r["start"] for r in islands)}
+        sources = sorted(
+            {s for e in overlapping for s in e.get("sources", [e.get("source", "llm")])}
+        )
+        final.append(
+            {
+                **r,
+                "label": "Removal",
+                "reason": "Selected categories and any short-island cuts",
+                "sources": sources,
+                "evidence": overlapping,
+            }
+        )
+    return {
+        "segments": final,
+        "remove_categories": selected,
+        "minimum_retained_seconds": minimum,
+        "category_cuts": model_cuts,
+        "external_cuts": external,
+        "island_cuts": islands,
+        "island_seconds": sum(r["end"] - r["start"] for r in islands),
+    }

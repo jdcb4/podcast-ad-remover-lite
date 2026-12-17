@@ -59,22 +59,24 @@ def _create_subscription_with_pending_episodes(count=2):
 
 
 def test_single_episode_worker_cleans_before_acknowledging_cancellation(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
-    subscription_id, _episode_ids, subscription_dir, _feed_path = _create_subscription_with_pending_episodes(1)
+    subscription_id, _episode_ids, subscription_dir, _feed_path = (
+        _create_subscription_with_pending_episodes(1)
+    )
     job_repo = JobRepository()
     episode_repo = EpisodeRepository()
     claim = job_repo.claim_due(1, worker_id="single-episode-worker")[0]
-    episode_id = claim['id']
+    episode_id = claim["id"]
     episode = episode_repo.get_by_id(episode_id)
     episode_dir = subscription_dir / f"episode-{episode_id}" / "attempt-test"
     episode_dir.mkdir(parents=True)
     (episode_dir / "original.mp3.clean.wav").write_bytes(b"worker-owned")
-    published = episode_dir.parent / 'published.mp3'
-    published.write_bytes(b'previous publication')
+    published = episode_dir.parent / "published.mp3"
+    published.write_bytes(b"previous publication")
     processor = Processor()
-    processor.ep_repo = EpisodeRepository(attempt=(claim['job_id'], claim['claim_token']))
+    processor.ep_repo = EpisodeRepository(attempt=(claim["job_id"], claim["claim_token"]))
     processor._attempt_dir = episode_dir
     assert episode_repo.request_deletion(episode_id) is True
     assert processor._check_cancellation(episode) is False
@@ -85,10 +87,12 @@ def test_single_episode_worker_cleans_before_acknowledging_cancellation(
 
 @pytest.mark.asyncio
 async def test_subscription_deletion_cancels_before_cleanup_without_blocking_event_loop(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
-    subscription_id, _episode_ids, subscription_dir, feed_path = _create_subscription_with_pending_episodes()
+    subscription_id, _episode_ids, subscription_dir, feed_path = (
+        _create_subscription_with_pending_episodes()
+    )
     job_repo = JobRepository()
     episode_repo = EpisodeRepository()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
@@ -153,9 +157,12 @@ async def test_subscription_deletion_cancels_before_cleanup_without_blocking_eve
     assert SubscriptionRepository().get_by_id(subscription_id) is None
     assert job_repo.claim_due(10, worker_id="post-delete-worker") == []
     with get_db_connection() as conn:
-        assert conn.execute(
-            "SELECT COUNT(*) FROM episodes WHERE subscription_id = ?", (subscription_id,)
-        ).fetchone()[0] == 0
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM episodes WHERE subscription_id = ?", (subscription_id,)
+            ).fetchone()[0]
+            == 0
+        )
         assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     assert rss.subscription_calls == []
     assert rss.unified_calls == 1
@@ -163,10 +170,12 @@ async def test_subscription_deletion_cancels_before_cleanup_without_blocking_eve
 
 @pytest.mark.asyncio
 async def test_subscription_deletion_timeout_is_bounded_and_processor_retries(
-    isolated_data_dir
+    isolated_data_dir: Path,
 ):
     init_db()
-    subscription_id, _episode_ids, subscription_dir, _feed_path = _create_subscription_with_pending_episodes(1)
+    subscription_id, _episode_ids, subscription_dir, _feed_path = (
+        _create_subscription_with_pending_episodes(1)
+    )
     job_repo = JobRepository()
     claimed = job_repo.claim_due(1, worker_id="stuck-test-worker")
     running_episode_id = claimed[0]["id"]
@@ -192,10 +201,12 @@ async def test_subscription_deletion_timeout_is_bounded_and_processor_retries(
 
 @pytest.mark.asyncio
 async def test_subscription_cleanup_failure_is_retryable_and_repeated_delete_is_idempotent(
-    isolated_data_dir, monkeypatch
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ):
     init_db()
-    subscription_id, _episode_ids, subscription_dir, _feed_path = _create_subscription_with_pending_episodes(1)
+    subscription_id, _episode_ids, subscription_dir, _feed_path = (
+        _create_subscription_with_pending_episodes(1)
+    )
     processor = Processor()
     rss = RecordingRSSGenerator()
     processor.rss_gen = rss
@@ -217,9 +228,9 @@ async def test_subscription_cleanup_failure_is_retryable_and_repeated_delete_is_
     assert "simulated cleanup failure" in failed.deletion_error
     assert subscription_dir.exists()
     with get_db_connection() as conn:
-        assert {
-            row["status"] for row in conn.execute("SELECT status FROM jobs").fetchall()
-        } == {"cancelled"}
+        assert {row["status"] for row in conn.execute("SELECT status FROM jobs").fetchall()} == {
+            "cancelled"
+        }
 
     assert await processor.delete_subscription(subscription_id) == "deleted"
     assert await processor.delete_subscription(subscription_id) == "deleted"

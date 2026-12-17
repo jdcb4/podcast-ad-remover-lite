@@ -11,12 +11,30 @@ def test_subscription_links_encode_tokenized_feed_urls():
     links = build_subscription_links(feed_url)
 
     assert links["direct"] == feed_url
-    assert links["apps"] == "/subscribe/apps?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
-    assert links["apple"] == "/subscribe/apple?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
-    assert links["pocket_casts"] == "/subscribe/pocket_casts?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
-    assert links["overcast"] == "overcast://x-callback-url/add?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
-    assert links["castbox"] == "/subscribe/castbox?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
-    assert links["podcast_addict"] == "/subscribe/podcast_addict?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
+    assert (
+        links["apps"]
+        == "/subscribe/apps?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
+    )
+    assert (
+        links["apple"]
+        == "/subscribe/apple?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
+    )
+    assert (
+        links["pocket_casts"]
+        == "/subscribe/pocket_casts?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
+    )
+    assert (
+        links["overcast"]
+        == "overcast://x-callback-url/add?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
+    )
+    assert (
+        links["castbox"]
+        == "/subscribe/castbox?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
+    )
+    assert (
+        links["podcast_addict"]
+        == "/subscribe/podcast_addict?url=https%3A%2F%2Fexample.com%2Ffeeds%2Fshow.xml%3Ftoken%3Da%2Bb%26name%3Done%20two"
+    )
 
 
 def test_subscription_app_links_offer_two_clear_workflows():

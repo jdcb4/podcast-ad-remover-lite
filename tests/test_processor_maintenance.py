@@ -1,6 +1,6 @@
-from pathlib import Path
-from datetime import datetime, timedelta
 import os
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -14,14 +14,18 @@ from app.infra.repository import SubscriptionRepository
 
 def test_processor_log_cleanup_does_not_rewrite_app_log():
     source = Path("app/core/processor.py").read_text(encoding="utf-8")
-    cleanup_body = source.split("async def cleanup_old_logs", 1)[1].split("async def cleanup_old_episodes", 1)[0]
+    cleanup_body = source.split("async def cleanup_old_logs", 1)[1].split(
+        "async def cleanup_old_episodes", 1
+    )[0]
 
     assert "app.log" not in cleanup_body
     assert "readlines()" not in cleanup_body
     assert "writelines" not in cleanup_body
 
 
-def test_remove_episode_directory_requires_podcast_root(monkeypatch, tmp_path):
+def test_remove_episode_directory_requires_podcast_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
     podcast_root = tmp_path / "podcasts"
     podcast_root.mkdir()
     outside_dir = tmp_path / "outside"
@@ -35,7 +39,9 @@ def test_remove_episode_directory_requires_podcast_root(monkeypatch, tmp_path):
     assert outside_dir.exists()
 
 
-def test_remove_episode_directory_removes_directory_inside_podcast_root(monkeypatch, tmp_path):
+def test_remove_episode_directory_removes_directory_inside_podcast_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
     podcast_root = tmp_path / "podcasts"
     episode_dir = podcast_root / "podcast" / "episode"
     episode_dir.mkdir(parents=True)
@@ -51,7 +57,7 @@ def test_remove_episode_directory_removes_directory_inside_podcast_root(monkeypa
     assert not episode_dir.exists()
 
 
-def test_remove_file_if_exists_removes_regular_file(tmp_path):
+def test_remove_file_if_exists_removes_regular_file(tmp_path: Path):
     path = tmp_path / "original.mp3.part"
     path.write_text("partial", encoding="utf-8")
 
@@ -70,7 +76,9 @@ def test_episode_download_uses_partial_file_before_final_audio():
     assert "os.replace(partial_path, final_path)" in source
 
 
-def test_cleanup_stale_temporary_files_only_removes_old_temp_files(monkeypatch, tmp_path):
+def test_cleanup_stale_temporary_files_only_removes_old_temp_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
     podcast_root = tmp_path / "podcasts"
     episode_dir = podcast_root / "podcast" / "episode"
     episode_dir.mkdir(parents=True)
@@ -97,7 +105,9 @@ def test_cleanup_stale_temporary_files_only_removes_old_temp_files(monkeypatch, 
     assert real_audio.exists()
 
 
-def test_validate_download_response_rejects_oversized_content_length(monkeypatch):
+def test_validate_download_response_rejects_oversized_content_length(
+    monkeypatch: pytest.MonkeyPatch,
+):
     processor = object.__new__(Processor)
     monkeypatch.setattr(settings, "MAX_DOWNLOAD_BYTES", 100)
     monkeypatch.setattr(settings, "MIN_FREE_SPACE_BYTES", 10)
@@ -111,7 +121,9 @@ def test_validate_download_response_rejects_oversized_content_length(monkeypatch
         )
 
 
-def test_validate_download_response_rejects_download_that_would_cross_free_space_floor(monkeypatch):
+def test_validate_download_response_rejects_download_that_would_cross_free_space_floor(
+    monkeypatch: pytest.MonkeyPatch,
+):
     processor = object.__new__(Processor)
     monkeypatch.setattr(settings, "MAX_DOWNLOAD_BYTES", 1000)
     monkeypatch.setattr(settings, "MIN_FREE_SPACE_BYTES", 100)
@@ -125,7 +137,7 @@ def test_validate_download_response_rejects_download_that_would_cross_free_space
         )
 
 
-def test_validate_download_response_rejects_non_audio_content(monkeypatch):
+def test_validate_download_response_rejects_non_audio_content(monkeypatch: pytest.MonkeyPatch):
     processor = object.__new__(Processor)
     monkeypatch.setattr(settings, "MAX_DOWNLOAD_BYTES", 1000)
     monkeypatch.setattr(settings, "MIN_FREE_SPACE_BYTES", 100)
@@ -139,7 +151,7 @@ def test_validate_download_response_rejects_non_audio_content(monkeypatch):
         )
 
 
-def test_validate_download_response_ignores_invalid_content_length(monkeypatch):
+def test_validate_download_response_ignores_invalid_content_length(monkeypatch: pytest.MonkeyPatch):
     processor = object.__new__(Processor)
     monkeypatch.setattr(settings, "MAX_DOWNLOAD_BYTES", 1000)
     monkeypatch.setattr(settings, "MIN_FREE_SPACE_BYTES", 100)
@@ -156,8 +168,8 @@ def test_validate_download_response_ignores_invalid_content_length(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cleanup_uses_current_global_retention_for_inheriting_podcasts(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     init_db()
     repository = SubscriptionRepository()
@@ -205,9 +217,9 @@ async def test_cleanup_uses_current_global_retention_for_inheriting_podcasts(
             """,
             (subscription.id,),
         ).lastrowid
-        oldest_auto_id = conn.execute(
-            "SELECT id FROM episodes WHERE guid = 'auto-3'"
-        ).fetchone()["id"]
+        oldest_auto_id = conn.execute("SELECT id FROM episodes WHERE guid = 'auto-3'").fetchone()[
+            "id"
+        ]
         conn.commit()
 
     deleted = []

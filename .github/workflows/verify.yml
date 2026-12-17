@@ -41,7 +41,7 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Run verification
+      - name: Check quality debt, tests, CSS, audits and isolated image
         # The pinned Python base image is public. Ignore stale runner registry credentials.
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/lite-docker

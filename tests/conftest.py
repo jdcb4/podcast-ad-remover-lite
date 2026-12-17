@@ -2,6 +2,7 @@ import calendar
 import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -19,7 +20,9 @@ def make_client() -> TestClient:
     return TestClient(app)
 
 
-def enable_ai_api(*, per_minute: int = 60, per_day: int = 1000, unauth_per_minute: int = 10) -> None:
+def enable_ai_api(
+    *, per_minute: int = 60, per_day: int = 1000, unauth_per_minute: int = 10
+) -> None:
     with get_db_connection() as conn:
         conn.execute(
             """
@@ -40,7 +43,7 @@ def auth_header(token: str) -> dict[str, str]:
 
 
 @pytest.fixture()
-def isolated_data_dir(tmp_path):
+def isolated_data_dir(tmp_path: Path):
     original_data_dir = settings.DATA_DIR
     settings.DATA_DIR = str(tmp_path)
     os.makedirs(os.path.dirname(settings.DB_PATH), exist_ok=True)
@@ -57,12 +60,9 @@ def assert_local_clock_skewed():
     Without this, a test that relies on a local/UTC divergence passes
     vacuously on a UTC host or if the timezone fixture silently no-ops.
     """
-    skew = abs(
-        (datetime.now() - datetime.now(timezone.utc).replace(tzinfo=None)).total_seconds()
-    )
+    skew = abs((datetime.now() - datetime.now(timezone.utc).replace(tzinfo=None)).total_seconds())
     assert skew > 3600, (
-        f"local clock is only {skew:.0f}s from UTC; "
-        "the non_utc_timezone fixture is not in effect"
+        f"local clock is only {skew:.0f}s from UTC; the non_utc_timezone fixture is not in effect"
     )
 
 
@@ -127,11 +127,14 @@ def dst_timezone():
 
 
 @pytest.fixture
-def local_audio_backend(monkeypatch):
+def local_audio_backend(monkeypatch: pytest.MonkeyPatch):
     """Exercise inherited local adapters and their synthetic Whisper/FFmpeg doubles."""
     import sys
     from types import SimpleNamespace
-    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(
-        get_supported_compute_types=lambda device, index: {"float32", "int8"}
-    ))
+
+    monkeypatch.setitem(
+        sys.modules,
+        "ctranslate2",
+        SimpleNamespace(get_supported_compute_types=lambda device, index: {"float32", "int8"}),
+    )
     monkeypatch.setattr(settings, "CLOUD_AUDIO", False)

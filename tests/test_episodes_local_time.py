@@ -51,7 +51,7 @@ def test_one_server_renderer_feeds_both_the_first_paint_and_pagination():
     hydratable-shape assertions deleted alongside this test come back too.
     """
     assert '{% include "_episode_cards.html" %}' in template_source()
-    assert "_episode_cards.html" in Path("app/web/router.py").read_text(encoding="utf-8")
+    assert "_episode_cards.html" in Path("app/web/episode_views.py").read_text(encoding="utf-8")
     # The old client-side builder is gone; nothing rebuilds a card in JS.
     assert "createEpisodeCardHTML" not in script_source()
 
@@ -83,12 +83,11 @@ def test_hydrator_is_loaded_before_the_page_script_that_calls_it():
     """
     assert 'src="/static/js/local-time.js' in BASE_TEMPLATE.read_text(encoding="utf-8")
     assert "defer" in next(
-        line for line in BASE_TEMPLATE.read_text(encoding="utf-8").splitlines()
+        line
+        for line in BASE_TEMPLATE.read_text(encoding="utf-8").splitlines()
         if "local-time.js" in line
     )
-    assert "defer" in next(
-        line for line in template_source().splitlines() if "episodes.js" in line
-    )
+    assert "defer" in next(line for line in template_source().splitlines() if "episodes.js" in line)
 
     script = script_source()
     # Every reference to the hydrator goes through the optional-chained call.
@@ -106,7 +105,8 @@ def test_undated_episode_renders_the_shared_placeholder():
     from app.web.router import templates
 
     ssr_line = next(
-        line for line in cards_source().splitlines()
+        line
+        for line in cards_source().splitlines()
         if 'class="date-relative">{{ ep.pub_date|local_time' in line
     )
     ssr = templates.env.from_string(ssr_line).render(ep={"pub_date": None}).strip()
@@ -128,11 +128,11 @@ def test_hand_rolled_episode_date_code_is_gone():
         assert "toLocaleDateString" not in source
 
 
-def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_dir):
+def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_dir: Path):
     import asyncio
 
     from app.infra.database import get_db_connection, init_db
-    from app.web.router import get_subscription_episodes_api
+    from app.web.episode_views import get_subscription_episodes_api
 
     init_db()
     with get_db_connection() as conn:
@@ -155,12 +155,12 @@ def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_
     assert payload["episodes"][0]["pub_date"] == "2026-01-01T10:00:00Z"
 
 
-def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir):
+def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir: Path):
     """A NULL pub_date must stay falsy rather than becoming the string 'None'."""
     import asyncio
 
     from app.infra.database import get_db_connection, init_db
-    from app.web.router import get_subscription_episodes_api
+    from app.web.episode_views import get_subscription_episodes_api
 
     init_db()
     with get_db_connection() as conn:
@@ -183,7 +183,7 @@ def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir):
     assert not payload["episodes"][0]["pub_date"]
 
 
-def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir):
+def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir: Path):
     """SELECT * returns four timestamp columns; shipping one normalized and
     three raw is the same "two formats in one row" defect Task 7 removed
     from the queue endpoints.
@@ -191,7 +191,7 @@ def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir):
     import asyncio
 
     from app.infra.database import get_db_connection, init_db
-    from app.web.router import get_subscription_episodes_api
+    from app.web.episode_views import get_subscription_episodes_api
 
     init_db()
     with get_db_connection() as conn:

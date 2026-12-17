@@ -1,8 +1,10 @@
+from pathlib import Path
+
 import pytest
 
 from app.core.config import DEFAULT_SESSION_SECRET_KEY, settings
 from app.infra.database import get_db_connection, init_db
-from app.web import router as web_router
+from app.web import system_settings as web_router
 
 
 def set_auth_flags(*, dashboard: bool = False, feed: bool = False) -> None:
@@ -14,7 +16,9 @@ def set_auth_flags(*, dashboard: bool = False, feed: bool = False) -> None:
         conn.commit()
 
 
-def test_default_session_secret_is_allowed_when_auth_is_off(isolated_data_dir, monkeypatch):
+def test_default_session_secret_is_allowed_when_auth_is_off(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     from app.main import validate_startup_security_settings
 
@@ -32,8 +36,8 @@ def test_default_session_secret_is_allowed_when_auth_is_off(isolated_data_dir, m
     ],
 )
 def test_default_session_secret_fails_closed_when_auth_is_enabled(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     dashboard,
     feed,
 ):
@@ -47,7 +51,9 @@ def test_default_session_secret_fails_closed_when_auth_is_enabled(
         validate_startup_security_settings()
 
 
-def test_custom_session_secret_allows_auth(isolated_data_dir, monkeypatch):
+def test_custom_session_secret_allows_auth(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     from app.main import validate_startup_security_settings
 
@@ -58,7 +64,9 @@ def test_custom_session_secret_allows_auth(isolated_data_dir, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_system_settings_refuse_auth_with_default_session_secret(isolated_data_dir, monkeypatch):
+async def test_system_settings_refuse_auth_with_default_session_secret(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", DEFAULT_SESSION_SECRET_KEY)
 
@@ -71,17 +79,24 @@ async def test_system_settings_refuse_auth_with_default_session_secret(isolated_
     )
 
     assert response.status_code == 303
-    assert "Set+SESSION_SECRET_KEY+before+enabling+dashboard+or+feed+authentication" in response.headers["location"]
+    assert (
+        "Set+SESSION_SECRET_KEY+before+enabling+dashboard+or+feed+authentication"
+        in response.headers["location"]
+    )
 
     with get_db_connection() as conn:
-        row = conn.execute("SELECT auth_enabled, enable_feed_auth FROM app_settings WHERE id = 1").fetchone()
+        row = conn.execute(
+            "SELECT auth_enabled, enable_feed_auth FROM app_settings WHERE id = 1"
+        ).fetchone()
 
     assert row["auth_enabled"] == 0
     assert row["enable_feed_auth"] == 0
 
 
 @pytest.mark.asyncio
-async def test_setup_admin_refuses_auth_with_default_session_secret(isolated_data_dir, monkeypatch):
+async def test_setup_admin_refuses_auth_with_default_session_secret(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", DEFAULT_SESSION_SECRET_KEY)
 
@@ -97,14 +112,18 @@ async def test_setup_admin_refuses_auth_with_default_session_secret(isolated_dat
 
     with get_db_connection() as conn:
         user_count = conn.execute("SELECT COUNT(*) AS count FROM users").fetchone()["count"]
-        auth_enabled = conn.execute("SELECT auth_enabled FROM app_settings WHERE id = 1").fetchone()["auth_enabled"]
+        auth_enabled = conn.execute(
+            "SELECT auth_enabled FROM app_settings WHERE id = 1"
+        ).fetchone()["auth_enabled"]
 
     assert user_count == 0
     assert auth_enabled == 0
 
 
 @pytest.mark.asyncio
-async def test_system_settings_refuse_standalone_feed_auth_without_credentials(isolated_data_dir, monkeypatch):
+async def test_system_settings_refuse_standalone_feed_auth_without_credentials(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "test-secret-that-is-not-the-default")
 
@@ -119,7 +138,10 @@ async def test_system_settings_refuse_standalone_feed_auth_without_credentials(i
     )
 
     assert response.status_code == 303
-    assert "Standalone+feed+authentication+requires+a+username+and+password" in response.headers["location"]
+    assert (
+        "Standalone+feed+authentication+requires+a+username+and+password"
+        in response.headers["location"]
+    )
 
     with get_db_connection() as conn:
         row = conn.execute(
@@ -130,8 +152,13 @@ async def test_system_settings_refuse_standalone_feed_auth_without_credentials(i
     assert row["enable_feed_auth"] == 0
     assert row["feed_auth_username"] is None
     assert row["feed_auth_password"] is None
-@pytest.mark.parametrize("secret", ["", " ", "replace-with-a-long-random-secret", "change-me", "changeme"])
-def test_documented_placeholders_are_rejected(monkeypatch, secret):
+
+
+@pytest.mark.parametrize(
+    "secret", ["", " ", "replace-with-a-long-random-secret", "change-me", "changeme"]
+)
+def test_documented_placeholders_are_rejected(monkeypatch: pytest.MonkeyPatch, secret):
     from app.core.config import is_default_session_secret, settings
+
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", secret)
     assert is_default_session_secret()

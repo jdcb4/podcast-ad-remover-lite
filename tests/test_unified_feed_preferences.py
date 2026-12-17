@@ -1,5 +1,5 @@
-from pathlib import Path
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from xml.etree.ElementTree import fromstring
@@ -16,7 +16,6 @@ from app.core.unified_feed import (
     resolve_unified_feed_settings,
 )
 from app.infra.database import get_db_connection, init_db
-
 
 ITUNES_NAMESPACE = {"itunes": "http://www.itunes.com/dtds/podcast-1.0.dtd"}
 
@@ -35,9 +34,7 @@ class UnifiedEpisodeRepository:
                 "pub_date": None,
                 "duration": 60,
                 "output_duration": 51,
-                "local_filename": str(
-                    settings.PODCASTS_DIR + "/example/episode-guid/episode.mp3"
-                ),
+                "local_filename": str(settings.PODCASTS_DIR + "/example/episode-guid/episode.mp3"),
                 "file_size": 123,
                 "ai_summary": None,
                 "description": "Episode notes",
@@ -58,7 +55,7 @@ class UnifiedSubscriptionRepository:
         ]
 
 
-def generate_unified_xml(monkeypatch, global_settings):
+def generate_unified_xml(monkeypatch: pytest.MonkeyPatch, global_settings):
     import app.core.utils as utils
 
     monkeypatch.setattr(utils, "get_global_settings", lambda: global_settings)
@@ -78,7 +75,8 @@ def test_unified_feed_settings_resolve_legacy_defaults():
         "include_podcast_name": True,
         "custom_artwork_url": None,
         "artwork_url": "https://podcasts.example/static/unified_feed_cover.png",
-        "artwork_source": "default", "has_upload": False,
+        "artwork_source": "default",
+        "has_upload": False,
     }
 
 
@@ -112,7 +110,9 @@ def test_unified_feed_settings_reject_invalid_artwork_urls(artwork_url):
         )
 
 
-def test_unified_feed_generation_preserves_defaults(isolated_data_dir, monkeypatch):
+def test_unified_feed_generation_preserves_defaults(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     rss = generate_unified_xml(
         monkeypatch,
         {"app_external_url": "https://podcasts.example"},
@@ -128,7 +128,9 @@ def test_unified_feed_generation_preserves_defaults(isolated_data_dir, monkeypat
     )
 
 
-def test_unified_feed_generation_uses_custom_preferences(isolated_data_dir, monkeypatch):
+def test_unified_feed_generation_uses_custom_preferences(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     rss = generate_unified_xml(
         monkeypatch,
         {
@@ -153,8 +155,8 @@ def test_unified_feed_generation_uses_custom_preferences(isolated_data_dir, monk
 
 
 def test_unified_feed_admin_page_updates_and_resets_settings(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
@@ -223,8 +225,8 @@ def test_unified_feed_admin_page_updates_and_resets_settings(
 
 
 def test_unified_feed_admin_rejects_invalid_artwork_url(
-    isolated_data_dir,
-    monkeypatch,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
@@ -251,9 +253,7 @@ def test_unified_feed_admin_rejects_invalid_artwork_url(
     assert response.status_code == 303
     assert response.headers["location"].startswith("/admin/unified-feed?error=")
     with get_db_connection() as conn:
-        row = conn.execute(
-            "SELECT unified_feed_title FROM app_settings WHERE id = 1"
-        ).fetchone()
+        row = conn.execute("SELECT unified_feed_title FROM app_settings WHERE id = 1").fetchone()
     assert row["unified_feed_title"] == DEFAULT_UNIFIED_FEED_TITLE
 
 
@@ -273,7 +273,9 @@ def test_unified_feed_rejects_xml_invalid_characters(field, character):
 
 @pytest.mark.parametrize("field", ["title", "artwork_url"])
 def test_invalid_metadata_keeps_saved_settings_and_feed(
-    isolated_data_dir, monkeypatch, field,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field,
 ):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
@@ -289,7 +291,9 @@ def test_invalid_metadata_keeps_saved_settings_and_feed(
         }
         values[f"unified_feed_{field}"] += "\x0csuffix"
         response = client.post(
-            "/admin/unified-feed/update", data=values, follow_redirects=False,
+            "/admin/unified-feed/update",
+            data=values,
+            follow_redirects=False,
         )
 
     assert response.status_code == 303
@@ -303,13 +307,18 @@ def test_invalid_metadata_keeps_saved_settings_and_feed(
     assert row["unified_feed_artwork_url"] is None
 
 
-def test_legacy_metadata_still_generates_valid_xml(isolated_data_dir, monkeypatch):
-    rss = generate_unified_xml(monkeypatch, {
-        "app_external_url": "https://podcasts.example",
-        "unified_feed_title": "Café\x0b 🎧",
-        "unified_feed_description": "First\x0c page\nSecond\tpage",
-        "unified_feed_artwork_url": "https://images.example/co\x01ver.png",
-    })
+def test_legacy_metadata_still_generates_valid_xml(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
+    rss = generate_unified_xml(
+        monkeypatch,
+        {
+            "app_external_url": "https://podcasts.example",
+            "unified_feed_title": "Café\x0b 🎧",
+            "unified_feed_description": "First\x0c page\nSecond\tpage",
+            "unified_feed_artwork_url": "https://images.example/co\x01ver.png",
+        },
+    )
     channel = rss.find("channel")
     assert channel.findtext("title") == "Café 🎧"
     assert channel.findtext("description") == DEFAULT_UNIFIED_FEED_DESCRIPTION
@@ -318,7 +327,9 @@ def test_legacy_metadata_still_generates_valid_xml(isolated_data_dir, monkeypatc
     )
 
 
-def test_settings_feed_address_uses_shared_session_token(isolated_data_dir, monkeypatch):
+def test_settings_feed_address_uses_shared_session_token(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "unified-feed-test-secret")
@@ -328,8 +339,8 @@ def test_settings_feed_address_uses_shared_session_token(isolated_data_dir, monk
         conn.execute("""INSERT INTO subscriptions (feed_url, title, slug)
                      VALUES ('https://example.com/feed.xml', 'Example', 'example')""")
         conn.commit()
-    from app.main import app
     from app.infra.repository import FeedTokenRepository
+    from app.main import app
 
     with TestClient(app) as client:
         page = client.get("/admin/unified-feed")
@@ -349,28 +360,43 @@ def test_settings_feed_address_uses_shared_session_token(isolated_data_dir, monk
         assert client.get(refreshed_url).status_code == 200
 
 
-@pytest.mark.parametrize("page_url, artwork_url, expected_preview", [
-    ("https://testserver", "https://images.example/cover.png", "https://images.example/cover.png"),
-    ("http://testserver", "http://media-server.local/cover.png", None),
-    ("https://testserver", "http://testserver/cover.png", None),
-    ("http://testserver", "http://testserver:80/cover.png", "http://testserver:80/cover.png"),
-    ("http://testserver", "http://testserver:8080/cover.png", None),
-    ("http://testserver", "", "/static/unified_feed_cover.png"),
-])
+@pytest.mark.parametrize(
+    "page_url, artwork_url, expected_preview",
+    [
+        (
+            "https://testserver",
+            "https://images.example/cover.png",
+            "https://images.example/cover.png",
+        ),
+        ("http://testserver", "http://media-server.local/cover.png", None),
+        ("https://testserver", "http://testserver/cover.png", None),
+        ("http://testserver", "http://testserver:80/cover.png", "http://testserver:80/cover.png"),
+        ("http://testserver", "http://testserver:8080/cover.png", None),
+        ("http://testserver", "", "/static/unified_feed_cover.png"),
+    ],
+)
 def test_artwork_preview_matches_browser_policy(
-    isolated_data_dir, monkeypatch, page_url, artwork_url, expected_preview,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    page_url,
+    artwork_url,
+    expected_preview,
 ):
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     from app.main import app
 
     with TestClient(app, base_url=page_url) as client:
-        response = client.post("/admin/unified-feed/update", data={
-            "unified_feed_title": "My feed",
-            "unified_feed_description": "My description",
-            "unified_feed_artwork_url": artwork_url,
-            "artwork_source": "url" if artwork_url else "default",
-        }, follow_redirects=False)
+        response = client.post(
+            "/admin/unified-feed/update",
+            data={
+                "unified_feed_title": "My feed",
+                "unified_feed_description": "My description",
+                "unified_feed_artwork_url": artwork_url,
+                "artwork_source": "url" if artwork_url else "default",
+            },
+            follow_redirects=False,
+        )
         assert response.status_code == 303
         page = client.get("/admin/unified-feed")
         assert "img-src 'self' data: blob: https:;" in page.headers["content-security-policy"]
@@ -385,7 +411,9 @@ def test_artwork_preview_matches_browser_policy(
 
 @pytest.mark.parametrize("previous_version", ["dev", "contributor_pr"])
 def test_unified_feed_upgrade_preserves_both_database_histories(
-    isolated_data_dir, monkeypatch, previous_version,
+    isolated_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    previous_version,
 ):
     import app.infra.database as database
 
@@ -399,7 +427,9 @@ def test_unified_feed_upgrade_preserves_both_database_histories(
         previous.setattr(database, "FORMAL_MIGRATIONS", previous_migrations)
         init_db()
     with get_db_connection() as conn:
-        conn.execute("UPDATE app_settings SET whisper_model = 'tiny', retention_days = 123 WHERE id = 1")
+        conn.execute(
+            "UPDATE app_settings SET whisper_model = 'tiny', retention_days = 123 WHERE id = 1"
+        )
         if previous_version == "contributor_pr":
             conn.execute("""UPDATE app_settings SET unified_feed_title = 'Existing custom feed',
                          unified_feed_include_podcast_name = 0 WHERE id = 1""")
@@ -415,13 +445,17 @@ def test_unified_feed_upgrade_preserves_both_database_histories(
     assert row["whisper_model"] == "tiny"
     assert row["retention_days"] == 123
     assert row["unified_feed_title"] == (
-        "Existing custom feed" if previous_version == "contributor_pr" else DEFAULT_UNIFIED_FEED_TITLE
+        "Existing custom feed"
+        if previous_version == "contributor_pr"
+        else DEFAULT_UNIFIED_FEED_TITLE
     )
-    assert row["unified_feed_include_podcast_name"] == (0 if previous_version == "contributor_pr" else 1)
+    assert row["unified_feed_include_podcast_name"] == (
+        0 if previous_version == "contributor_pr" else 1
+    )
     backups = list((isolated_data_dir / "backups").glob("*.db"))
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as backup:
         assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert {record[0] for record in backup.execute("SELECT version FROM schema_migrations")} == {
-            version for version, _ in previous_migrations
-        }
+        assert {
+            record[0] for record in backup.execute("SELECT version FROM schema_migrations")
+        } == {version for version, _ in previous_migrations}

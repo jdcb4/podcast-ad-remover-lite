@@ -2,6 +2,7 @@ import json
 import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,10 +32,7 @@ def test_custom_base_url_rejects_unsafe_forms(value):
 
 
 def test_custom_base_url_normalizes_trailing_slash():
-    assert (
-        normalize_openai_base_url(" http://localhost:11434/v1/ ")
-        == "http://localhost:11434/v1"
-    )
+    assert normalize_openai_base_url(" http://localhost:11434/v1/ ") == "http://localhost:11434/v1"
 
 
 def test_custom_provider_is_keyless_and_never_reuses_openai_cloud_key(caplog):
@@ -152,7 +150,7 @@ def test_keyless_endpoint_uses_same_base_for_listing_and_generation(
     assert all("keyless-local-endpoint" in call[2] for call in CompatibleHandler.calls)
 
 
-def test_custom_endpoint_migration_adds_only_endpoint_settings(isolated_data_dir):
+def test_custom_endpoint_migration_adds_only_endpoint_settings(isolated_data_dir: Path):
     init_db()
 
     with get_db_connection() as conn:
@@ -180,7 +178,7 @@ def test_custom_endpoint_migration_adds_only_endpoint_settings(isolated_data_dir
 
 
 def test_ai_section_update_preserves_other_sections_and_saved_secrets(
-    isolated_data_dir,
+    isolated_data_dir: Path,
 ):
     init_db()
     with get_db_connection() as conn:
@@ -203,7 +201,8 @@ def test_ai_section_update_preserves_other_sections_and_saved_secrets(
             "/admin/ai/update",
             data={
                 "section": "ai_transcription",
-                "stt_provider": "openai", "stt_model": "whisper-1",
+                "stt_provider": "openai",
+                "stt_model": "whisper-1",
                 "redirect_to": "/admin/ai/transcription",
             },
             follow_redirects=False,
@@ -220,7 +219,7 @@ def test_ai_section_update_preserves_other_sections_and_saved_secrets(
 
 
 def test_text_settings_store_arbitrary_custom_endpoint_and_model(
-    isolated_data_dir,
+    isolated_data_dir: Path,
 ):
     init_db()
     from app.main import app
@@ -248,7 +247,7 @@ def test_text_settings_store_arbitrary_custom_endpoint_and_model(
     assert row["custom_llm_model"] == "company/nonstandard:model-tag"
 
 
-def test_text_settings_reject_unsafe_custom_endpoint(isolated_data_dir):
+def test_text_settings_reject_unsafe_custom_endpoint(isolated_data_dir: Path):
     init_db()
     from app.main import app
 
@@ -267,7 +266,7 @@ def test_text_settings_reject_unsafe_custom_endpoint(isolated_data_dir):
 
 
 def test_custom_model_refresh_uses_post_body_and_supplied_base_url(
-    isolated_data_dir,
+    isolated_data_dir: Path,
     compatible_endpoint,
 ):
     init_db()
@@ -287,7 +286,7 @@ def test_custom_model_refresh_uses_post_body_and_supplied_base_url(
     assert CompatibleHandler.calls[0][0:2] == ("GET", "/v1/models")
 
 
-def test_ai_page_never_renders_saved_api_key_values(isolated_data_dir):
+def test_ai_page_never_renders_saved_api_key_values(isolated_data_dir: Path):
     init_db()
     with get_db_connection() as conn:
         conn.execute(

@@ -44,16 +44,18 @@ def _list_tokens(conn: sqlite3.Connection) -> int:
 
     for row in rows:
         status = "revoked" if row["revoked_at"] else "active"
-        user = f'{row["username"]} (id {row["user_id"]})' if row["username"] else "unlinked"
+        user = f"{row['username']} (id {row['user_id']})" if row["username"] else "unlinked"
         print(
-            f'id={row["id"]} prefix={row["token_prefix"]} status={status} '
+            f"id={row['id']} prefix={row['token_prefix']} status={status} "
             f'user={user} name="{row["name"]}" scopes={row["scopes"]} '
-            f'last_used={row["last_used_at"] or "never"}'
+            f"last_used={row['last_used_at'] or 'never'}"
         )
     return 0
 
 
-def _find_token(conn: sqlite3.Connection, token_id: int | None, token_prefix: str | None) -> sqlite3.Row:
+def _find_token(
+    conn: sqlite3.Connection, token_id: int | None, token_prefix: str | None
+) -> sqlite3.Row:
     if token_id is not None:
         row = conn.execute(
             "SELECT id, token_prefix, name FROM api_tokens WHERE id = ? AND revoked_at IS NULL",
@@ -74,7 +76,9 @@ def _find_user(conn: sqlite3.Connection, user_id: int | None, username: str | No
     if user_id is not None:
         row = conn.execute("SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
     else:
-        row = conn.execute("SELECT id, username FROM users WHERE username = ?", (username,)).fetchone()
+        row = conn.execute(
+            "SELECT id, username FROM users WHERE username = ?", (username,)
+        ).fetchone()
 
     if not row:
         raise ValueError("User not found")
@@ -85,7 +89,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Link an existing Podcast Ad Remover API token to a dashboard user."
     )
-    parser.add_argument("--db-path", default=settings.DB_PATH, help="Path to podcasts.db. Defaults to configured DB path.")
+    parser.add_argument(
+        "--db-path",
+        default=settings.DB_PATH,
+        help="Path to podcasts.db. Defaults to configured DB path.",
+    )
     parser.add_argument("--list", action="store_true", help="List API tokens and exit.")
 
     token_group = parser.add_mutually_exclusive_group()
@@ -118,7 +126,7 @@ def main() -> int:
         conn.commit()
 
     print(
-        f'Linked API token id={token["id"]} prefix={token["token_prefix"]} '
+        f"Linked API token id={token['id']} prefix={token['token_prefix']} "
         f'to user id={user["id"]} username="{user["username"]}".'
     )
     return 0

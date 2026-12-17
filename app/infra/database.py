@@ -1,18 +1,11 @@
 import os
-import json
-from app.core.model_defaults import MODEL_DEFAULTS
-from app.infra.backup import backup_database
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
+
 from app.core.config import settings
-from app.core.prompt_defaults import LEGACY_DEFAULTS
-
-
-DEFAULT_GEMINI_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS['gemini'])
-DEFAULT_OPENROUTER_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS['openrouter'])
-DEFAULT_GEMINI_TTS_MODEL_CASCADE = json.dumps(MODEL_DEFAULTS['gemini_tts'])
-
+from app.infra.backup import backup_database
+from app.infra.legacy_schema import DEFAULT_GEMINI_TTS_MODEL_CASCADE, initialize_tables
 
 FORMAL_MIGRATIONS = [
     (
@@ -133,7 +126,7 @@ FORMAL_MIGRATIONS = [
         [
             "ALTER TABLE app_settings ADD COLUMN tts_provider TEXT DEFAULT 'piper'",
             "ALTER TABLE app_settings ADD COLUMN gemini_tts_voice TEXT DEFAULT 'Orus'",
-            "ALTER TABLE app_settings ADD COLUMN gemini_tts_model_cascade TEXT DEFAULT '[\"gemini-3.1-flash-tts-preview\", \"gemini-2.5-flash-preview-tts\"]'",
+            'ALTER TABLE app_settings ADD COLUMN gemini_tts_model_cascade TEXT DEFAULT \'["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]\'',
         ],
     ),
     (
@@ -349,7 +342,6 @@ FORMAL_MIGRATIONS = [
                OR CASE WHEN json_valid(anthropic_model) THEN json(anthropic_model) END IN ('["claude-3-5-sonnet"]','["claude-3-5-sonnet-20241022"]','["claude-3-5-sonnet-20241022","claude-3-opus-20240229","claude-3-haiku-20240307"]')""",
         ],
     ),
-
     (
         "20260913_0018_warning_tones",
         [
@@ -361,7 +353,6 @@ FORMAL_MIGRATIONS = [
             "ALTER TABLE app_settings ADD COLUMN warning_tone_end_style TEXT NOT NULL DEFAULT 'soft'",
         ],
     ),
-
     (
         "20260913_0019_wooden_tone_default",
         [
@@ -370,7 +361,6 @@ FORMAL_MIGRATIONS = [
             "UPDATE app_settings SET warning_tone_end_style = 'wooden' WHERE warning_tone_end_style = 'soft'",
         ],
     ),
-
     (
         "20260916_0020_gemini_free_tier",
         [
@@ -387,9 +377,14 @@ FORMAL_MIGRATIONS = [
 ]
 
 DOWNLOAD_REDIRECT_MIGRATION = "20260921_0021_download_redirect_limit"
-FORMAL_MIGRATIONS.append((DOWNLOAD_REDIRECT_MIGRATION, [
-    "ALTER TABLE app_settings ADD COLUMN download_max_redirects INTEGER NOT NULL DEFAULT 8",
-]))
+FORMAL_MIGRATIONS.append(
+    (
+        DOWNLOAD_REDIRECT_MIGRATION,
+        [
+            "ALTER TABLE app_settings ADD COLUMN download_max_redirects INTEGER NOT NULL DEFAULT 8",
+        ],
+    )
+)
 
 SQLITE_BUSY_TIMEOUT_MS = 30000
 
@@ -404,76 +399,111 @@ def _connect_db() -> sqlite3.Connection:
 
 
 CUDA_SETTINGS_MIGRATION = "20260924_0022_transcription_runtime"
-FORMAL_MIGRATIONS.append((CUDA_SETTINGS_MIGRATION, [
-    "ALTER TABLE app_settings ADD COLUMN whisper_device TEXT DEFAULT 'cpu'",
-    "ALTER TABLE app_settings ADD COLUMN whisper_compute_type TEXT DEFAULT 'float32'",
-    "ALTER TABLE app_settings ADD COLUMN whisper_cuda_compute_type TEXT DEFAULT 'float16'",
-    "ALTER TABLE app_settings ADD COLUMN whisper_choice_version INTEGER DEFAULT 0",
-    "ALTER TABLE app_settings ADD COLUMN cuda_bootstrap_done INTEGER DEFAULT 0",
-    "CREATE TABLE IF NOT EXISTS cuda_runtime (id INTEGER PRIMARY KEY CHECK(id=1), state_json TEXT NOT NULL DEFAULT '{}')",
-    "INSERT OR IGNORE INTO cuda_runtime(id) VALUES (1)",
-]))
+FORMAL_MIGRATIONS.append(
+    (
+        CUDA_SETTINGS_MIGRATION,
+        [
+            "ALTER TABLE app_settings ADD COLUMN whisper_device TEXT DEFAULT 'cpu'",
+            "ALTER TABLE app_settings ADD COLUMN whisper_compute_type TEXT DEFAULT 'float32'",
+            "ALTER TABLE app_settings ADD COLUMN whisper_cuda_compute_type TEXT DEFAULT 'float16'",
+            "ALTER TABLE app_settings ADD COLUMN whisper_choice_version INTEGER DEFAULT 0",
+            "ALTER TABLE app_settings ADD COLUMN cuda_bootstrap_done INTEGER DEFAULT 0",
+            "CREATE TABLE IF NOT EXISTS cuda_runtime (id INTEGER PRIMARY KEY CHECK(id=1), state_json TEXT NOT NULL DEFAULT '{}')",
+            "INSERT OR IGNORE INTO cuda_runtime(id) VALUES (1)",
+        ],
+    )
+)
 
 
-V2_MIGRATION = '20260927_0023_v2'
-FORMAL_MIGRATIONS.append((V2_MIGRATION, [
-    "ALTER TABLE app_settings ADD COLUMN tts_model TEXT",
-    "ALTER TABLE app_settings ADD COLUMN tts_voice TEXT",
-    "ALTER TABLE app_settings ADD COLUMN tts_api_key TEXT",
-    "ALTER TABLE app_settings ADD COLUMN tts_base_url TEXT",
-    "ALTER TABLE app_settings ADD COLUMN cut_tone_enabled INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE app_settings ADD COLUMN onboarding_status TEXT NOT NULL DEFAULT 'dismissed'",
-    "ALTER TABLE app_settings ADD COLUMN onboarding_version INTEGER NOT NULL DEFAULT 1",
-    "ALTER TABLE app_settings ADD COLUMN unified_feed_artwork_upload TEXT",
-    "ALTER TABLE app_settings ADD COLUMN unified_feed_artwork_source TEXT NOT NULL DEFAULT 'default'",
-    "ALTER TABLE app_settings ADD COLUMN v2_migration_report TEXT",
-]))
+V2_MIGRATION = "20260927_0023_v2"
+FORMAL_MIGRATIONS.append(
+    (
+        V2_MIGRATION,
+        [
+            "ALTER TABLE app_settings ADD COLUMN tts_model TEXT",
+            "ALTER TABLE app_settings ADD COLUMN tts_voice TEXT",
+            "ALTER TABLE app_settings ADD COLUMN tts_api_key TEXT",
+            "ALTER TABLE app_settings ADD COLUMN tts_base_url TEXT",
+            "ALTER TABLE app_settings ADD COLUMN cut_tone_enabled INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE app_settings ADD COLUMN onboarding_status TEXT NOT NULL DEFAULT 'dismissed'",
+            "ALTER TABLE app_settings ADD COLUMN onboarding_version INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE app_settings ADD COLUMN unified_feed_artwork_upload TEXT",
+            "ALTER TABLE app_settings ADD COLUMN unified_feed_artwork_source TEXT NOT NULL DEFAULT 'default'",
+            "ALTER TABLE app_settings ADD COLUMN v2_migration_report TEXT",
+        ],
+    )
+)
 
 
-FORMAL_MIGRATIONS.append(("20260928_0024_media_storage", [
-    "CREATE TABLE media_storage (id INTEGER PRIMARY KEY CHECK(id=1), volume_id TEXT, status TEXT NOT NULL DEFAULT 'idle', operation TEXT, error TEXT, backup_path TEXT)",
-    "INSERT INTO media_storage(id) VALUES(1)",
-    "CREATE TABLE media_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL, sha256 TEXT NOT NULL, original_retained INTEGER NOT NULL DEFAULT 1)",
-    "CREATE TABLE media_migration_items (path TEXT PRIMARY KEY, size INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
-]))
+FORMAL_MIGRATIONS.append(
+    (
+        "20260928_0024_media_storage",
+        [
+            "CREATE TABLE media_storage (id INTEGER PRIMARY KEY CHECK(id=1), volume_id TEXT, status TEXT NOT NULL DEFAULT 'idle', operation TEXT, error TEXT, backup_path TEXT)",
+            "INSERT INTO media_storage(id) VALUES(1)",
+            "CREATE TABLE media_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL, sha256 TEXT NOT NULL, original_retained INTEGER NOT NULL DEFAULT 1)",
+            "CREATE TABLE media_migration_items (path TEXT PRIMARY KEY, size INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
+        ],
+    )
+)
 
 
-FORMAL_MIGRATIONS.append(("20261002_0025_podcast_operations", [
-    "ALTER TABLE subscriptions ADD COLUMN keep_whole_show INTEGER NOT NULL DEFAULT 0",
-    "CREATE TABLE episode_source_aliases (subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE, guid TEXT NOT NULL, episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE, PRIMARY KEY(subscription_id,guid))",
-    "CREATE TABLE podcast_previews (id TEXT PRIMARY KEY, subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT NOT NULL, expires_at INTEGER NOT NULL)",
-    "CREATE TABLE archive_batches (id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE, status TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-    "CREATE UNIQUE INDEX one_active_archive ON archive_batches(subscription_id) WHERE status IN ('active','paused')",
-    "ALTER TABLE jobs ADD COLUMN archive_batch_id INTEGER REFERENCES archive_batches(id)",
-    "ALTER TABLE jobs ADD COLUMN archive_position INTEGER",
-]))
+FORMAL_MIGRATIONS.append(
+    (
+        "20261002_0025_podcast_operations",
+        [
+            "ALTER TABLE subscriptions ADD COLUMN keep_whole_show INTEGER NOT NULL DEFAULT 0",
+            "CREATE TABLE episode_source_aliases (subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE, guid TEXT NOT NULL, episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE, PRIMARY KEY(subscription_id,guid))",
+            "CREATE TABLE podcast_previews (id TEXT PRIMARY KEY, subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT NOT NULL, expires_at INTEGER NOT NULL)",
+            "CREATE TABLE archive_batches (id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE, status TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE UNIQUE INDEX one_active_archive ON archive_batches(subscription_id) WHERE status IN ('active','paused')",
+            "ALTER TABLE jobs ADD COLUMN archive_batch_id INTEGER REFERENCES archive_batches(id)",
+            "ALTER TABLE jobs ADD COLUMN archive_position INTEGER",
+        ],
+    )
+)
 
 
 PODCAST_TITLES_MIGRATION = "20261005_0026_podcast_titles"
-FORMAL_MIGRATIONS.append((PODCAST_TITLES_MIGRATION, [
-    "ALTER TABLE app_settings ADD COLUMN podcast_title_prefix_enabled INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE app_settings ADD COLUMN podcast_title_prefix TEXT NOT NULL DEFAULT 'PAR - '",
-    "ALTER TABLE app_settings ADD COLUMN podcast_title_suffix_enabled INTEGER NOT NULL DEFAULT 1",
-    "ALTER TABLE app_settings ADD COLUMN podcast_title_suffix TEXT NOT NULL DEFAULT '(ad free)'",
-]))
+FORMAL_MIGRATIONS.append(
+    (
+        PODCAST_TITLES_MIGRATION,
+        [
+            "ALTER TABLE app_settings ADD COLUMN podcast_title_prefix_enabled INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE app_settings ADD COLUMN podcast_title_prefix TEXT NOT NULL DEFAULT 'PAR - '",
+            "ALTER TABLE app_settings ADD COLUMN podcast_title_suffix_enabled INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE app_settings ADD COLUMN podcast_title_suffix TEXT NOT NULL DEFAULT '(ad free)'",
+        ],
+    )
+)
 
 
-FORMAL_MIGRATIONS.append(("20261010_0027_pause_statistics", [
-    "ALTER TABLE subscriptions ADD COLUMN processing_paused INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE app_settings ADD COLUMN processing_paused INTEGER NOT NULL DEFAULT 0",
-    "CREATE TABLE processing_history (episode_id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL, processed_at TEXT NOT NULL, source_seconds REAL, output_seconds REAL, transcription_seconds REAL, imported INTEGER NOT NULL DEFAULT 0)",
-    "CREATE TABLE processing_history_users (episode_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(episode_id,user_id))",
-    "INSERT INTO processing_history SELECT id,subscription_id,processed_at,duration,output_duration,NULL,1 FROM episodes WHERE processed_at IS NOT NULL AND local_filename IS NOT NULL AND status!='ignored'",
-    "INSERT INTO processing_history_users SELECT h.episode_id,u.user_id FROM processing_history h JOIN user_subscriptions u ON u.subscription_id=h.subscription_id WHERE datetime(u.added_at)<=datetime(h.processed_at)",
-]))
+FORMAL_MIGRATIONS.append(
+    (
+        "20261010_0027_pause_statistics",
+        [
+            "ALTER TABLE subscriptions ADD COLUMN processing_paused INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE app_settings ADD COLUMN processing_paused INTEGER NOT NULL DEFAULT 0",
+            "CREATE TABLE processing_history (episode_id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL, processed_at TEXT NOT NULL, source_seconds REAL, output_seconds REAL, transcription_seconds REAL, imported INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE processing_history_users (episode_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(episode_id,user_id))",
+            "INSERT INTO processing_history SELECT id,subscription_id,processed_at,duration,output_duration,NULL,1 FROM episodes WHERE processed_at IS NOT NULL AND local_filename IS NOT NULL AND status!='ignored'",
+            "INSERT INTO processing_history_users SELECT h.episode_id,u.user_id FROM processing_history h JOIN user_subscriptions u ON u.subscription_id=h.subscription_id WHERE datetime(u.added_at)<=datetime(h.processed_at)",
+        ],
+    )
+)
 
 
-FORMAL_MIGRATIONS.append(("20261217_0028_cloud_transcription", [
-    "ALTER TABLE app_settings ADD COLUMN stt_provider TEXT NOT NULL DEFAULT 'openrouter'",
-    "ALTER TABLE app_settings ADD COLUMN stt_model TEXT NOT NULL DEFAULT 'openai/whisper-large-v3-turbo'",
-    "ALTER TABLE app_settings ADD COLUMN stt_route TEXT NOT NULL DEFAULT 'deepinfra'",
-    "ALTER TABLE jobs ADD COLUMN stt_call_count INTEGER NOT NULL DEFAULT 0",
-]))
+FORMAL_MIGRATIONS.append(
+    (
+        "20261217_0028_cloud_transcription",
+        [
+            "ALTER TABLE app_settings ADD COLUMN stt_provider TEXT NOT NULL DEFAULT 'openrouter'",
+            "ALTER TABLE app_settings ADD COLUMN stt_model TEXT NOT NULL DEFAULT 'openai/whisper-large-v3-turbo'",
+            "ALTER TABLE app_settings ADD COLUMN stt_route TEXT NOT NULL DEFAULT 'deepinfra'",
+            "ALTER TABLE jobs ADD COLUMN stt_call_count INTEGER NOT NULL DEFAULT 0",
+        ],
+    )
+)
 
 
 def _backup_database_if_needed(migration_ids: list[str]):
@@ -498,324 +528,72 @@ def _apply_formal_migrations(conn: sqlite3.Connection):
     )
     """)
 
-    applied = {
-        row[0]
-        for row in cursor.execute("SELECT version FROM schema_migrations").fetchall()
-    }
-    pending = [(version, statements) for version, statements in FORMAL_MIGRATIONS if version not in applied]
+    applied = {row[0] for row in cursor.execute("SELECT version FROM schema_migrations").fetchall()}
+    pending = [
+        (version, statements) for version, statements in FORMAL_MIGRATIONS if version not in applied
+    ]
 
     for version, statements in pending:
         # PR #29 installations may already have this column and a chosen value.
         if version == DOWNLOAD_REDIRECT_MIGRATION and any(
-            row[1] == 'download_max_redirects'
-            for row in cursor.execute('PRAGMA table_info(app_settings)').fetchall()
+            row[1] == "download_max_redirects"
+            for row in cursor.execute("PRAGMA table_info(app_settings)").fetchall()
         ):
             statements = []
         for sql in statements:
             # Some early installations have a minimal episode table. Import only
             # when all historical measurements exist; do not invent old totals.
-            if version == "20261010_0027_pause_statistics" and sql.startswith("INSERT INTO processing_history SELECT"):
-                available = {row[1] for row in cursor.execute('PRAGMA table_info(episodes)')}
-                if not {'processed_at', 'duration', 'local_filename', 'output_duration'} <= available:
+            if version == "20261010_0027_pause_statistics" and sql.startswith(
+                "INSERT INTO processing_history SELECT"
+            ):
+                available = {row[1] for row in cursor.execute("PRAGMA table_info(episodes)")}
+                if (
+                    not {"processed_at", "duration", "local_filename", "output_duration"}
+                    <= available
+                ):
                     continue
             cursor.execute(sql)
         if version == V2_MIGRATION:
             from app.infra.v2_migration import migrate
+
             migrate(conn)
         cursor.execute("INSERT INTO schema_migrations (version) VALUES (?)", (version,))
 
 
-def init_db():
+def init_db() -> None:
     """Initialize the database with the schema."""
     db_existed = os.path.exists(settings.DB_PATH)
     if db_existed:
         # Snapshot BEFORE any legacy DDL or migration bookkeeping touches the DB.
-        with sqlite3.connect(settings.DB_PATH) as before:
+        with closing(sqlite3.connect(settings.DB_PATH)) as before:
             try:
-                applied = {row[0] for row in before.execute("SELECT version FROM schema_migrations")}
-            except sqlite3.OperationalError:
+                applied = {
+                    row[0] for row in before.execute("SELECT version FROM schema_migrations")
+                }
+            except sqlite3.OperationalError as exc:
+                if "no such table: schema_migrations" not in str(exc):
+                    raise
                 applied = set()
-        _backup_database_if_needed([version for version, _ in FORMAL_MIGRATIONS if version not in applied])
-    conn = _connect_db()
+        _backup_database_if_needed(
+            [version for version, _ in FORMAL_MIGRATIONS if version not in applied]
+        )
+    with closing(_connect_db()) as conn, conn:
+        _initialize_schema(conn, db_existed)
+
+
+def _initialize_schema(conn: sqlite3.Connection, db_existed: bool) -> None:
     cursor = conn.cursor()
-    
-    # Subscriptions Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS subscriptions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        feed_url TEXT UNIQUE NOT NULL,
-        title TEXT,
-        description TEXT,
-        slug TEXT UNIQUE,
-        image_url TEXT,
-        is_active BOOLEAN DEFAULT 1,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        last_checked_at TIMESTAMP,
-        remove_ads BOOLEAN DEFAULT 1,
-        remove_promos BOOLEAN DEFAULT 1,
-        remove_intros BOOLEAN DEFAULT 0,
-        remove_outros BOOLEAN DEFAULT 0,
-        custom_instructions TEXT,
-        append_summary BOOLEAN DEFAULT 0,
-        append_title_intro BOOLEAN DEFAULT 0,
-        ai_rewrite_description BOOLEAN DEFAULT 0,
-        ai_audio_summary BOOLEAN DEFAULT 0
-    )
-    """)
-    
-    # Simple migration attempts (ignore if exists)
-    try:
-        cursor.execute("ALTER TABLE subscriptions ADD COLUMN ai_rewrite_description BOOLEAN DEFAULT 0")
-    except sqlite3.OperationalError:
-        pass
-        
-    try:
-        cursor.execute("ALTER TABLE subscriptions ADD COLUMN ai_audio_summary BOOLEAN DEFAULT 0")
-    except sqlite3.OperationalError:
-        pass
-
-
-    # App Settings Singleton Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS app_settings (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        whisper_model TEXT DEFAULT 'base',
-        ai_model_cascade TEXT DEFAULT '["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]',
-        piper_model TEXT DEFAULT 'en_GB-cori-high.onnx',
-        concurrent_downloads INTEGER DEFAULT 2,
-        retention_days INTEGER DEFAULT 30,
-        check_interval_minutes INTEGER DEFAULT 60,
-        daily_download_limit INTEGER DEFAULT 0,
-        
-        ad_prompt_base TEXT,
-        ad_target_sponsor TEXT,
-        ad_target_promo TEXT,
-        ad_target_intro TEXT,
-        ad_target_outro TEXT,
-        summary_prompt_template TEXT,
-        
-        active_ai_provider TEXT DEFAULT 'gemini',
-        openai_api_key TEXT,
-        anthropic_api_key TEXT,
-        openrouter_api_key TEXT,
-        openai_model TEXT DEFAULT '[\"gpt-6-astra\", \"gpt-5.6-sol\", \"gpt-5.6-terra\", \"gpt-5.6-luna\"]',
-        anthropic_model TEXT DEFAULT '[\"claude-fable-5-1\", \"claude-opus-5\", \"claude-sonnet-5\", \"claude-haiku-4-5-20251001\"]',
-        openrouter_model TEXT DEFAULT '["openai/gpt-5.6-terra", "openai/gpt-5.6-luna", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-4.5", "google/gemini-3.8-flash", "google/gemini-3.5-flash-lite", "tencent/hy4-preview", "tencent/hy3", "z-ai/glm-5.3-flash", "z-ai/glm-5.3", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro"]',
-        app_external_url TEXT,
-        
-        enable_feed_auth INTEGER DEFAULT 0,
-        feed_auth_username TEXT,
-        feed_auth_password TEXT,
-        public_subscribe_page_enabled INTEGER DEFAULT 1,
-        whisper_cpu_threads INTEGER DEFAULT 0,
-        ffmpeg_threads INTEGER DEFAULT 0,
-        unload_whisper_after_job INTEGER DEFAULT 0,
-        
-        auth_enabled INTEGER DEFAULT 0,
-        require_password_change INTEGER DEFAULT 0,
-        initial_password TEXT,
-        ip_allowlist TEXT,
-        
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
-    
-    # Ensure default settings exist
-    cursor.execute("INSERT OR IGNORE INTO app_settings (id, whisper_model) VALUES (1, ?)", (settings.WHISPER_MODEL,))
-
-    try:
-        cursor.execute("ALTER TABLE app_settings ADD COLUMN summary_prompt_template TEXT")
-    except sqlite3.OperationalError:
-        pass
-    
-    # Set default summary prompt template if not set
-    cursor.execute("""
-        UPDATE app_settings 
-        SET summary_prompt_template = ?
-        WHERE id = 1 AND (summary_prompt_template IS NULL OR summary_prompt_template = '')
-    """, (LEGACY_DEFAULTS['summary'],))
-
-    # Users Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        is_admin INTEGER DEFAULT 0,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        last_login TIMESTAMP
-    )
-    """)
-    
-    # Access Requests Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS access_requests (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT NOT NULL,
-        email TEXT,
-        reason TEXT,
-        requested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        status TEXT DEFAULT 'pending',
-        ip_address TEXT,
-        reviewed_by TEXT,
-        reviewed_at TIMESTAMP
-    )
-    """)
-    
-    # Login Attempts Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS login_attempts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT,
-        ip_address TEXT,
-        success INTEGER,
-        timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        user_agent TEXT
-    )
-    """)
-
-    # Episodes Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS episodes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        subscription_id INTEGER NOT NULL,
-        guid TEXT NOT NULL,
-        title TEXT NOT NULL,
-        pub_date TIMESTAMP,
-        original_url TEXT NOT NULL,
-        duration INTEGER,
-        status TEXT DEFAULT 'pending',
-        processed_at TIMESTAMP,
-        error_message TEXT,
-        local_filename TEXT,
-        transcript_path TEXT,
-        ad_report_path TEXT,
-        processing_step TEXT,
-        progress INTEGER DEFAULT 0,
-        description TEXT,
-        ai_summary TEXT,
-        report_path TEXT,
-        file_size INTEGER,
-        FOREIGN KEY (subscription_id) REFERENCES subscriptions (id),
-        UNIQUE(subscription_id, guid)
-    )
-    """)
-    
-    # Migrations for existing databases
-    migrations = [
-        "ALTER TABLE episodes ADD COLUMN transcript_path TEXT",
-        "ALTER TABLE episodes ADD COLUMN ad_report_path TEXT",
-        "ALTER TABLE episodes ADD COLUMN processing_step TEXT",
-        "ALTER TABLE episodes ADD COLUMN progress INTEGER DEFAULT 0",
-        "ALTER TABLE episodes ADD COLUMN description TEXT",
-        "ALTER TABLE episodes ADD COLUMN report_path TEXT",
-        "ALTER TABLE subscriptions ADD COLUMN image_url TEXT",
-        "ALTER TABLE episodes ADD COLUMN file_size INTEGER",
-        "ALTER TABLE episodes ADD COLUMN retry_count INTEGER DEFAULT 0",
-        "ALTER TABLE episodes ADD COLUMN next_retry_at TIMESTAMP",
-        "ALTER TABLE subscriptions ADD COLUMN remove_ads BOOLEAN DEFAULT 1",
-        "ALTER TABLE subscriptions ADD COLUMN remove_promos BOOLEAN DEFAULT 1",
-        "ALTER TABLE subscriptions ADD COLUMN remove_intros BOOLEAN DEFAULT 0",
-        "ALTER TABLE subscriptions ADD COLUMN remove_outros BOOLEAN DEFAULT 0",
-        "ALTER TABLE subscriptions ADD COLUMN custom_instructions TEXT",
-        "ALTER TABLE subscriptions ADD COLUMN append_summary BOOLEAN DEFAULT 0",
-        "ALTER TABLE subscriptions ADD COLUMN append_title_intro BOOLEAN DEFAULT 0",
-        
-        # New prompt migrations
-        "ALTER TABLE app_settings ADD COLUMN ad_prompt_base TEXT",
-        "ALTER TABLE app_settings ADD COLUMN ad_target_sponsor TEXT",
-        "ALTER TABLE app_settings ADD COLUMN ad_target_promo TEXT",
-        "ALTER TABLE app_settings ADD COLUMN ad_target_intro TEXT",
-        "ALTER TABLE app_settings ADD COLUMN ad_target_outro TEXT",
-        "ALTER TABLE app_settings ADD COLUMN summary_prompt_template TEXT",
-        
-        # Multi-Provider AI migrations
-        "ALTER TABLE app_settings ADD COLUMN ai_model_cascade TEXT DEFAULT '[\"gemini-3.8-flash\", \"gemini-3.7-flash\", \"gemini-3.6-flash\", \"gemini-3.5-flash\", \"gemini-3-flash-preview\", \"gemini-3.5-flash-lite\", \"gemini-3.1-flash-lite\"]'",
-        "ALTER TABLE app_settings ADD COLUMN active_ai_provider TEXT DEFAULT 'gemini'",
-        "ALTER TABLE app_settings ADD COLUMN openai_api_key TEXT",
-        "ALTER TABLE app_settings ADD COLUMN anthropic_api_key TEXT",
-        "ALTER TABLE app_settings ADD COLUMN openrouter_api_key TEXT",
-        "ALTER TABLE app_settings ADD COLUMN openai_model TEXT DEFAULT '[\"gpt-6-astra\", \"gpt-5.6-sol\", \"gpt-5.6-terra\", \"gpt-5.6-luna\"]'",
-        "ALTER TABLE app_settings ADD COLUMN anthropic_model TEXT DEFAULT '[\"claude-fable-5-1\", \"claude-opus-5\", \"claude-sonnet-5\", \"claude-haiku-4-5-20251001\"]'",
-        "ALTER TABLE app_settings ADD COLUMN openrouter_model TEXT DEFAULT '[\"openai/gpt-5.6-terra\", \"openai/gpt-5.6-luna\", \"anthropic/claude-sonnet-5\", \"anthropic/claude-haiku-4.5\", \"google/gemini-3.8-flash\", \"google/gemini-3.5-flash-lite\", \"tencent/hy4-preview\", \"tencent/hy3\", \"z-ai/glm-5.3-flash\", \"z-ai/glm-5.3\", \"deepseek/deepseek-v4.1-flash\", \"deepseek/deepseek-v4-pro\"]'",
-        "ALTER TABLE episodes ADD COLUMN processing_flags TEXT",
-        "ALTER TABLE app_settings ADD COLUMN gemini_api_key TEXT",
-        "ALTER TABLE app_settings ADD COLUMN app_external_url TEXT",
-        "ALTER TABLE app_settings ADD COLUMN enable_feed_auth INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN feed_auth_username TEXT",
-        "ALTER TABLE app_settings ADD COLUMN feed_auth_password TEXT",
-        "ALTER TABLE app_settings ADD COLUMN public_subscribe_page_enabled INTEGER DEFAULT 1",
-        "ALTER TABLE app_settings ADD COLUMN whisper_cpu_threads INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN ffmpeg_threads INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN unload_whisper_after_job INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN auth_enabled INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN require_password_change INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN initial_password TEXT",
-        "ALTER TABLE app_settings ADD COLUMN ip_allowlist TEXT",
-        "ALTER TABLE subscriptions ADD COLUMN description TEXT",
-        "ALTER TABLE episodes ADD COLUMN ai_summary TEXT",
-        "ALTER TABLE episodes ADD COLUMN is_manual_download BOOLEAN DEFAULT 0",
-        "ALTER TABLE subscriptions ADD COLUMN retention_days INTEGER DEFAULT 30",
-        "ALTER TABLE subscriptions ADD COLUMN manual_retention_days INTEGER DEFAULT 14",
-        "ALTER TABLE subscriptions ADD COLUMN retention_limit INTEGER DEFAULT 1",
-        "ALTER TABLE app_settings ADD COLUMN check_interval_minutes INTEGER DEFAULT 60",
-        
-        # Global Subscription Defaults
-        "ALTER TABLE app_settings ADD COLUMN default_remove_ads INTEGER DEFAULT 1",
-        "ALTER TABLE app_settings ADD COLUMN default_remove_promos INTEGER DEFAULT 1",
-        "ALTER TABLE app_settings ADD COLUMN default_remove_intros INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN default_remove_outros INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN default_ai_rewrite_description INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN default_ai_audio_summary INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN default_append_title_intro INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN default_retention_limit INTEGER DEFAULT 1",
-        "ALTER TABLE app_settings ADD COLUMN default_retention_days INTEGER DEFAULT 30",
-        "ALTER TABLE app_settings ADD COLUMN default_manual_retention_days INTEGER DEFAULT 14",
-        "ALTER TABLE app_settings ADD COLUMN default_custom_instructions TEXT",
-        "ALTER TABLE episodes ADD COLUMN listen_count INTEGER DEFAULT 0",
-        "ALTER TABLE app_settings ADD COLUMN gemini_api_keys TEXT",
-
-        # Whitelist mode: inverts filtering to keep only Content segments
-        "ALTER TABLE app_settings ADD COLUMN whitelist_mode INTEGER DEFAULT 0"
-    ]
-    
-    for sql in migrations:
-        try:
-            cursor.execute(sql)
-        except sqlite3.OperationalError:
-            pass # Column likely exists
-
-    cursor.execute("""
-        UPDATE app_settings
-        SET ai_model_cascade = ?
-        WHERE id = 1
-          AND (
-              ai_model_cascade IS NULL
-              OR ai_model_cascade = ''
-              OR ai_model_cascade = '["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash-lite"]'
-              OR ai_model_cascade = '["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]'
-          )
-    """, (DEFAULT_GEMINI_MODEL_CASCADE,))
-
-    cursor.execute("""
-        UPDATE app_settings
-        SET openrouter_model = ?
-        WHERE id = 1
-          AND (
-              openrouter_model IS NULL
-              OR openrouter_model = ''
-              OR openrouter_model = 'google/gemini-2.0-flash-001'
-              OR openrouter_model = '["google/gemini-3.1-flash-lite", "google/gemini-3-flash-preview", "google/gemini-2.5-flash-lite"]'
-          )
-    """, (DEFAULT_OPENROUTER_MODEL_CASCADE,))
-
+    initialize_tables(cursor)
     _apply_formal_migrations(conn)
     if not db_existed:
         cursor.execute("UPDATE app_settings SET whisper_cpu_threads=3 WHERE id=1")
     if not db_existed and any(version == V2_MIGRATION for version, _ in FORMAL_MIGRATIONS):
-        cursor.execute("UPDATE app_settings SET onboarding_status='not_started', default_watermark_artwork=1, cut_tone_enabled=1, default_ai_rewrite_description=0, default_ai_audio_summary=0, default_append_title_intro=0 WHERE id=1")
+        cursor.execute(
+            "UPDATE app_settings SET onboarding_status='not_started', default_watermark_artwork=1, cut_tone_enabled=1, default_ai_rewrite_description=0, default_ai_audio_summary=0, default_append_title_intro=0 WHERE id=1"
+        )
 
-    cursor.execute("""
+    cursor.execute(
+        """
         UPDATE app_settings
         SET gemini_tts_model_cascade = ?
         WHERE id = 1
@@ -823,10 +601,10 @@ def init_db():
               gemini_tts_model_cascade IS NULL
               OR gemini_tts_model_cascade = ''
           )
-    """, (DEFAULT_GEMINI_TTS_MODEL_CASCADE,))
+    """,
+        (DEFAULT_GEMINI_TTS_MODEL_CASCADE,),
+    )
 
-    conn.commit()
-    conn.close()
 
 @contextmanager
 def get_db_connection():
@@ -836,3 +614,8 @@ def get_db_connection():
         yield conn
     finally:
         conn.close()
+
+
+def load_preferences() -> dict[str, object]:
+    with get_db_connection() as conn:
+        return dict(conn.execute("SELECT * FROM app_settings WHERE id=1").fetchone())

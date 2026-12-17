@@ -2,6 +2,7 @@
 localized via local_time, and the dashboard's data-recent attribute (fed
 from router.py's latest_episode_date) is Z-suffixed UTC.
 """
+
 import json
 import shutil
 import subprocess
@@ -12,7 +13,7 @@ import pytest
 INDEX_TEMPLATE = Path("app/web/templates/index.html")
 TRANSCRIPT_TEMPLATE = Path("app/web/templates/transcript.html")
 PUBLIC_SUBSCRIBE_TEMPLATE = Path("app/web/templates/public_subscribe.html")
-ROUTER = Path("app/web/router.py")
+ROUTER = Path("app/web/dashboard.py")
 
 
 def _source(path: Path) -> str:
@@ -29,7 +30,9 @@ def _find_line(source: str, needle: str) -> str:
 def test_dashboard_recent_episode_list_uses_local_time_and_drops_split():
     source = _source(INDEX_TEMPLATE)
 
-    assert "{% if ep.published_date %}{{ ep.published_date|local_time('date') }}{% endif %}" in source
+    assert (
+        "{% if ep.published_date %}{{ ep.published_date|local_time('date') }}{% endif %}" in source
+    )
     # The old two-branch split(' ')[0] / bare-value construct must be gone.
     assert "published_date.split(' ')" not in source
     assert "ep.published_date is string" not in source
@@ -63,9 +66,13 @@ def test_local_time_never_lands_in_an_html_attribute_at_these_three_sites():
 
 
 def test_router_latest_episode_date_uses_utc_iso_not_raw_isoformat():
-    source = _source(ROUTER)
+    import ast
 
-    assert "latest_episode_date = utc_iso(latest_any_ep['pub_date']) or str(latest_any_ep['pub_date'])" in source
+    source = ast.unparse(ast.parse(_source(ROUTER)))
+    assert (
+        "latest_episode_date = utc_iso(latest_any_ep['pub_date']) or str(latest_any_ep['pub_date'])"
+        in source
+    )
     # The old ad-hoc hasattr/isoformat branching must be gone.
     assert "hasattr(d, 'isoformat')" not in source
     assert "d.isoformat()" not in source
@@ -126,7 +133,10 @@ def test_transcript_line_renders_time_element_for_a_real_date(env):
         format_duration=lambda seconds: "-",
     ).strip()
 
-    assert "<time datetime=\"2026-01-15T09:30:00Z\" data-lt=\"date\" title=\"2026-01-15T09:30:00Z\">15 Jan 2026</time>" in html
+    assert (
+        '<time datetime="2026-01-15T09:30:00Z" data-lt="date" title="2026-01-15T09:30:00Z">15 Jan 2026</time>'
+        in html
+    )
     # Surrounding markup (the bullet separator and duration) survives intact.
     assert "• -" in html
 
@@ -197,7 +207,7 @@ def test_public_subscribe_badge_falls_back_for_an_unparseable_pub_date(env):
 
 
 @pytest.mark.asyncio
-async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_dir):
+async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_dir: Path):
     """End-to-end through the real app: GET '/' with a seeded episode and
     confirm both data-recent attributes (table row + grid card) carry the
     Z-suffixed instant, not a bare local-naive string.
@@ -251,7 +261,7 @@ async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_d
 
 @pytest.mark.asyncio
 async def test_dashboard_data_recent_attribute_empty_for_zero_episode_subscription(
-    isolated_data_dir,
+    isolated_data_dir: Path,
 ):
     """End-to-end through the real app: GET '/' for a subscription with no
     episode rows at all must render data-recent="", never data-recent="None".
@@ -316,9 +326,7 @@ def test_recent_filter_excludes_empty_data_recent_and_catches_the_none_bug():
     }}));
     """
 
-    proc = subprocess.run(
-        ["node", "-e", script], capture_output=True, text=True, check=True
-    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
     result = json.loads(proc.stdout)
 
     # The fix: the empty string the router now emits for a zero-episode

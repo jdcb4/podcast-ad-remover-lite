@@ -40,3 +40,5 @@ tests/
 *.log
 debugfiles/
 temp_modeltests/
+
+quality-debt.txt

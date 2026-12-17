@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.web import router as web_router
+from app.web import library as web_router
 
 
 class FakeLibraryRepository:
@@ -33,7 +33,9 @@ class FakeLibraryRepository:
 
 
 @pytest.mark.asyncio
-async def test_library_membership_can_return_json_without_navigation(monkeypatch):
+async def test_library_membership_can_return_json_without_navigation(
+    monkeypatch: pytest.MonkeyPatch,
+):
     repository = FakeLibraryRepository()
     monkeypatch.setattr(web_router, "sub_repo", repository)
     request = SimpleNamespace(headers={"accept": "application/json"})
@@ -60,7 +62,7 @@ async def test_library_membership_can_return_json_without_navigation(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_library_membership_keeps_redirect_fallback(monkeypatch):
+async def test_library_membership_keeps_redirect_fallback(monkeypatch: pytest.MonkeyPatch):
     repository = FakeLibraryRepository(initially_member=True)
     monkeypatch.setattr(web_router, "sub_repo", repository)
     request = SimpleNamespace(headers={"accept": "text/html"})
@@ -99,7 +101,7 @@ def test_dashboard_view_switch_and_queue_refresh_preserve_page_state():
     assert "{% if subscriptions or (user and user.id and user.id > 0) %}" in template
     assert '{% if user %}\n<form id="opml-export-form"' in template
     assert 'id="bulk-settings-form"' in template
-    assert 'max-h-[18rem]' in template
+    assert "max-h-[18rem]" in template
     assert "window.location.reload()" not in template
     assert "fetch('/api/dashboard/queue'" in script
     assert "replaceChildren" in script

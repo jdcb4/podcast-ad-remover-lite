@@ -8,7 +8,7 @@ from fastapi import BackgroundTasks, HTTPException
 from app.core.models import SubscriptionCreate
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
-from app.web.router import (
+from app.web.library import (
     bulk_delete_subscriptions,
     bulk_update_subscription_settings,
 )
@@ -51,7 +51,7 @@ def _create_user(conn, username, is_admin=False):
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir):
+async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -96,7 +96,9 @@ async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir):
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(isolated_data_dir):
+async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(
+    isolated_data_dir: Path,
+):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -136,7 +138,7 @@ async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(
 
 
 @pytest.mark.asyncio
-async def test_bulk_owner_assignment_is_admin_only_and_adds_membership(isolated_data_dir):
+async def test_bulk_owner_assignment_is_admin_only_and_adds_membership(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -172,7 +174,9 @@ def test_dashboard_contains_compact_table_and_bulk_editor():
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(isolated_data_dir):
+async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(
+    isolated_data_dir: Path,
+):
     init_db()
     repo = SubscriptionRepository()
     sub = repo.create(
@@ -196,7 +200,7 @@ async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(isol
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir):
+async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir: Path):
     init_db()
     repo = SubscriptionRepository()
     first = repo.create(
@@ -233,7 +237,7 @@ def test_bulk_delete_control_is_admin_only_and_warns_about_file_removal():
     template = open("app/web/templates/index.html", encoding="utf-8").read()
     script = open("app/web/static/js/bulk-subscriptions.js", encoding="utf-8").read()
 
-    assert '{% if user.is_admin %}' in template
+    assert "{% if user.is_admin %}" in template
     assert 'formaction="/subscriptions/bulk-delete"' in template
     assert 'data-bulk-action="delete"' in template
     assert "downloaded audio, processed files, transcripts, reports" in script
@@ -251,11 +255,11 @@ def test_dashboard_scripts_use_content_derived_cache_busting():
 
     assert static_asset_version("js/bulk-subscriptions.js") == expected
     assert (
-        "/static/js/bulk-subscriptions.js?v={{ "
-        "static_asset_version('js/bulk-subscriptions.js') }}"
+        "/static/js/bulk-subscriptions.js?v={{ static_asset_version('js/bulk-subscriptions.js') }}"
     ) in template
 
     from app.web.error_handlers import templates as error_templates
+
     assert error_templates.env.globals["static_asset_version"] is static_asset_version
 
 

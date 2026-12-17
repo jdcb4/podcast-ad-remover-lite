@@ -1,6 +1,8 @@
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.models import User
@@ -12,7 +14,6 @@ from app.main import app
 from app.web.auth_utils import hash_password
 from app.web.template_filters import local_time
 
-
 MIGRATION = "20260910_0015_timestamp_provenance"
 OLD_LOGIN = "2026-09-01 12:00:00"
 
@@ -23,7 +24,9 @@ def seed_history(processed_at):
             "INSERT INTO users(id,username,password_hash,is_admin,last_login) VALUES(1,'reader',?,1,?)",
             (hash_password("test-password"), OLD_LOGIN),
         )
-        conn.execute("INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(1,'https://example.com/feed','Show','show')")
+        conn.execute(
+            "INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(1,'https://example.com/feed','Show','show')"
+        )
         conn.execute(
             """INSERT INTO episodes(id,subscription_id,guid,title,original_url,status,processed_at,
                                     local_filename,published_guid,pub_date)
@@ -34,9 +37,15 @@ def seed_history(processed_at):
         conn.commit()
 
 
-def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(isolated_data_dir, monkeypatch):
+def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     with monkeypatch.context() as patch:
-        patch.setattr(database, "FORMAL_MIGRATIONS", [m for m in database.FORMAL_MIGRATIONS if m[0] != MIGRATION])
+        patch.setattr(
+            database,
+            "FORMAL_MIGRATIONS",
+            [m for m in database.FORMAL_MIGRATIONS if m[0] != MIGRATION],
+        )
         init_db()
         seed_history("2026-01-02T12:34:56.123456")
 
@@ -46,7 +55,12 @@ def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(isolated
     with get_db_connection() as conn:
         user = dict(conn.execute("SELECT * FROM users WHERE id=1").fetchone())
         episode = dict(conn.execute("SELECT * FROM episodes WHERE id=7").fetchone())
-        assert conn.execute("SELECT COUNT(*) FROM schema_migrations WHERE version=?", (MIGRATION,)).fetchone()[0] == 1
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version=?", (MIGRATION,)
+            ).fetchone()[0]
+            == 1
+        )
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert user["last_login"] == OLD_LOGIN
     assert user["last_login_is_utc"] == 0
@@ -63,10 +77,13 @@ def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(isolated
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert "last_login_is_utc" not in {r[1] for r in conn.execute("PRAGMA table_info(users)")}
         assert conn.execute("SELECT last_login FROM users WHERE id=1").fetchone()[0] == OLD_LOGIN
-        assert conn.execute("SELECT processed_at FROM episodes WHERE id=7").fetchone()[0] == episode["processed_at"]
+        assert (
+            conn.execute("SELECT processed_at FROM episodes WHERE id=7").fetchone()[0]
+            == episode["processed_at"]
+        )
 
 
-def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_dir):
+def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_dir: Path):
     init_db()
     # A recent value ensures the real queue/history endpoint includes this row.
     with get_db_connection() as conn:
@@ -90,14 +107,18 @@ def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_di
     assert row["pub_date"] == "2026-09-01T02:00:00Z"
 
 
-def test_new_login_and_completion_atomically_replace_legacy_provenance(isolated_data_dir, monkeypatch):
+def test_new_login_and_completion_atomically_replace_legacy_provenance(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
     init_db()
     seed_history("2026-09-01 12:00:00")
     fixed = datetime(2026, 9, 10, 2, 3, 4)
-    monkeypatch.setattr("app.web.router.now_utc", lambda: fixed)
+    monkeypatch.setattr("app.web.accounts.now_utc", lambda: fixed)
     monkeypatch.setattr("app.infra.repository.now_utc", lambda: fixed)
     client = TestClient(app)
-    response = client.post("/login", data={"username": "reader", "password": "test-password"}, follow_redirects=False)
+    response = client.post(
+        "/login", data={"username": "reader", "password": "test-password"}, follow_redirects=False
+    )
     assert response.status_code == 302
 
     repo = EpisodeRepository()

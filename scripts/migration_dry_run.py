@@ -16,8 +16,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.core.config import settings
-from app.infra.database import init_db
 from app.infra.backup import backup_database
+from app.infra.database import init_db
 
 
 @dataclass(frozen=True)

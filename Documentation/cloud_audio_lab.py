@@ -28,9 +28,7 @@ def copy_ranges(source: Path, output: Path, intervals: list[tuple[int, int]]) ->
                 or header[3] >> 6 == 3
                 or not BITRATES[header[2] >> 4]
             ):
-                raise ValueError(
-                    "Expected untagged MPEG-1 Layer III stereo, 44.1 kHz, no CRC"
-                )
+                raise ValueError("Expected untagged MPEG-1 Layer III stereo, 44.1 kHz, no CRC")
             size = 144000 * BITRATES[header[2] >> 4] // RATE + ((header[2] >> 1) & 1)
             payload = src.read(size - 4)
             if len(payload) != size - 4:
@@ -83,9 +81,7 @@ def copy_ranges(source: Path, output: Path, intervals: list[tuple[int, int]]) ->
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
-    parser.add_argument(
-        "destination", type=Path, help="New directory for disposable results"
-    )
+    parser.add_argument("destination", type=Path, help="New directory for disposable results")
     args = parser.parse_args()
     args.destination.mkdir()
     for name, ranges in [

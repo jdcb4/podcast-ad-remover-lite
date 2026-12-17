@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from app.core.models import SubscriptionCreate
 from app.core.subscription_settings import resolve_subscription_row
 from app.infra.database import get_db_connection, init_db
@@ -59,7 +61,9 @@ def test_resolver_uses_four_group_flags_without_overwriting_stored_values():
     assert resolved["setting_overrides"]["append_summary"] == 1
 
 
-def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(isolated_data_dir):
+def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(
+    isolated_data_dir: Path,
+):
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -92,15 +96,15 @@ def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(isol
 
     repo.update_settings(
         sub.id,
-        False,
-        True,
-        False,
-        False,
-        "Podcast rule",
-        False,
-        False,
-        False,
-        False,
+        remove_ads=False,
+        remove_promos=True,
+        remove_intros=False,
+        remove_outros=False,
+        custom_instructions="Podcast rule",
+        append_summary=False,
+        append_title_intro=False,
+        ai_rewrite_description=False,
+        ai_audio_summary=False,
         retention_days=30,
         manual_retention_days=14,
         retention_limit=3,
@@ -116,24 +120,39 @@ def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(isol
     assert explicit.custom_instructions == "Podcast rule"
 
 
-def test_settings_form_displays_effective_inherited_values_and_keeps_overrides_reversible(isolated_data_dir):
-    from tests.test_v2_interface import web
+def test_settings_form_displays_effective_inherited_values_and_keeps_overrides_reversible(
+    isolated_data_dir: Path,
+):
+    from html.parser import HTMLParser
+
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from starlette.middleware.sessions import SessionMiddleware
-    from html.parser import HTMLParser
+
+    from tests.test_v2_interface import web
+
     class Inputs(HTMLParser):
         def handle_starttag(self, tag, attrs):
             values = dict(attrs)
-            if tag == 'input' and values.get('name') == 'retention_limit':
+            if tag == "input" and values.get("name") == "retention_limit":
                 self.field = values
+
     init_db()
-    sub = SubscriptionRepository().create(SubscriptionCreate(feed_url='https://example.org/rss'), 'Show', 'show', retention_limit=2, inherit_retention=True)
+    sub = SubscriptionRepository().create(
+        SubscriptionCreate(feed_url="https://example.org/rss"),
+        "Show",
+        "show",
+        retention_limit=2,
+        inherit_retention=True,
+    )
     with get_db_connection() as conn:
-        conn.execute('UPDATE app_settings SET default_retention_limit=5 WHERE id=1')
+        conn.execute("UPDATE app_settings SET default_retention_limit=5 WHERE id=1")
         conn.commit()
-    app = FastAPI(); app.add_middleware(SessionMiddleware,secret_key='fixture'); app.include_router(web.router)
-    page = Inputs(); page.feed(TestClient(app).get(f'/subscriptions/{sub.id}').text)
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="fixture")
+    app.include_router(web.router)
+    page = Inputs()
+    page.feed(TestClient(app).get(f"/subscriptions/{sub.id}").text)
     field = page.field
-    assert field['value']=='5' and field['data-effective-value']=='5'
-    assert field['data-override-value']=='2' and 'disabled' in field
+    assert field["value"] == "5" and field["data-effective-value"] == "5"
+    assert field["data-override-value"] == "2" and "disabled" in field

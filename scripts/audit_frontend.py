@@ -1,4 +1,5 @@
 """Audit npm dependencies; one explicitly approved build-only exception."""
+
 import json
 import shutil
 import subprocess
@@ -24,13 +25,17 @@ def audit_failures(report, lock):
             return False
         via = item.get("via", [])
         return bool(via) and all(
-            excepted(cause, seen | {name}) if isinstance(cause, str) else
-            name == "braces" and cause.get("url") == ADVISORY
+            excepted(cause, seen | {name})
+            if isinstance(cause, str)
+            else name == "braces" and cause.get("url") == ADVISORY
             for cause in via
         )
 
-    return [name for name, item in vulnerabilities.items()
-            if item["severity"] in {"moderate", "high", "critical"} and not excepted(name)]
+    return [
+        name
+        for name, item in vulnerabilities.items()
+        if item["severity"] in {"moderate", "high", "critical"} and not excepted(name)
+    ]
 
 
 def main():

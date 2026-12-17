@@ -1,11 +1,13 @@
 """Bounded, raster-only unified-feed artwork stored by content hash."""
+
+import os
+import tempfile
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-import os
-import tempfile
 
 from PIL import Image, UnidentifiedImageError
+
 from app.core.config import settings
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024

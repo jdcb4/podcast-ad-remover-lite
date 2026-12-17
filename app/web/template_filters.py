@@ -9,10 +9,10 @@ from app.core.time_utils import now_utc, utc_iso
 
 def format_duration(seconds):
     if not seconds:
-        return '-'
+        return "-"
     minutes, seconds = divmod(int(seconds), 60)
     hours, minutes = divmod(minutes, 60)
-    return f'{hours}:{minutes:02d}:{seconds:02d}' if hours else f'{minutes}:{seconds:02d}'
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
 
 
 def simple_markdown(text):
@@ -212,7 +212,7 @@ def local_time(value, fmt="compact", known_utc=True):
         if not known_utc:
             return Markup(
                 '<span data-timezone="unknown" title="Historical timestamp; original timezone was not recorded.">'
-                '{} (timezone unknown)</span>'
+                "{} (timezone unknown)</span>"
             ).format(renderer(value))
         return Markup(escape(str(value)))
     return Markup('<time datetime="{}" data-lt="{}" title="{}">{}</time>').format(
