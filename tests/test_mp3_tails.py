@@ -24,10 +24,17 @@ def ape(*, header: bool = True, size: int = 103, items: int = 1) -> bytes:
     return (block(flags | (1 << 29)) if header else b"") + item + block(flags)
 
 
+def acast_tag() -> bytes:
+    tag = bytearray(ape())
+    struct.pack_into("<I", tag, 20, 0xE0000000)
+    struct.pack_into("<I", tag, len(tag) - 12, 0xD0000000)
+    return bytes(tag)
+
+
 @pytest.mark.parametrize(
     "tail",
-    [ape(), ape(header=False), ape() + ID3V1, FRAME[:-26], SMALL_FRAME[:-10]],
-    ids=["ape", "footer_only", "ape_and_id3", "short_cbr", "short_vbr"],
+    [ape(), acast_tag(), ape(header=False), ape() + ID3V1, FRAME[:-26], SMALL_FRAME[:-10]],
+    ids=["ape", "acast", "footer_only", "ape_and_id3", "short_cbr", "short_vbr"],
 )
 def test_upload_and_render_exclude_tail(tmp_path: Path, tail: bytes) -> None:
     src = tmp_path / "source.mp3"
@@ -69,6 +76,8 @@ def test_only_drop_matching_nearly_complete_frame_at_eof(
         FRAME * 8 + b"\xff\xfb\x90\xc4" + bytes(387),
         FRAME * 8 + b"\xff\xfb\x00\x64",
         FRAME * 8 + ape(size=0xFFFFFFFF),
+        FRAME * 8 + ape()[:32] + acast_tag()[32:],
+        FRAME * 8 + acast_tag()[:32] + ape()[32:],
         FRAME * 8 + ape(items=2),
         FRAME * 8 + ape()[32:],
         FRAME * 8 + ape()[:-32] + ape(size=104)[-32:],
@@ -86,6 +95,8 @@ def test_only_drop_matching_nearly_complete_frame_at_eof(
         "channel_change",
         "free_format",
         "oversized_tag",
+        "acast_footer_only_mismatch",
+        "acast_header_only_mismatch",
         "wrong_item_count",
         "missing_header",
         "header_mismatch",
