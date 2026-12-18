@@ -33,7 +33,7 @@ Audio leaves your server for transcription. Analysis receives transcript and epi
 
 **Read the [cutover guide](Documentation/Deployment.md) before mounting existing data.** Never run two instances against one library. Preserve the public URL, session secret, database and any separate media volume.
 
-Lite copies MP3 frames and converts supported AAC-in-MP4 with FAAD and LAME. The supported image needs no local Whisper, GPU or FFmpeg. YouTube acquisition, Ogg and unusual MP3 streams are unsupported. Review edits before relying on them. This tool cannot guarantee redaction.
+Lite copies MP3 frames and converts supported AAC-in-MP4 with FAAD and LAME. The supported image needs no local Whisper, GPU or FFmpeg. Lite handles bounded APEv2 tags and [minor damage to the last frame](Documentation/Architecture.md#mp3-end-of-file-handling). YouTube acquisition, Ogg and unusual MP3 streams are unsupported. Review edits before relying on them. This tool cannot guarantee redaction.
 
 [Paired trials](Documentation/CLOUD_TRIALS.md) measured 61 MiB idle and 154 MiB peak on a short episode. At 335.5 hours per month, observed rates project US$4.14 with free analysis or $6.57 with Luna Medium. Retries, speech and provider rates affect cost.
 

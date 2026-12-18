@@ -1,5 +1,6 @@
 """Bounded MP3 frame indexing, upload slicing and lossless payload copying."""
 
+import logging
 import math
 import struct
 import subprocess
@@ -7,30 +8,87 @@ import tempfile
 import wave
 from array import array
 from bisect import bisect_right
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import BinaryIO
 
 RATES = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
 LOW = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
 
 
+logger = logging.getLogger(__name__)
+_APE_HEADER_PRESENT = 1 << 31
+_APE_IS_HEADER = 1 << 29
+_MAX_SHORTFALL = 32
+
+
+def _check_ape_items(stream: BinaryIO, start: int, end: int, count: int) -> None:
+    """Validate the item boundaries without loading values such as embedded artwork."""
+    if count > 4096:
+        raise ValueError("Too many APEv2 items")
+    pos = start
+    for _ in range(count):
+        stream.seek(pos)
+        # Four-byte length, four-byte flags, a 2..255 byte key and a null byte.
+        prefix = stream.read(min(264, end - pos))
+        terminator = prefix.find(b"\0", 8)
+        if terminator < 10 or not all(32 <= b <= 126 for b in prefix[8:terminator]):
+            raise ValueError("Invalid APEv2 item key")
+        pos += terminator + 1 + int.from_bytes(prefix[:4], "little")
+        if pos > end:
+            raise ValueError("APEv2 item exceeds tag")
+    if pos != end:
+        raise ValueError("Inconsistent APEv2 item count")
+
+
+def _audio_end(stream: BinaryIO, length: int) -> int:
+    """Return the exclusive audio boundary. Never search for a new sync inside the stream."""
+    if length >= 128:
+        stream.seek(length - 128)
+        if stream.read(3) == b"TAG":
+            length -= 128
+    if length < 32:
+        return length
+    stream.seek(length - 32)
+    footer = stream.read(32)
+    if not footer.startswith(b"APETAGEX"):
+        return length
+    version, size, count, flags = struct.unpack_from("<4I", footer, 8)
+    if version != 2000 or not 32 <= size <= length or flags not in (0, _APE_HEADER_PRESENT):
+        raise ValueError("Invalid APEv2 footer")
+    # APEv2 size includes the footer but excludes the optional matching header.
+    items = length - size
+    start = items
+    if flags & _APE_HEADER_PRESENT:
+        start -= 32
+        if start < 0:
+            raise ValueError("Missing APEv2 header")
+        stream.seek(start)
+        expected = footer[:20] + struct.pack("<I", flags | _APE_IS_HEADER) + footer[24:]
+        if stream.read(32) != expected:
+            raise ValueError("Mismatched APEv2 header")
+    _check_ape_items(stream, items, length - 32, count)
+    return start
+
+
+def _audio_start(stream: BinaryIO) -> int:
+    head = stream.read(10)
+    if head[:3] != b"ID3":
+        return 0
+    if len(head) != 10 or max(head[6:]) > 127:
+        raise ValueError("Invalid ID3 header")
+    size = sum(x << (7 * (3 - i)) for i, x in enumerate(head[6:]))
+    return 10 + size + (10 if head[3] == 4 and head[5] & 16 else 0)
+
+
 class MP3:
-    def __init__(self, path):
+    def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.offsets = array("Q")
-        length = self.path.stat().st_size
+        file_size = self.path.stat().st_size
         with self.path.open("rb") as f:
-            head = f.read(10)
-            pos = 0
-            if head[:3] == b"ID3":
-                if len(head) != 10 or max(head[6:]) > 127:
-                    raise ValueError("Invalid ID3 header")
-                pos = 10 + sum(x << (7 * (3 - i)) for i, x in enumerate(head[6:]))
-                if head[3] == 4 and head[5] & 16:
-                    pos += 10
-            if length >= 128:
-                f.seek(-128, 2)
-                if f.read(3) == b"TAG":
-                    length -= 128
+            pos = _audio_start(f)
+            length = _audio_end(f, file_size)
             f.seek(pos)
             while pos < length:
                 h = f.read(4)
@@ -49,9 +107,23 @@ class MP3:
                 rate = (44100, 48000, 32000)[(h[2] >> 2) & 3] // {3: 1, 2: 2, 0: 4}[version]
                 mono = h[3] >> 6 == 3
                 size = (144000 if full else 72000) * (RATES if full else LOW)[h[2] >> 4] // rate
-                if not size or pos + size + (h[2] >> 1 & 1) > length:
-                    raise ValueError("Invalid or truncated MP3 frame")
+                if not size:
+                    raise ValueError("Invalid MP3 bitrate")
                 size += h[2] >> 1 & 1
+                if self.offsets and (rate, mono) != (self.rate, self.mono):
+                    raise ValueError("MP3 format changes midstream")
+                if pos + size > length:
+                    # Only tolerate a near-complete final frame at physical EOF. Leave
+                    # the source untouched and point the sentinel at the last good byte boundary.
+                    missing = pos + size - length
+                    if (
+                        length != file_size
+                        or len(self.offsets) < 2
+                        or missing > min(_MAX_SHORTFALL, size // 10)
+                    ):
+                        raise ValueError("Invalid or truncated MP3 frame")
+                    logger.warning("Dropping incomplete final MP3 frame (%d bytes short)", missing)
+                    break
                 if not self.offsets:
                     self.rate, self.mono, self.full = rate, mono, full
                     self.frame_time = (1152 if full else 576) / rate
@@ -65,18 +137,18 @@ class MP3:
                         pos += size
                         continue
                 else:
-                    if (rate, mono) != (self.rate, self.mono):
-                        raise ValueError("MP3 format changes midstream")
                     f.seek(size - 4, 1)
                 self.offsets.append(pos)
                 pos += size
             if not self.offsets:
                 raise ValueError("No MP3 audio frames")
-            self.offsets.append(length)
+            self.offsets.append(pos)
         self.count = len(self.offsets) - 1
         self.duration = self.count * self.frame_time
 
-    def windows(self, seconds=1200, max_bytes=22_000_000, overlap=20):
+    def windows(
+        self, seconds: float = 1200, max_bytes: int = 22_000_000, overlap: float = 20
+    ) -> Iterator[tuple[int, int]]:
         start = 0
         while start < self.count:
             stop = min(
@@ -94,13 +166,13 @@ class MP3:
                 raise ValueError("Overlap exceeds window")
             start = nxt
 
-    def synthetic_header(self, index):
+    def synthetic_header(self, index: int) -> bytes:
         return self.header[:2] + bytes([index << 4 | self.header[2] & 12, self.header[3]])
 
-    def frame_size(self, index):
+    def frame_size(self, index: int) -> int:
         return (144000 if self.full else 72000) * (RATES if self.full else LOW)[index] // self.rate
 
-    def primer(self, f, start):
+    def primer(self, f: BinaryIO, start: int) -> bytes:
         if start == 0:
             return b""
         f.seek(self.offsets[start] + 4)
@@ -119,16 +191,27 @@ class MP3:
         return self.synthetic_header(14) + tail.rjust(self.frame_size(14) - 4, b"\0")
 
 
-def render(output, parts):
+def _copy_payload(src: BinaryIO, dst: BinaryIO, offset: int, end: int) -> None:
+    src.seek(offset)
+    remaining = end - offset
+    while remaining:
+        block = src.read(min(remaining, 256 * 1024))
+        if not block:
+            raise ValueError("Source changed while copying MP3")
+        dst.write(block)
+        remaining -= len(block)
+
+
+def render(output: str | Path, parts: Sequence[tuple[MP3, int, int]]) -> float:
     """Write a Xing index and stream whole frame ranges. Return the initial primer delay."""
     first = parts[0][0]
     # Use a large enough metadata frame for all supported rates.
     size = first.frame_size(12)
     positions = array("Q")
-    delay = 0
+    delay = 0.0
     with Path(output).open("wb") as dst:
         dst.write(bytes(size))
-        for audio, start, stop in parts:
+        for part_index, (audio, start, stop) in enumerate(parts):
             if not 0 <= start < stop <= audio.count or (audio.rate, audio.mono) != (
                 first.rate,
                 first.mono,
@@ -136,22 +219,15 @@ def render(output, parts):
                 raise ValueError("Incompatible MP3 range")
             with audio.path.open("rb") as src:
                 primer = audio.primer(src, start)
+                if primer and part_index == 0:
+                    delay = first.frame_time
                 if primer:
-                    if not positions:
-                        delay = first.frame_time
                     positions.append(dst.tell())
                     dst.write(primer)
                 offset = audio.offsets[start]
                 base = dst.tell() - offset
                 positions.extend(base + audio.offsets[i] for i in range(start, stop))
-                src.seek(offset)
-                remaining = audio.offsets[stop] - offset
-                while remaining:
-                    block = src.read(min(remaining, 256 * 1024))
-                    if not block:
-                        raise ValueError("Source changed while copying MP3")
-                    dst.write(block)
-                    remaining -= len(block)
+                _copy_payload(src, dst, offset, audio.offsets[stop])
         length = dst.tell()
         toc = bytes(
             [0]
@@ -269,10 +345,10 @@ def edit(source, output, cuts, tones):
     if not ranges:
         raise EmptyAudioResult("No retained MP3 frames")
     with tempfile.TemporaryDirectory() as folder:
-        parts = []
-        cues = {}
+        parts: list[tuple[MP3, int, int]] = []
+        cues: dict[str, tuple[MP3, int, int]] = {}
 
-        def add(name):
+        def add(name: str) -> None:
             if tones and tones.get(name):
                 if name not in cues:
                     cues[name] = accessory(tone_path(name), audio, folder)
