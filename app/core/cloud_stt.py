@@ -7,6 +7,7 @@ import math
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal, TypedDict
 
 import httpx
 
@@ -44,6 +45,19 @@ def identity(values):
         stt_route=route,
         stt_version=3,
     )
+
+
+class _Phrase(TypedDict):
+    start: float
+    end: float
+    text: str
+
+
+class _Slice(TypedDict):
+    rows: list[_Phrase]
+    delay: float
+    seconds: float | None
+    cost: float | None
 
 
 class ShortenWindow(ValueError):
@@ -182,13 +196,13 @@ def _gap_phrases(result, offset: float, bounds: tuple[float, float], duration: f
     return normalize({"words": words}, duration) if len(words) >= 4 else []
 
 
-def _repair_candidates(segments, audio: MP3):
+def _repair_candidates(segments: list[dict[str, float | str]], audio: MP3):
     """Probe at most three internal gaps with three seconds of surrounding speech."""
     cursor = 0.0
     probes = 0
-    for row in sorted(segments, key=lambda item: item["start"]):
-        lo, hi = cursor, row["start"]
-        cursor = max(cursor, row["end"])
+    for row in sorted(segments, key=lambda item: float(item["start"])):
+        lo, hi = cursor, float(row["start"])
+        cursor = max(cursor, float(row["end"]))
         if lo and 12 <= hi - lo <= 35:
             start = max(0, round((lo - 3) / audio.frame_time))
             stop = min(audio.count, round((hi + 3) / audio.frame_time))
@@ -207,12 +221,12 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
     audio = MP3(path)
     gemini = provider == "gemini"
     pending = list(audio.windows(300, 7_000_000) if gemini else audio.windows())
-    collected = []
-    usages = []
+    collected: list[dict[str, float | str]] = []
+    usages: list[dict[str, float | bool | None]] = []
     previous = 0
     calls = 0
     cache_path = Path(path).parent / "stt-cache.json"
-    cache = {}
+    cache: dict[str, _Slice] = {}
     if fingerprint and cache_path.exists():
         cache = json.loads(cache_path.read_text(encoding="utf8"))
     with (
@@ -221,7 +235,9 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
     ):
         clip = Path(directory) / "slice.mp3"
 
-        def fetch(start, stop, *, repair=False):
+        def fetch(
+            start: int, stop: int, *, repair: tuple[float, float] | Literal[False] = False
+        ) -> _Slice:
             nonlocal calls
             uid = hashlib.sha256(
                 json.dumps([fingerprint, meta, start, stop, repair]).encode()
@@ -240,7 +256,7 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
                 else:
                     rows = normalize(result, duration)
             usage = result.get("usage") or {}
-            cache[uid] = dict(
+            cache[uid] = _Slice(
                 rows=rows,
                 delay=delay,
                 seconds=usage.get("seconds"),
@@ -272,7 +288,7 @@ def transcribe(path, values, progress=None, *, fingerprint=None):
                 _owned_rows(entry["rows"], offset, left, right, audio.duration, len(usages))
             )
             previous = stop
-            usages.append({k: entry[k] for k in ("seconds", "cost")})
+            usages.append({"seconds": entry["seconds"], "cost": entry["cost"]})
             if progress:
                 progress(min(right, audio.duration), audio.duration)
         if meta["stt_model"] == TURBO and meta["stt_route"] == "deepinfra":
