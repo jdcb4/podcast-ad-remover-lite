@@ -17,8 +17,9 @@ LOW = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
 
 
 logger = logging.getLogger(__name__)
-_APE_HEADER_PRESENT = 1 << 31
-_APE_IS_HEADER = 1 << 29
+# Footer flags -> required header flags. Accept only the observed Acast
+# pair alongside standard APEv2, without masking unknown flag bits.
+_APE_HEADER_FLAGS = {0x80000000: 0xA0000000, 0xD0000000: 0xE0000000}
 _MAX_SHORTFALL = 32
 
 
@@ -54,17 +55,17 @@ def _audio_end(stream: BinaryIO, length: int) -> int:
     if not footer.startswith(b"APETAGEX"):
         return length
     version, size, count, flags = struct.unpack_from("<4I", footer, 8)
-    if version != 2000 or not 32 <= size <= length or flags not in (0, _APE_HEADER_PRESENT):
+    if version != 2000 or not 32 <= size <= length or flags not in (0, *_APE_HEADER_FLAGS):
         raise ValueError("Invalid APEv2 footer")
     # APEv2 size includes the footer but excludes the optional matching header.
     items = length - size
     start = items
-    if flags & _APE_HEADER_PRESENT:
+    if flags:
         start -= 32
         if start < 0:
             raise ValueError("Missing APEv2 header")
         stream.seek(start)
-        expected = footer[:20] + struct.pack("<I", flags | _APE_IS_HEADER) + footer[24:]
+        expected = footer[:20] + struct.pack("<I", _APE_HEADER_FLAGS[flags]) + footer[24:]
         if stream.read(32) != expected:
             raise ValueError("Mismatched APEv2 header")
     _check_ape_items(stream, items, length - 32, count)
