@@ -1,4 +1,5 @@
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -186,7 +187,7 @@ def test_parse_feed_and_episodes_from_sample_rss(monkeypatch: pytest.MonkeyPatch
             "file_size": 12345,
         }
     ]
-    assert episodes[0]["pub_date"].year == 2024
+    assert episodes[0]["pub_date"] == datetime(2024, 1, 1, 10, tzinfo=UTC).replace(tzinfo=None)
 
 
 def test_parse_problematic_feed_reproduces_issue(monkeypatch: pytest.MonkeyPatch):
@@ -224,3 +225,31 @@ def test_parse_problematic_feed_reproduces_issue(monkeypatch: pytest.MonkeyPatch
     except ValueError as e:
         # If the bug raises a specific ValueError (like d.bozo), it will get caught here.
         pytest.fail(f"FeedManager raised an unexpected ValueError: {e}")
+
+
+@pytest.mark.parametrize(
+    ("days", "expected"),
+    [
+        ([1, 3, 2, 3], [1, 3, 2, 0]),
+        ([1, None, 3, 0, 2], [2, 1, 4, 3, 0]),
+        ([None, 0, None], [0, 1, 2]),
+    ],
+)
+def test_discovery_ranks_dated_slots_only(
+    monkeypatch: pytest.MonkeyPatch, days: list[int | None], expected: list[int]
+) -> None:
+    items: list[str] = []
+    for index, day in enumerate(days):
+        date = f"{day:02} Jan 2024 10:00:00 GMT" if day else "invalid"
+        published = "" if day is None else f"<pubDate>{date}</pubDate>"
+        items.append(
+            f'<item><guid>item-{index}</guid>{published}<enclosure type="audio/mpeg" url="https://example.org/{index}.mp3"/></item>'
+        )
+    document = ('<rss version="2.0"><channel>' + "".join(items) + "</channel></rss>").encode()
+
+    def fetch(url: str) -> bytes:
+        return document
+
+    monkeypatch.setattr(FeedManager, "_fetch_feed", staticmethod(fetch))
+    episodes = FeedManager.parse_episodes("https://example.org/feed")
+    assert [episode["guid"] for episode in episodes] == [f"item-{i}" for i in expected]

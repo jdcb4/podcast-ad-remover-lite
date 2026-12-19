@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Rank dated audio entries newest first before applying the automatic episode limit. Preserve publisher order for ties and keep undated items in their original positions. Existing unprocessed items may now enter the queue.
+- Identify Lite on media requests through redirects and serve a public robots.txt discouraging Meta-WebIndexer audio downloads.
+
 - Accept validated APEv2 trailers (including paired Acast flags) and omit a nearly complete final MP3 frame when its payload is short by at most 32 bytes and 10%. Preserve all complete frames and log the omission. Midstream errors still stop processing.
 
 - Verify cached media before reuse, preserve clean audio on failed narration and propagate unexpected legacy schema failures.

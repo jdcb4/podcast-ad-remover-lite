@@ -3,6 +3,7 @@
 import hashlib
 import json
 import time
+from datetime import datetime
 from urllib.parse import urljoin
 from uuid import uuid4
 
@@ -39,7 +40,10 @@ def discover_history(url):
                 )
             if item["guid"] not in seen_guids:
                 seen_guids[item["guid"]] = item["original_url"]
-                item["pub_date"] = item["pub_date"].isoformat() if item["pub_date"] else None
+                published = item["pub_date"]
+                item["pub_date"] = (
+                    published.isoformat() if isinstance(published, datetime) else None
+                )
                 entries.append(item)
         if len(entries) > 10000:
             raise ValueError("History exceeds 10,000 episodes; nothing was queued.")

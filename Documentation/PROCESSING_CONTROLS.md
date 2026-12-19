@@ -33,3 +33,9 @@ Migration `20261010_0027_pause_statistics` adds default-off pause columns and in
 The migration imports retained episodes with known processing dates and attaches current memberships only when their recorded added-at date precedes processing. Previously removed media and past membership intervals cannot be reconstructed. Imported history may be incomplete and older timestamps may have the previous server timezone; these limits remain documented in this guide. Minimal early episode schemas import no invented history when required columns are absent. Re-running initialization does not duplicate imported records.
 
 For rollback, retain the previous immutable image and pre-migration database backup. Restore the matching database backup with the app stopped as described in RECOVERY.md; do not drop columns or clear media in place. Older code will not honor the new pause controls, so keep processing disabled during rollback if a pause must remain effective.
+
+## Automatic discovery order
+
+Lite ranks dated audio entries by descending UTC publication date before applying the effective feed limit. Equal dates retain source order. Missing or invalid dates retain their feed positions, so an entirely undated feed follows publisher order. Manual archive previews retain publisher order. After upgrading, unprocessed episodes newly inside the limit can queue on the next scan. Check historical and series-ordered feeds before rollout. Paused feeds stay paused and failed jobs need a separate retry.
+
+Media requests identify Lite as a personal RSS podcast client at every validated redirect. This does not change requests to AI providers or RSS metadata retrieval. The public robots.txt asks Meta-WebIndexer to avoid /audio/. Enforcing this requires a separate host-specific edge rule matching the crawler's user agent. Other clients receive no new restrictions.
