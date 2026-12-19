@@ -213,3 +213,21 @@ async def test_feed_auth_accepts_hashed_standalone_basic_auth(isolated_data_dir:
 
     assert response.status_code == 200
     assert calls == ["/feeds/example.xml"]
+
+
+@pytest.mark.asyncio
+async def test_public_robots_policy_with_login_enabled(isolated_data_dir: Path) -> None:
+    import httpx
+
+    from app.main import app
+
+    init_db()
+    enable_dashboard_auth()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await client.get("/robots.txt")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/plain")
+        assert response.text == "User-agent: Meta-WebIndexer\nDisallow: /audio/\n"
+        assert (await client.get("/admin/queue")).is_redirect

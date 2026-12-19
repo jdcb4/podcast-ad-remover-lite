@@ -131,7 +131,7 @@ class RssSourceAdapter:
         last_cancel_check = datetime.now()
         try:
             async with httpx.AsyncClient(trust_env=settings.ALLOW_PRIVATE_FEEDS) as client:
-                async with async_stream_get(client, media_url, timeout=300.0) as response:
+                async with async_stream_get(client, media_url) as response:
                     response.raise_for_status()
                     total = validate_rss_download_response(
                         media_url, str(response.url), response.headers, free_space

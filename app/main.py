@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 
 from fastapi import FastAPI
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import is_default_session_secret, settings
@@ -253,6 +254,11 @@ app.mount("/feeds", StaticFiles(directory=settings.FEEDS_DIR), name="feeds")
 # Audio is served dynamically via audio_routes for listen tracking
 # Mount general static files (css, js, images)
 app.mount("/static", StaticFiles(directory="app/web/static"), name="static")
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
+def crawler_policy() -> str:
+    return "User-agent: Meta-WebIndexer\nDisallow: /audio/\n"
 
 
 @app.get("/health")

@@ -8,6 +8,7 @@ import asyncio
 import ipaddress
 import socket
 import sqlite3
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, contextmanager
 from urllib.parse import urljoin
 
@@ -84,7 +85,9 @@ def stream_get(client, url: str, *, timeout=30.0):
 
 
 @asynccontextmanager
-async def async_stream_get(client, url: str, *, timeout=300.0):
+async def async_stream_get(
+    client: httpx.AsyncClient, url: str, *, request_timeout: float = 300.0
+) -> AsyncGenerator[httpx.Response]:
     redirect_limit = await asyncio.to_thread(max_download_redirects)
     visited = set()
     for hop in range(redirect_limit + 1):
@@ -92,13 +95,15 @@ async def async_stream_get(client, url: str, *, timeout=300.0):
             raise ValueError("Redirect loop detected")
         visited.add(url)
         target, headers, extensions = await asyncio.to_thread(request_target, url)
+        # Identify the podcast client on every validated media redirect, including CDNs.
+        headers["User-Agent"] = "PodcastAdRemoverLite/0.1 (personal RSS podcast client)"
         async with client.stream(
             "GET",
             target,
             headers=headers,
             extensions=extensions,
             follow_redirects=False,
-            timeout=timeout,
+            timeout=request_timeout,
         ) as response:
             if not response.is_redirect:
                 yield response

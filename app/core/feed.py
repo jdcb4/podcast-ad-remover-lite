@@ -2,9 +2,10 @@ import logging
 import re
 from calendar import timegm
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import wraps
-from typing import Optional, Tuple
+from time import struct_time
+from typing import cast
 
 import feedparser
 import httpx
@@ -55,6 +56,20 @@ class FeedDocument(bytes):
         return document
 
 
+def _order_for_discovery(episodes: list[dict[str, object]]) -> None:
+    """Stable newest-first ordering in dated slots. Keep undated entries in place."""
+    dated: list[tuple[datetime, dict[str, object]]] = []
+    slots: list[int] = []
+    for index, episode in enumerate(episodes):
+        published = episode.get("pub_date")
+        if isinstance(published, datetime):
+            slots.append(index)
+            dated.append((published, episode))
+    dated.sort(key=lambda item: item[0], reverse=True)
+    for index, (_, episode) in zip(slots, dated, strict=True):
+        episodes[index] = episode
+
+
 class FeedManager:
     RSS_USER_AGENT = "PAR/2.0 (+RSS reader)"
 
@@ -86,7 +101,7 @@ class FeedManager:
                 return FeedDocument(b"".join(chunks), str(response.url))
 
     @staticmethod
-    def parse_feed(url: str) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:
+    def parse_feed(url: str) -> tuple[str, str, str | None, str]:
         """Parse feed and return (title, slug, image_url, description). Raises error if invalid."""
         d = feedparser.parse(FeedManager._fetch_feed(url))
         if d.bozo:
@@ -109,66 +124,69 @@ class FeedManager:
         return title, slug, image_url, description
 
     @staticmethod
-    def parse_episodes(url: str) -> list:
-        """Parse all episodes from feed."""
+    def parse_episodes(url: str) -> list[dict[str, object]]:
+        """Order for automatic discovery only. Archive previews retain publisher order."""
         d = feedparser.parse(FeedManager._fetch_feed(url))
-        return FeedManager.episodes_from_parsed(d)
+        episodes = FeedManager.episodes_from_parsed(cast(object, d))
+        _order_for_discovery(episodes)
+        return episodes
 
     @staticmethod
-    def episodes_from_parsed(d) -> list:
-        episodes = []
-
-        for entry in d.entries:
-            # Find audio enclosure
-            enclosure = next(
-                (l for l in entry.get("links", []) if l.get("type", "").startswith("audio/")), None
-            )
-            if not enclosure:
+    def episodes_from_parsed(d: object) -> list[dict[str, object]]:
+        episodes: list[dict[str, object]] = []
+        entries: list[dict[str, object]] = getattr(d, "entries", [])
+        for entry in entries:
+            links = entry.get("links")
+            if not isinstance(links, list):
                 continue
-
-            pub_date = None
-            if hasattr(entry, "published_parsed"):
-                # published_parsed is already a UTC struct_time; use timegm (not
-                # mktime, which would reinterpret it against the server's local
-                # DST rules and skew it by the DST offset for part of the year).
-                pub_date = datetime.fromtimestamp(
-                    timegm(entry.published_parsed), tz=timezone.utc
-                ).replace(tzinfo=None)
-
-            description = entry.get("summary", entry.get("description", ""))
-
-            # Parse duration
-            duration = 0
-            itunes_duration = entry.get("itunes_duration")
-            if itunes_duration:
-                try:
-                    if ":" in itunes_duration:
-                        parts = itunes_duration.split(":")
-                        if len(parts) == 3:
-                            h, m, s = map(int, parts)
-                            duration = h * 3600 + m * 60 + s
-                        elif len(parts) == 2:
-                            m, s = map(int, parts)
-                            duration = m * 60 + s
-                    else:
-                        duration = int(itunes_duration)
-                except ValueError:
-                    pass
-
+            enclosure = _audio_link(cast(list[object], links))
+            if enclosure is None:
+                continue
+            length = str(enclosure.get("length", ""))
             episodes.append(
                 {
-                    "guid": entry.get("id", enclosure.href),
+                    "guid": entry.get("id", enclosure["href"]),
                     "title": entry.get("title", "Unknown Episode"),
-                    "pub_date": pub_date,
-                    "original_url": enclosure.href,
-                    "duration": duration,
-                    "description": description,
-                    "file_size": int(enclosure.length)
-                    if hasattr(enclosure, "length")
-                    and enclosure.length
-                    and str(enclosure.length).isdigit()
-                    else 0,
+                    "pub_date": _published(entry.get("published_parsed")),
+                    "original_url": enclosure["href"],
+                    "duration": _duration(entry.get("itunes_duration")),
+                    "description": entry.get("summary", entry.get("description", "")),
+                    "file_size": int(length) if length.isdecimal() else 0,
                 }
             )
-
         return episodes
+
+
+def _audio_link(links: list[object]) -> dict[str, object] | None:
+    for link in links:
+        if isinstance(link, dict):
+            fields = cast(dict[object, object], link)
+            if (
+                str(fields.get("type", "")).startswith("audio/")
+                and isinstance(fields.get("href"), str)
+                and fields["href"]
+            ):
+                return {"href": fields["href"], "length": fields.get("length")}
+    return None
+
+
+def _published(value: object) -> datetime | None:
+    # Feedparser normalizes offsets to UTC. A malformed date may parse to None.
+    if not isinstance(value, struct_time):
+        return None
+    try:
+        return datetime.fromtimestamp(timegm(value), tz=UTC).replace(tzinfo=None)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _duration(value: object) -> int:
+    if not value:
+        return 0
+    try:
+        parts = [int(part) for part in str(value).split(":")]
+    except ValueError:
+        return 0
+    if len(parts) > 3:
+        return 0
+    return sum(part * 60**index for index, part in enumerate(reversed(parts)))

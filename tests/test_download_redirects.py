@@ -131,3 +131,22 @@ async def test_async_download_pins_dns_and_checks_each_redirect(restricted):
             async with async_stream_get(client, "https://public.test/audio"):
                 pytest.fail("Private redirect accepted")
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_audio_client_identifies_itself_across_redirects(restricted: None) -> None:
+    seen: list[tuple[str, str]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers["host"], request.headers["user-agent"]))
+        if len(seen) == 1:
+            return httpx.Response(302, headers={"Location": "https://cdn.test/media"})
+        return httpx.Response(200, content=b"ID3")
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client,
+        async_stream_get(client, "https://feed.test/audio") as response,
+    ):
+        assert response.status_code == 200
+    agent = "PodcastAdRemoverLite/0.1 (personal RSS podcast client)"
+    assert seen == [("feed.test", agent), ("cdn.test", agent)]

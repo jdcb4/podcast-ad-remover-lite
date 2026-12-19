@@ -107,15 +107,11 @@ async def auth_middleware(request: Request, call_next):
 
     # Skip dashboard auth for public paths after applying the global IP allowlist.
     if (
-        path in ["/health", "/login", "/request-access", "/submit-access-request"]
-        or path.startswith("/static/")
-        or path.startswith("/api/v1/")
+        path in ["/robots.txt", "/health", "/login", "/request-access", "/submit-access-request"]
         or path == "/subscribe"
-        or path.startswith("/subscribe/")
-        or path.startswith("/feeds/")
-        or path.startswith("/feed/")
-        or path.startswith("/artwork/")
-        or path.startswith("/audio/")
+        or path.startswith(
+            ("/static/", "/api/v1/", "/subscribe/", "/feeds/", "/feed/", "/artwork/", "/audio/")
+        )
     ):
         return await call_next(request)
 
