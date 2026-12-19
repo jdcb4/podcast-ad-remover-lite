@@ -2,7 +2,7 @@
 
 Keep your RSS server, library and editing at home. Lite sends audio to a transcription service, classifies the transcript with your chosen language model and publishes edited MP3s through individual and unified feeds.
 
-**Private development preview · 0.1.0 · use the dev branch.** The [original application](https://github.com/jdcb4/podcast-ad-remover) remains available with local transcription. Lite has independent releases. No stable image has been published.
+**Development preview · 0.1.0 · use the dev branch.** Lite is the maintained successor to [Podcast Ad Remover 2.1.1](https://github.com/jdcb4/podcast-ad-remover/tree/v2.1.1). That final local-transcription release is preserved for reference. Lite has its own [Docker images](https://hub.docker.com/r/jdcb4/podcast-ad-remover-lite) and no stable release yet. Read the [migration guide](Documentation/Deployment.md) before reusing an existing library.
 
 ## Start with an empty library
 
