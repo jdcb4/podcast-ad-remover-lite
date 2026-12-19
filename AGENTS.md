@@ -1,6 +1,6 @@
 # Podcast Ad Remover Lite
 
-This private project is independent of the original application. Work from dev. Keep main for approved releases. No approval from the original repository authorizes publication or deployment here. Verify the remote before pushing. Use only the Lite image namespace jdcb4/podcast-ad-remover-lite.
+This public project is independent of the original application. Work from dev. Keep main for approved releases. No approval from the original repository authorizes publication or deployment here. Verify the remote before pushing. Use only the Lite image namespace jdcb4/podcast-ad-remover-lite.
 
 Read Documentation/PROJECT_INDEX.md and relevant linked guides, then inspect the current implementation. Preserve SQLite and media compatibility, existing provider choices and public feed identities. Never delete, reset or rewrite user data during development. Schema changes need migrations and backup and rollback instructions.
 

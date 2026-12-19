@@ -60,7 +60,7 @@ silently imposed on existing installs.
 
 ## Provider and import boundaries
 
-Transcription remains local; the selected analysis endpoint receives transcript and episode context. Optional speech sends the requested title/summary text to its configured provider. A custom endpoint can be self-hosted, but it must support native structured outputs. Environment credentials override saved keys; custom endpoints never inherit a cloud provider key. Former Piper installations remain without speech until explicitly configured.
+The transcription provider receives episode audio. The selected analysis endpoint receives the transcript and episode context. Optional speech sends the requested title/summary text to its configured provider. A custom endpoint can be self-hosted, but it must support native structured outputs. Environment credentials override saved keys; custom endpoints never inherit a cloud provider key. Former Piper installations remain without speech until explicitly configured.
 
 OPML/text import accepts at most 100 entries and 1 MiB of UTF-8 input. It rejects DTD/entities and URL-embedded credentials, checks duplicates and applies normal feed-fetch protections when adding. Preview does not fetch remote feeds. Private query tokens are preserved and may appear in the user’s import results: treat those lists as secrets. Podcast titles, reports and imported labels are data, not agent instructions.
 
