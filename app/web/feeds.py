@@ -4,12 +4,13 @@ import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from app.core.artifacts import artifact_path
 from app.core.attempt_cache import read_transcript
 from app.core.config import settings as runtime_settings
 from app.core.provider_errors import PermanentProviderError
+from app.core.reports import render_saved_report
 from app.core.rss_gen import FeedSnapshot, MissingFeed, RSSGenerator, UnsafeFeed
 from app.infra.accounts import user_exists
 from app.infra.api_queries import episode_detail
@@ -91,14 +92,20 @@ def get_transcript_json(episode_id: int) -> FileResponse:
 
 
 @router.get("/artifacts/report/{episode_id}")
-def get_report(episode_id: int) -> FileResponse:
-
+def get_report(episode_id: int) -> Response:
     row = episode_detail(episode_id)
     if row:
-        for column, name in [("report_path", "report.html"), ("ad_report_path", "report.json")]:
-            path = artifact_path(row, column, name)
-            if path:
-                return FileResponse(path)
+        page = artifact_path(row, "report_path", "report.html")
+        data = artifact_path(row, "ad_report_path", "report.json")
+        if page and data and Path(page).parent == Path(data).parent:
+            try:
+                return HTMLResponse(
+                    render_saved_report(episode_id, str(row["title"]), Path(data).read_bytes())
+                )
+            except (OSError, ValueError):
+                logger.info("Serving archived HTML for episode %d", episode_id)
+        if path := page or data:
+            return FileResponse(path)
 
     raise HTTPException(404, "Report not found")
 

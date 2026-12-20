@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show ad report times to at most one decimal place, including saved timeline reports with their original JSON. Audio edits and exported timing data retain full precision.
+
 - Keep public ART19, PodQuiz and numeric post identifiers stable across upgrades. Preserve playback of legacy Libsyn paths tied to a matching public episode ID.
 
 - Move verification from GitHub Actions to `npm run verify:full`. Require local checks of the exact commit and image before promotion. Validate Docker output, isolate migration rehearsals and enforce zero outstanding quality findings.

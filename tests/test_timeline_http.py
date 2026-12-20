@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import timeline
+from app.core.processing_contracts import Cut
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import JobRepository, SubscriptionRepository
 
@@ -173,7 +174,6 @@ def test_prompt_endpoints_require_admin(
 
 def test_report_escapes_model_text_and_keeps_extra_cuts_distinct() -> None:
     from app.core.models import Episode
-    from app.core.processing_contracts import Cut
     from app.core.reports import render_ad_report
 
     rows: list[Cut] = [
@@ -226,9 +226,62 @@ def test_report_escapes_model_text_and_keeps_extra_cuts_distinct() -> None:
     assert "<script>" not in page
     assert "<img onerror=" not in page
     assert "&lt;script&gt;" in page
-    assert "Extra cuts from the short-island rule: 3.00s" in page
+    assert "Extra cuts from the short-island rule: 3s" in page
+    assert "5–8s" in page
     assert "Content" in page
     assert "short_island" in page
+
+
+def test_saved_report_rounds_display_only(
+    timeline_client: TestClient, isolated_data_dir: Path
+) -> None:
+    end = 103.69999999761582
+    segments: list[Cut] = [
+        {
+            "start": 0,
+            "end": end,
+            "label": "Ad",
+            "reason": "Ad",
+            "first_id": 1,
+            "last_id": 1,
+            "text": "Keep 1.234 intact",
+        }
+    ]
+    archive = isolated_data_dir / "report.html"
+    archive.write_text(f"<strong>0.0s - {end}s</strong>", encoding="utf8")
+    data = isolated_data_dir / "report.json"
+    saved = json.dumps(
+        {
+            "episode_id": 1,
+            "workflow": "complete_timeline",
+            "segments": segments,
+            "analysis": {
+                "segments": segments,
+                "timeline": [{"text": "Keep 1.234 intact"}],
+                "normalization_notes": [{"boundary": 12.367, "reason": "<note>"}],
+            },
+            "edit_policy": timeline.apply_preferences(segments, {"remove_ads": True}),
+        }
+    )
+    data.write_text(saved, encoding="utf8")
+    with get_db_connection() as conn:
+        conn.execute(
+            "UPDATE episodes SET report_path=?,ad_report_path=? WHERE id=1",
+            (str(archive), str(data)),
+        )
+        conn.commit()
+    page = timeline_client.get("/artifacts/report/1")
+    assert page.status_code == 200
+    assert "0s – 103.7s" in page.text
+    assert "0–103.7s" in page.text
+    assert "boundary: 12.4s" in page.text
+    assert "&lt;note&gt;" in page.text
+    assert "Keep 1.234 intact" in page.text
+    assert str(end) not in page.text
+    assert data.read_text(encoding="utf8") == saved
+    assert str(end) in archive.read_text(encoding="utf8")
+    data.write_text("{}", encoding="utf8")
+    assert timeline_client.get("/artifacts/report/1").content == archive.read_bytes()
 
 
 @pytest.mark.asyncio

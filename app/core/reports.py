@@ -1,8 +1,9 @@
 """Self-contained, escaped ad reports. All feed/model text is untrusted."""
 
 import html
+import math
 from collections.abc import Mapping, Sequence
-from typing import Protocol
+from typing import Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -20,8 +21,8 @@ class _ReportRow(BaseModel):
     model_config = ConfigDict(
         strict=True, extra="ignore", hide_input_in_errors=True, allow_inf_nan=False
     )
-    start: object
-    end: object
+    start: float | str
+    end: float | str
     label: str = "Ad"
     sources: list[str] = ["llm"]
     evidence: list[dict[str, object]] = []
@@ -49,10 +50,57 @@ class _ReportAnalysis(BaseModel):
     model_config = ConfigDict(strict=True, hide_input_in_errors=True)
     timeline: list[_Unit]
     segments: list[_Classification]
+    normalization_notes: list[dict[str, object]] = []
+
+
+class _SavedReport(BaseModel):
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True, allow_inf_nan=False)
+    episode_id: int
+    workflow: Literal["complete_timeline"]
+    segments: list[dict[str, object]]
+    analysis: dict[str, object]
+    edit_policy: EditPolicy
+
+
+class _Header(NamedTuple):
+    id: int
+    title: str
+
+
+def render_saved_report(episode_id: int, title: str, data: bytes) -> str:
+    """Apply current display rules to a saved report without reprocessing audio."""
+    report = _SavedReport.model_validate_json(data)
+    if report.episode_id != episode_id:
+        raise ValueError("Report belongs to a different episode")
+    return render_ad_report(
+        _Header(episode_id, title),
+        report.segments,
+        analysis=report.analysis,
+        edit_policy=report.edit_policy,
+    )
 
 
 def escape(value: object) -> str:
     return html.escape(str(value))
+
+
+def _seconds(value: float | str) -> str:
+    try:
+        seconds = float(value)
+    except ValueError:
+        return escape(value)
+    if not math.isfinite(seconds):
+        return escape(value)
+    return f"{seconds:.1f}".removesuffix(".0")
+
+
+def _note_html(note: dict[str, object]) -> str:
+    return ", ".join(
+        f"{escape(key)}: {_seconds(value)}s"
+        if key in {"start", "end", "boundary", "original_end"} and isinstance(value, (int, float))
+        else f"{escape(key)}: {escape(value)}"
+        for key, value in note.items()
+    )
 
 
 def _timeline_sections(analysis: Mapping[str, object], policy: EditPolicy) -> str:
@@ -65,17 +113,20 @@ def _timeline_sections(analysis: Mapping[str, object], policy: EditPolicy) -> st
         f"<p>Provider: {escape(analysis.get('provider'))}; model: {escape(analysis.get('model'))}; output: {escape(analysis.get('output_mode'))}; prompt: {escape(analysis.get('prompt_version'))}</p>",
         f"<h3>Episode summary</h3><p>{escape(analysis.get('summary') or analysis.get('summary_error') or 'Summary unavailable')}</p>",
         f"<h3>Cut preferences</h3><p>Remove: {escape(', '.join(LABEL_NAMES.get(k, k) for k in policy['remove_categories']) or 'Nothing')}. "
-        f"Short-island threshold: {policy['minimum_retained_seconds']:g}s (0 disables).</p>",
-        f"<p>Extra cuts from the short-island rule: {policy['island_seconds']:.2f}s.</p>",
+        f"Short-island threshold: {_seconds(policy['minimum_retained_seconds'])}s (0 disables).</p>",
+        f"<p>Extra cuts from the short-island rule: {_seconds(policy['island_seconds'])}s.</p>",
     ]
     for island in policy["island_cuts"]:
-        parts.append(
-            f"<p>{island['start']:.2f}–{island['end']:.2f}s: {escape(island.get('reason', ''))}</p>"
+        reason = (
+            "Below the short-island threshold between two selected removal intervals"
+            if island.get("source") == "short_island"
+            else escape(island.get("reason", ""))
         )
-    if analysis.get("normalization_notes"):
+        parts.append(f"<p>{_seconds(island['start'])}–{_seconds(island['end'])}s: {reason}</p>")
+    if projected.normalization_notes:
         parts.append(
             "<details><summary>Transcript timestamp normalization</summary><p>"
-            + escape(analysis["normalization_notes"])
+            + "<br>".join(_note_html(note) for note in projected.normalization_notes)
             + "</p></details>"
         )
     units = projected.timeline
@@ -100,7 +151,7 @@ def _timeline_sections(analysis: Mapping[str, object], policy: EditPolicy) -> st
             after = next((u.text for u in units[row.last_id :] if u.text), "End of episode")
             text = f"GAP: no text captured. Before: {before} After: {after}"
         parts.append(
-            f'<details class="segment"><summary><strong>{row.start:.2f}–{row.end:.2f}s · '
+            f'<details class="segment"><summary><strong>{_seconds(row.start)}–{_seconds(row.end)}s · '
             f"{escape(LABEL_NAMES.get(row.label, row.label))} · {decision}</strong></summary>"
             f'<p>{escape(row.reason)}</p><p class="transcript-text">{escape(text)}</p></details>'
         )
@@ -132,7 +183,7 @@ def _removal_rows(ad_segments: Sequence[Mapping[str, object]]) -> str:
         rows_html += f"""
         <div class="segment">
             <div class="flex justify-between">
-                <strong>{html.escape(str(s.start))}s - {html.escape(str(s.end))}s</strong>
+                <strong>{_seconds(s.start)}s – {_seconds(s.end)}s</strong>
                 <span class="badge">{html.escape(str(s.label))} · {html.escape(str(", ".join(s.sources)))}</span>
             </div>
             <p class="reason">{html.escape(str(s.reason))}</p>
