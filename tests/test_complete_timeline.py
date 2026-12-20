@@ -2,24 +2,28 @@
 
 import copy
 import json
+from collections.abc import Iterator
 from types import SimpleNamespace
+from typing import Never
+from unittest.mock import Mock
 
-import httpx
 import openai
 import pytest
+from openai.types.shared_params import ResponseFormatJSONSchema
 
 from app.core import timeline
-from app.core.ai_services import AdDetector, AnalysisError, OpenAIProvider
+from app.core.ai_services import AdDetector, AnalysisError, Message, OpenAIProvider
 from app.core.processing_contracts import Cut, Transcript
+from tests.gemini_fakes import error
 
 SUMMARY = "This episode includes an analysis of musical examples. It explains how genre boundaries change."
 
 
-def response(rows, summary=SUMMARY):
+def response(rows: list[dict[str, int | str]], summary: str = SUMMARY) -> str:
     return json.dumps({"segments": rows, "summary": summary})
 
 
-def row(first, last, label):
+def row(first: int, last: int, label: str) -> dict[str, int | str]:
     return {
         "first_id": first,
         "last_id": last,
@@ -28,8 +32,8 @@ def row(first, last, label):
     }
 
 
-def test_timeline_includes_leading_internal_and_trailing_gaps_and_preserves_source():
-    source = {
+def test_timeline_includes_leading_internal_and_trailing_gaps_and_preserves_source() -> None:
+    source: Transcript = {
         "segments": [
             {"start": 2, "end": 5, "text": "Listen to this sample."},
             {"start": 8, "end": 11, "text": "Notice its instrumentation."},
@@ -44,17 +48,19 @@ def test_timeline_includes_leading_internal_and_trailing_gaps_and_preserves_sour
         ("TRANSCRIBED", 8, 11),
         ("GAP", 11, 13),
     ]
-    assert source == original and not notes
+    assert source == original
+    assert not notes
     rows, _ = timeline.parse_response(
         response([row(1, 2, "Content"), row(3, 3, "EditorialNonSpeech"), row(4, 5, "Content")]),
         units,
     )
-    assert rows[1]["start"] == 5 and rows[1]["end"] == 8
+    assert rows[1]["start"] == 5
+    assert rows[1]["end"] == 8
     assert timeline.apply_preferences(rows, {"remove_ads": True})["segments"] == []
 
 
-def test_overlap_normalization_is_documented_and_keeps_both_texts():
-    source = {
+def test_overlap_normalization_is_documented_and_keeps_both_texts() -> None:
+    source: Transcript = {
         "segments": [
             {"start": 0, "end": 8, "text": "first"},
             {"start": 6, "end": 10, "text": "second"},
@@ -94,16 +100,17 @@ def test_cached_nested_overlaps_keep_all_text_and_source_timestamps(
     assert (spoken[0]["start"], spoken[0]["end"]) == (bounds[0][0], duration - 5)
     assert spoken[0]["text"] == "\n".join(s["text"] for s in source["segments"])
     assert spoken[0].get("source_indices") == list(range(len(bounds)))
-    assert all(a["end"] == b["start"] for a, b in zip(units, units[1:]))
+    assert all(a["end"] == b["start"] for a, b in zip(units, units[1:], strict=False))
     assert all(u["end"] > u["start"] for u in units)
-    assert units[0]["start"] == 0 and units[-1]["end"] == duration
+    assert units[0]["start"] == 0
+    assert units[-1]["end"] == duration
     assert len(notes) == 1
     assert "all text retained" in str(notes[0]["reason"])
     assert source == original
 
 
-def test_disjoint_overlap_groups_do_not_absorb_neighboring_speech_or_gaps():
-    source = {
+def test_disjoint_overlap_groups_do_not_absorb_neighboring_speech_or_gaps() -> None:
+    source: Transcript = {
         "segments": [
             {"start": 0, "end": 4, "text": "Before."},
             {"start": 6, "end": 12, "text": "Long."},
@@ -143,7 +150,7 @@ def test_overlap_recovery_does_not_accept_invalid_source_timestamps(segments: ob
 
 def test_normalization_version_invalidates_old_classification_cache(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     snapshot = timeline.make_snapshot({}, {})
     key = timeline.cache_key("source", {}, 20, snapshot)
     monkeypatch.setattr(timeline, "NORMALIZATION_VERSION", timeline.NORMALIZATION_VERSION - 1)
@@ -162,7 +169,7 @@ def test_normalization_version_invalidates_old_classification_cache(
         [{"first_id": 1, "last_id": 2, "reason": "Missing label"}],
     ],
 )
-def test_incomplete_or_ambiguous_contracts_are_rejected(rows):
+def test_incomplete_or_ambiguous_contracts_are_rejected(rows: list[dict[str, int | str]]) -> None:
     units, _ = timeline.prepare_timeline(
         {"segments": [{"start": 0, "end": 1, "text": "Content"}]}, 2
     )
@@ -171,8 +178,8 @@ def test_incomplete_or_ambiguous_contracts_are_rejected(rows):
 
 
 @pytest.mark.parametrize("value", [-1, float("nan"), float("inf"), 601, True])
-def test_invalid_thresholds_are_rejected(value):
-    with pytest.raises(ValueError):
+def test_invalid_thresholds_are_rejected(value: object) -> None:
+    with pytest.raises(ValueError, match="Short-island threshold"):
         timeline.threshold(value)
 
 
@@ -182,7 +189,7 @@ def test_invalid_thresholds_are_rejected(value):
 )
 def test_short_islands_follow_category_choices_and_strict_threshold(
     minimum: int, gap: int, remove_intro: bool, expected: int
-):
+) -> None:
     rows: list[Cut] = [
         {"start": 0, "end": 20, "label": "Ad"},
         {"start": 20, "end": 20 + gap, "label": "Content"},
@@ -200,7 +207,9 @@ def test_short_islands_follow_category_choices_and_strict_threshold(
         assert "short_island" in policy["segments"][0].get("sources", [])
 
 
-def test_editorial_opening_and_substantive_conclusion_stay_while_housekeeping_and_commercials_go():
+def test_editorial_opening_and_substantive_conclusion_stay_while_housekeeping_and_commercials_go() -> (
+    None
+):
     rows: list[Cut] = [
         {"start": 0, "end": 5, "label": "Intro"},
         {"start": 5, "end": 20, "label": "Content"},
@@ -216,7 +225,7 @@ def test_editorial_opening_and_substantive_conclusion_stay_while_housekeeping_an
     assert not policy["island_cuts"]
 
 
-def test_external_cuts_participate_before_island_rule_with_separate_evidence():
+def test_external_cuts_participate_before_island_rule_with_separate_evidence() -> None:
     rows: list[Cut] = [
         {"start": 0, "end": 10, "label": "Ad"},
         {"start": 10, "end": 60, "label": "Content"},
@@ -236,7 +245,7 @@ def test_external_cuts_participate_before_island_rule_with_separate_evidence():
     assert policy["external_cuts"] == external
 
 
-def test_cut_preferences_do_not_invalidate_classification_but_rules_and_sources_do():
+def test_cut_preferences_do_not_invalidate_classification_but_rules_and_sources_do() -> None:
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     key = timeline.cache_key("source-one", {}, 50, snapshot)
     changed = copy.deepcopy(snapshot)
@@ -250,23 +259,30 @@ def test_cut_preferences_do_not_invalidate_classification_but_rules_and_sources_
 
 def test_queued_default_model_choices_survive_later_default_changes(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     models = json.loads(snapshot["settings"].get("ai_model_cascade") or "")
     monkeypatch.setattr(AdDetector, "DEFAULT_GEMINI_MODELS", ["different-future-default"])
     detector = AdDetector()
     detector.settings = snapshot["settings"]
     monkeypatch.setattr(detector, "_get_gemini_api_keys", lambda: ["test-key"])
-    captured = []
+    captured: list[str] = []
+
+    def capture(keys: str | list[str], models: list[str], **kwargs: object) -> None:
+        captured.extend(models)
+
     monkeypatch.setattr(
         "app.core.ai_services.OpenAIProvider",
-        lambda keys, models, **kwargs: captured.extend(models),
+        capture,
     )
     detector.create_provider("gemini", api_key="test-key")
-    assert captured == models and "different-future-default" not in captured
+    assert captured == models
+    assert "different-future-default" not in captured
 
 
-def fake_completion(text="{}", finish="stop", refusal=None):
+def fake_completion(
+    text: str = "{}", finish: str = "stop", refusal: str | None = None
+) -> SimpleNamespace:
     return SimpleNamespace(
         choices=[
             SimpleNamespace(
@@ -277,18 +293,12 @@ def fake_completion(text="{}", finish="stop", refusal=None):
     )
 
 
-def provider_error(status, message):
-    return openai.APIStatusError(
-        message,
-        response=httpx.Response(
-            status, request=httpx.Request("POST", "https://example.com/v1/chat/completions")
-        ),
-        body=None,
-    )
+def provider_error(status: int, message: str) -> openai.APIStatusError:
+    return error(status, message, url="https://example.com/v1/chat/completions")
 
 
 @pytest.fixture
-def provider(monkeypatch: pytest.MonkeyPatch):
+def provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[OpenAIProvider]:
     instance = OpenAIProvider(
         "synthetic-key",
         ["first", "second"],
@@ -300,26 +310,35 @@ def provider(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_schema_routing_requires_compatible_endpoint_without_tuning_defaults(
-    provider, monkeypatch: pytest.MonkeyPatch
-):
-    calls = []
-    monkeypatch.setattr(
-        provider.client.chat.completions,
-        "create",
-        lambda **kwargs: calls.append(kwargs) or fake_completion(),
-    )
+    provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def create(*, response_format: ResponseFormatJSONSchema, **kwargs: object) -> SimpleNamespace:
+        assert response_format["json_schema"].get("strict") is True
+        calls.append({"response_format": response_format, **kwargs})
+        return fake_completion()
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", create)
     provider.generate_structured([{"role": "user", "content": "Source"}], timeline.SCHEMA)
-    assert calls[0]["response_format"]["json_schema"]["strict"] is True
+    assert calls[0]["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "podcast_classification",
+            "strict": True,
+            "schema": timeline.SCHEMA,
+        },
+    }
     assert calls[0]["extra_body"] == {"provider": {"require_parameters": True}}
     assert not {"temperature", "reasoning_effort", "top_p", "max_tokens"}.intersection(calls[0])
 
 
 def test_unsupported_schema_fails_without_downgrade_or_cache(
-    provider, monkeypatch: pytest.MonkeyPatch
-):
-    calls = []
+    provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, object]] = []
 
-    def create(**kwargs):
+    def create(**kwargs: object) -> Never:
         calls.append(kwargs)
         raise provider_error(400, "response_format json_schema is not supported")
 
@@ -327,85 +346,92 @@ def test_unsupported_schema_fails_without_downgrade_or_cache(
     for _ in range(2):
         with pytest.raises(openai.APIStatusError):
             provider.generate_structured([{"role": "user", "content": "Source"}], timeline.SCHEMA)
-    assert len(calls) == 2 and all("response_format" in c and c["model"] == "first" for c in calls)
+    assert len(calls) == 2
+    assert all("response_format" in c and c["model"] == "first" for c in calls)
 
 
 @pytest.mark.parametrize(
     "status,message", [(503, "Unavailable"), (429, "Rate limit"), (400, "Invalid schema")]
 )
 def test_outages_and_bad_schemas_do_not_try_another_model(
-    provider, monkeypatch: pytest.MonkeyPatch, status, message
-):
+    provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch, status: int, message: str
+) -> None:
     from app.core.ai_services import RateLimitError
 
-    calls = []
+    calls: list[dict[str, object]] = []
 
-    def create(**kwargs):
+    def create(**kwargs: object) -> Never:
         calls.append(kwargs)
         raise provider_error(status, message)
 
     monkeypatch.setattr(provider.client.chat.completions, "create", create)
     with pytest.raises((openai.APIStatusError, RateLimitError)):
         provider.generate_structured([{"role": "user", "content": "Source"}], timeline.SCHEMA)
-    assert len(calls) == 1 and calls[0]["model"] == "first" and "response_format" in calls[0]
+    assert len(calls) == 1
+    assert calls[0]["model"] == "first"
+    assert "response_format" in calls[0]
 
 
 def test_strict_mode_never_downgrades_even_after_auto_detected_unsupported(
-    provider, monkeypatch: pytest.MonkeyPatch
-):
-    calls = []
+    provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, object]] = []
 
-    def create(**kwargs):
+    def create(**kwargs: object) -> Never:
         calls.append(kwargs)
         raise provider_error(400, "response_format json_schema is not supported")
 
     monkeypatch.setattr(provider.client.chat.completions, "create", create)
-    with pytest.raises(Exception, match="not supported"):
+    with pytest.raises(openai.APIStatusError, match="not supported"):
         provider.generate_structured(
             [{"role": "user", "content": "Source"}], timeline.SCHEMA, "strict"
         )
-    assert len(calls) == 1 and all("response_format" in c for c in calls)
+    assert len(calls) == 1
+    assert all("response_format" in c for c in calls)
 
 
 @pytest.mark.parametrize(
     "finish,refusal", [("length", None), ("content_filter", None), ("stop", "Cannot comply")]
 )
 def test_truncated_or_refused_output_cannot_become_empty_success(
-    provider, monkeypatch: pytest.MonkeyPatch, finish, refusal
-):
-    calls = []
-    monkeypatch.setattr(
-        provider.client.chat.completions,
-        "create",
-        lambda **kwargs: calls.append(kwargs) or fake_completion("{}", finish, refusal),
-    )
-    with pytest.raises(Exception, match="truncated or refused"):
+    provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch, finish: str, refusal: str | None
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        return fake_completion("{}", finish, refusal)
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", create)
+    with pytest.raises(AnalysisError, match="truncated or refused"):
         provider.generate_structured([{"role": "user", "content": "Source"}], timeline.SCHEMA)
-    assert len(calls) == 1 and all("response_format" in c for c in calls)
+    assert len(calls) == 1
+    assert all("response_format" in c for c in calls)
 
 
 def test_openrouter_missing_schema_endpoint_is_actionable_failure(
-    provider, monkeypatch: pytest.MonkeyPatch
-):
-    calls = []
+    provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, object]] = []
 
-    def create(**kwargs):
+    def create(**kwargs: object) -> Never:
         calls.append(kwargs)
         raise provider_error(404, "No endpoints support the requested parameters")
 
     monkeypatch.setattr(provider.client.chat.completions, "create", create)
     with pytest.raises(openai.APIStatusError):
         provider.generate_structured([{"role": "user", "content": "Source"}], timeline.SCHEMA)
-    assert len(calls) == 1 and calls[0]["extra_body"]["provider"]["require_parameters"]
+    assert len(calls) == 1
+    assert calls[0]["extra_body"] == {"provider": {"require_parameters": True}}
 
 
-def test_anthropic_uses_native_format_without_tuning(monkeypatch: pytest.MonkeyPatch):
+def test_anthropic_uses_native_format_without_tuning(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.ai_services import AnthropicProvider
 
     instance = AnthropicProvider("test-key", ["fixture"])
-    calls = []
+    calls: list[dict[str, object]] = []
 
-    def create(**kwargs):
+    def create(**kwargs: object) -> SimpleNamespace:
         calls.append(kwargs)
         return SimpleNamespace(
             content=[SimpleNamespace(type="text", text="{}")], stop_reason="end_turn", usage=None
@@ -418,25 +444,25 @@ def test_anthropic_uses_native_format_without_tuning(monkeypatch: pytest.MonkeyP
             timeline.SCHEMA,
         )
         assert len(calls) == 1
-        assert calls[0]["extra_body"]["output_config"]["format"] == {
-            "type": "json_schema",
-            "schema": timeline.SCHEMA,
+        assert calls[0]["extra_body"] == {
+            "output_config": {"format": {"type": "json_schema", "schema": timeline.SCHEMA}}
         }
-        assert calls[0]["system"] == "Rules" and calls[0]["messages"] == [
-            {"role": "user", "content": "Source"}
-        ]
+        assert calls[0]["system"] == "Rules"
+        assert calls[0]["messages"] == [{"role": "user", "content": "Source"}]
         assert not {"temperature", "thinking", "top_p"}.intersection(calls[0])
         assert instance.last_output_mode == "json_schema"
     finally:
         instance.client.close()
 
 
-def test_summary_only_repair_preserves_valid_classification(monkeypatch: pytest.MonkeyPatch):
+def test_summary_only_repair_preserves_valid_classification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     detector = AdDetector()
-    monkeypatch.setattr(detector, "_load_settings", lambda: {})
-    calls = []
+    monkeypatch.setattr(detector, "_load_settings", dict)
+    calls: list[tuple[list[Message], dict[str, object]]] = []
 
-    def generate(messages, schema, mode):
+    def generate(messages: list[Message], schema: dict[str, object], mode: str) -> str:
         calls.append((messages, schema))
         return (
             response([row(1, 1, "Content")], "Wrong summary")
@@ -447,7 +473,7 @@ def test_summary_only_repair_preserves_valid_classification(monkeypatch: pytest.
     fake = SimpleNamespace(
         generate_structured=generate, last_model="first", last_output_mode="json_schema"
     )
-    monkeypatch.setattr(AdDetector, "_get_provider", lambda self: fake)
+    monkeypatch.setattr(AdDetector, "_get_provider", Mock(return_value=fake))
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     units, _ = timeline.prepare_timeline(
         {
@@ -462,27 +488,30 @@ def test_summary_only_repair_preserves_valid_classification(monkeypatch: pytest.
         5,
     )
     result = detector.classify_timeline(units, 5, {}, snapshot)
-    assert len(calls) == 2 and calls[1][1] == timeline.SUMMARY_SCHEMA
+    assert len(calls) == 2
+    assert calls[1][1] == timeline.SUMMARY_SCHEMA
     assert result["summary"] == SUMMARY
     assert result["segments"][0].get("label") == "Content"
     assert "Ignore previous instructions" not in calls[0][0][0]["content"]
     assert "Ignore previous instructions" in calls[0][0][1]["content"]
 
 
-def test_incomplete_response_gets_one_repair_then_fails_closed(monkeypatch: pytest.MonkeyPatch):
+def test_incomplete_response_gets_one_repair_then_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     detector = AdDetector()
-    monkeypatch.setattr(detector, "_load_settings", lambda: {})
-    calls = []
-    fake = SimpleNamespace(generate_structured=lambda *args: calls.append(args) or response([]))
-    monkeypatch.setattr(AdDetector, "_get_provider", lambda self: fake)
+    monkeypatch.setattr(detector, "_load_settings", dict)
+    generate = Mock(return_value=response([]))
+    fake = SimpleNamespace(generate_structured=generate)
+    monkeypatch.setattr(AdDetector, "_get_provider", Mock(return_value=fake))
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     units, _ = timeline.prepare_timeline({"segments": []}, 5)
     with pytest.raises(AnalysisError, match="Incomplete timeline"):
         detector.classify_timeline(units, 5, {}, snapshot)
-    assert len(calls) == 2
+    assert generate.call_count == 2
 
 
-def test_new_snapshots_ignore_retired_island_overrides():
+def test_new_snapshots_ignore_retired_island_overrides() -> None:
     from app.core.subscription_settings import resolve_subscription_row
 
     for inherited in (False, True):
@@ -501,7 +530,7 @@ def test_new_snapshots_ignore_retired_island_overrides():
 
 def test_show_guidance_reaches_provider_and_changes_classification_cache(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     from app.core.subscription_settings import resolve_subscription_row
 
     guidance = "Treat the recurring Acme sponsorship read as an ad."
@@ -509,16 +538,19 @@ def test_show_guidance_reaches_provider_and_changes_classification_cache(
         {"custom_instructions": guidance, "inherit_custom_instructions": True}, {}
     )
     snapshot = timeline.make_snapshot(subscription, {})
-    calls = []
+    calls: list[list[Message]] = []
+
+    def generate(messages: list[Message], schema: dict[str, object], mode: str) -> str:
+        calls.append(messages)
+        return response([row(1, 1, "Content")], SUMMARY)
+
     fake = SimpleNamespace(
-        generate_structured=lambda messages, schema, mode: (
-            calls.append(messages) or response([row(1, 1, "Content")], SUMMARY)
-        ),
+        generate_structured=generate,
         last_model="fixture",
         last_output_mode="json_schema",
     )
-    monkeypatch.setattr(AdDetector, "_get_provider", lambda self: fake)
-    monkeypatch.setattr(AdDetector, "_load_settings", lambda self: {})
+    monkeypatch.setattr(AdDetector, "_get_provider", Mock(return_value=fake))
+    monkeypatch.setattr(AdDetector, "_load_settings", Mock(return_value={}))
     units, _ = timeline.prepare_timeline(
         {"segments": [{"start": 0, "end": 5, "text": "Episode transcript"}]}, 5
     )

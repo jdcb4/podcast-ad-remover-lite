@@ -1,14 +1,16 @@
 import sqlite3
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
-from xml.etree.ElementTree import fromstring
+from xml.etree.ElementTree import Element, fromstring
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict
 
 from app.core.config import settings
+from app.core.models import Subscription
 from app.core.rss_gen import RSSGenerator
+from app.core.time_utils import now_utc
 from app.core.unified_feed import (
     DEFAULT_UNIFIED_FEED_DESCRIPTION,
     DEFAULT_UNIFIED_FEED_TITLE,
@@ -20,8 +22,37 @@ from app.infra.database import get_db_connection, init_db
 ITUNES_NAMESPACE = {"itunes": "http://www.itunes.com/dtds/podcast-1.0.dtd"}
 
 
+class FeedLink(BaseModel):
+    model_config = ConfigDict(strict=True)
+    feed_url: str
+
+
+class UnifiedLink(BaseModel):
+    model_config = ConfigDict(strict=True)
+    unified_links: dict[str, object]
+
+
+def _feed_url(page: object) -> str:
+    return FeedLink.model_validate(getattr(page, "context", None)).feed_url
+
+
+def _direct(page: object) -> str:
+    context = UnifiedLink.model_validate(getattr(page, "context", None))
+    direct = context.unified_links["direct"]
+    assert isinstance(direct, str)
+    return direct
+
+
+def _image(channel: Element) -> str:
+    image = channel.find("itunes:image", ITUNES_NAMESPACE)
+    assert image is not None
+    return image.attrib["href"]
+
+
 class UnifiedEpisodeRepository:
-    def get_completed_with_subscription_info(self, user_id=None):
+    def get_completed_with_subscription_info(
+        self, user_id: int | None = None
+    ) -> list[dict[str, object]]:
         return [
             {
                 "subscription_id": 1,
@@ -43,9 +74,12 @@ class UnifiedEpisodeRepository:
 
 
 class UnifiedSubscriptionRepository:
-    def get_all(self):
+    def get_all(self) -> list[Subscription]:
         return [
-            SimpleNamespace(
+            Subscription(
+                feed_url="https://example.com/feed",
+                created_at=now_utc(),
+                is_active=True,
                 id=1,
                 image_url="https://example.com/show.png",
                 watermark_artwork=False,
@@ -55,18 +89,24 @@ class UnifiedSubscriptionRepository:
         ]
 
 
-def generate_unified_xml(monkeypatch: pytest.MonkeyPatch, global_settings):
+def generate_unified_xml(
+    monkeypatch: pytest.MonkeyPatch, global_settings: dict[str, object]
+) -> Element:
     import app.core.utils as utils
 
     monkeypatch.setattr(utils, "get_global_settings", lambda: global_settings)
     generator = RSSGenerator()
-    generator.ep_repo = UnifiedEpisodeRepository()
-    generator.sub_repo = UnifiedSubscriptionRepository()
+    monkeypatch.setattr(
+        generator.ep_repo,
+        "get_completed_with_subscription_info",
+        UnifiedEpisodeRepository().get_completed_with_subscription_info,
+    )
+    monkeypatch.setattr(generator.sub_repo, "get_all", UnifiedSubscriptionRepository().get_all)
     output_path = generator.generate_unified_feed()
     return fromstring(Path(output_path).read_text(encoding="utf-8"))
 
 
-def test_unified_feed_settings_resolve_legacy_defaults():
+def test_unified_feed_settings_resolve_legacy_defaults() -> None:
     resolved = resolve_unified_feed_settings({}, "https://podcasts.example/")
 
     assert resolved == {
@@ -80,7 +120,7 @@ def test_unified_feed_settings_resolve_legacy_defaults():
     }
 
 
-def test_unified_feed_settings_normalize_custom_values():
+def test_unified_feed_settings_normalize_custom_values() -> None:
     normalized = normalize_unified_feed_settings(
         "  My Feed  ",
         "  My combined podcasts  ",
@@ -100,7 +140,7 @@ def test_unified_feed_settings_normalize_custom_values():
     "artwork_url",
     ["file:///tmp/cover.png", "javascript:alert(1)", "cover.png"],
 )
-def test_unified_feed_settings_reject_invalid_artwork_urls(artwork_url):
+def test_unified_feed_settings_reject_invalid_artwork_urls(artwork_url: str) -> None:
     with pytest.raises(ValueError, match="HTTP and HTTPS"):
         normalize_unified_feed_settings(
             DEFAULT_UNIFIED_FEED_TITLE,
@@ -112,25 +152,23 @@ def test_unified_feed_settings_reject_invalid_artwork_urls(artwork_url):
 
 def test_unified_feed_generation_preserves_defaults(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     rss = generate_unified_xml(
         monkeypatch,
         {"app_external_url": "https://podcasts.example"},
     )
     channel = rss.find("channel")
+    assert channel is not None
 
     assert channel.findtext("title") == DEFAULT_UNIFIED_FEED_TITLE
     assert channel.findtext("description") == DEFAULT_UNIFIED_FEED_DESCRIPTION
     assert channel.findtext("item/title") == "[Example & Friends] An <interesting> episode"
-    assert (
-        channel.find("itunes:image", ITUNES_NAMESPACE).attrib["href"]
-        == "https://podcasts.example/static/unified_feed_cover.png"
-    )
+    assert _image(channel) == "https://podcasts.example/static/unified_feed_cover.png"
 
 
 def test_unified_feed_generation_uses_custom_preferences(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     rss = generate_unified_xml(
         monkeypatch,
         {
@@ -142,22 +180,20 @@ def test_unified_feed_generation_uses_custom_preferences(
         },
     )
     channel = rss.find("channel")
+    assert channel is not None
 
     assert channel.findtext("title") == "Paul's Shows & More"
     assert channel.findtext("description") == DEFAULT_UNIFIED_FEED_DESCRIPTION
     assert channel.findtext("item/title") == "An <interesting> episode"
     assert channel.findtext("item/guid") == "stable-published-guid"
     assert channel.findtext("item/itunes:duration", namespaces=ITUNES_NAMESPACE) == "51"
-    assert (
-        channel.find("itunes:image", ITUNES_NAMESPACE).attrib["href"]
-        == "https://images.example/cover.png?size=large&v=2"
-    )
+    assert _image(channel) == "https://images.example/cover.png?size=large&v=2"
 
 
 def test_unified_feed_admin_page_updates_and_resets_settings(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     with get_db_connection() as conn:
@@ -227,7 +263,7 @@ def test_unified_feed_admin_page_updates_and_resets_settings(
 def test_unified_feed_admin_rejects_invalid_artwork_url(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     with get_db_connection() as conn:
@@ -259,24 +295,25 @@ def test_unified_feed_admin_rejects_invalid_artwork_url(
 
 @pytest.mark.parametrize("field", ["title", "description", "artwork_url"])
 @pytest.mark.parametrize("character", ["\x00", "\x0c", "\ud800", "\uffff"])
-def test_unified_feed_rejects_xml_invalid_characters(field, character):
+def test_unified_feed_rejects_xml_invalid_characters(field: str, character: str) -> None:
     values = {
         "title": "My feed",
         "description": "My description",
-        "include_podcast_name": True,
         "artwork_url": "https://images.example/cover.png",
     }
     values[field] += character + "suffix"
     with pytest.raises(ValueError, match="characters that cannot be used in RSS"):
-        normalize_unified_feed_settings(**values)
+        normalize_unified_feed_settings(
+            values["title"], values["description"], True, values["artwork_url"]
+        )
 
 
 @pytest.mark.parametrize("field", ["title", "artwork_url"])
 def test_invalid_metadata_keeps_saved_settings_and_feed(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    field,
-):
+    field: str,
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     from app.main import app
@@ -309,7 +346,7 @@ def test_invalid_metadata_keeps_saved_settings_and_feed(
 
 def test_legacy_metadata_still_generates_valid_xml(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     rss = generate_unified_xml(
         monkeypatch,
         {
@@ -320,16 +357,15 @@ def test_legacy_metadata_still_generates_valid_xml(
         },
     )
     channel = rss.find("channel")
+    assert channel is not None
     assert channel.findtext("title") == "Café 🎧"
     assert channel.findtext("description") == DEFAULT_UNIFIED_FEED_DESCRIPTION
-    assert channel.find("itunes:image", ITUNES_NAMESPACE).attrib["href"] == (
-        "https://images.example/cover.png"
-    )
+    assert _image(channel) == ("https://images.example/cover.png")
 
 
 def test_settings_feed_address_uses_shared_session_token(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "unified-feed-test-secret")
@@ -344,18 +380,16 @@ def test_settings_feed_address_uses_shared_session_token(
 
     with TestClient(app) as client:
         page = client.get("/admin/unified-feed")
-        feed_url = page.context["feed_url"]
+        feed_url = _feed_url(page)
         token = parse_qs(urlsplit(feed_url).query)["token"][0]
         assert client.get("/account/feed").json()["rss"] == feed_url
         assert client.get(feed_url).status_code == 200
         assert client.get("/feed/unified.xml").status_code == 401
-        assert client.get("/admin/unified-feed").context["feed_url"] == feed_url
-        assert client.get("/").context["unified_links"]["direct"] == feed_url
-        assert client.get("/subscribe").context["unified_links"]["direct"] == (
-            "http://testserver/feed/unified.xml"
-        )
+        assert _feed_url(client.get("/admin/unified-feed")) == feed_url
+        assert _direct(client.get("/")) == feed_url
+        assert _direct(client.get("/subscribe")) == ("http://testserver/feed/unified.xml")
         FeedTokenRepository().revoke(token)
-        refreshed_url = client.get("/admin/unified-feed").context["feed_url"]
+        refreshed_url = _feed_url(client.get("/admin/unified-feed"))
         assert refreshed_url != feed_url
         assert client.get(refreshed_url).status_code == 200
 
@@ -378,10 +412,10 @@ def test_settings_feed_address_uses_shared_session_token(
 def test_artwork_preview_matches_browser_policy(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    page_url,
-    artwork_url,
-    expected_preview,
-):
+    page_url: str,
+    artwork_url: str,
+    expected_preview: str | None,
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     from app.main import app
@@ -406,15 +440,16 @@ def test_artwork_preview_matches_browser_policy(
             assert 'alt="Current unified feed artwork"' not in page.text
             assert "Use an HTTPS artwork URL to preview it here" in page.text
             channel = fromstring(client.get("/feed/unified.xml").content).find("channel")
-            assert channel.find("itunes:image", ITUNES_NAMESPACE).attrib["href"] == artwork_url
+            assert channel is not None
+            assert _image(channel) == artwork_url
 
 
 @pytest.mark.parametrize("previous_version", ["dev", "contributor_pr"])
 def test_unified_feed_upgrade_preserves_both_database_histories(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    previous_version,
-):
+    previous_version: str,
+) -> None:
     import app.infra.database as database
 
     preference_migration = "20260824_0013_unified_feed_preferences"

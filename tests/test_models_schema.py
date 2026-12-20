@@ -3,8 +3,8 @@ from datetime import datetime
 from app.core.models import Episode
 
 
-def test_episode_model_keeps_retry_manual_and_listen_fields():
-    next_retry = datetime(2026, 1, 2, 3, 4, 5)
+def test_episode_model_keeps_retry_manual_and_listen_fields() -> None:
+    next_retry = datetime.fromisoformat("2026-01-02T03:04:05")
 
     episode = Episode.model_validate(
         {

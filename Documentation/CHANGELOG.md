@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Apply the production annotation checks to Python tests. Share typed fixtures and browser helpers, verify playback through HTTP before and after storage cleanup, and reject malformed dependency audit data.
+
 - Replace the public API with [v2](API.md). Update clients before upgrading. Existing valid credentials and scopes carry forward.
 - Protect feed metadata and published audio, revoke deleted accounts' credentials and restrict private-network requests. Add per-podcast network grants and an access-request switch. Read the [upgrade and rollback notes](Deployment.md) for migration 0029.
 - Validate processing snapshots, timed transcription results and retry caches. Make manual scheduling atomic and preserve cooldowns. Keep the last good queue visible if a refresh fails validation.

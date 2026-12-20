@@ -1,8 +1,11 @@
+import asyncio
 import hashlib
 import io
 import sqlite3
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import Mock
 from urllib.parse import urljoin
 from xml.etree.ElementTree import fromstring
 
@@ -15,7 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.core.artwork import BADGE_PATH, ArtworkWatermarker, effective_artwork_url
 from app.core.config import settings
-from app.core.models import SubscriptionCreate
+from app.core.models import Subscription, SubscriptionCreate
 from app.core.rss_gen import RSSGenerator
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
@@ -37,9 +40,9 @@ CACHE_CONTROL = "public, max-age=31536000, immutable"
 def test_ui_artwork_uses_browser_origin_and_rss_keeps_public_url(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    browser_origin,
-    suffix,
-):
+    browser_origin: str,
+    suffix: str,
+) -> None:
     repo, sub = _watermarked_subscription("origin", _image_bytes(), monkeypatch)
     artwork = Path(settings.ARTWORK_DIR) / f"{sub.id}{suffix}"
     artwork.parent.mkdir(parents=True, exist_ok=True)
@@ -75,10 +78,13 @@ def test_ui_artwork_uses_browser_origin_and_rss_keeps_public_url(
             assert image.status_code == 200
             assert image.content == artwork.read_bytes()
 
-    xml = fromstring(Path(RSSGenerator().generate_feed(sub.id)).read_text())
+    feed = RSSGenerator().generate_feed(sub.id)
+    assert feed is not None
+    xml = fromstring(Path(feed).read_text(encoding="utf8"))
     image = xml.find("channel/{http://www.itunes.com/dtds/podcast-1.0.dtd}image")
+    assert image is not None
     assert image.attrib["href"] == public_url + local_url
-    assert effective_artwork_url(repo.get_by_id(sub.id)) == local_url
+    assert effective_artwork_url(_stored(repo, sub.id)) == local_url
 
 
 @pytest.mark.parametrize(
@@ -89,13 +95,14 @@ def test_ui_artwork_uses_browser_origin_and_rss_keeps_public_url(
         ("text/html", True, False),
     ],
 )
+@pytest.mark.usefixtures("public_download_dns")
 def test_artwork_download_validates_generic_binary_responses(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    content_type,
-    valid_image,
-    accepted,
-):
+    content_type: str,
+    valid_image: bool,
+    accepted: bool,
+) -> None:
     init_db()
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET default_watermark_artwork=1 WHERE id=1")
@@ -128,30 +135,44 @@ def test_artwork_download_validates_generic_binary_responses(
     )
     client_type = httpx.Client
     monkeypatch.setattr(settings, "ALLOW_PRIVATE_FEEDS", True)
-    monkeypatch.setattr(
-        "app.core.artwork.httpx.Client", lambda **kwargs: client_type(transport=transport, **kwargs)
-    )
+
+    def client(*, trust_env: bool, timeout: float) -> httpx.Client:
+        return client_type(transport=transport, trust_env=trust_env, timeout=timeout)
+
+    monkeypatch.setattr("app.core.artwork.httpx.Client", client)
     if accepted:
         output = ArtworkWatermarker().reconcile(sub.id)
+        assert output is not None
         with Image.open(output) as image:
-            assert image.format == "JPEG" and image.size == (1400, 1400)
+            assert image.format == "JPEG"
+            assert image.size == (1400, 1400)
         assert not legacy.exists()
-        assert repo.get_by_id(sub.id).watermarked_image_path == output
+        assert _stored(repo, sub.id).watermarked_image_path == output
     else:
         with pytest.raises(ValueError, match="not an image|could not be decoded safely"):
             ArtworkWatermarker().reconcile(sub.id)
         assert legacy.is_file()
-        assert repo.get_by_id(sub.id).watermarked_image_path == str(legacy)
+        assert _stored(repo, sub.id).watermarked_image_path == str(legacy)
         assert not (Path(settings.ARTWORK_DIR) / f"{sub.id}.jpg").exists()
 
 
-def _image_bytes(size=(600, 600), color=(180, 40, 80)):
+def _stored(repo: SubscriptionRepository, subscription_id: int) -> Subscription:
+    sub = repo.get_by_id(subscription_id)
+    assert sub is not None
+    return sub
+
+
+def _image_bytes(
+    size: tuple[int, int] = (600, 600), color: tuple[int, ...] = (180, 40, 80)
+) -> bytes:
     output = io.BytesIO()
     Image.new("RGB", size, color).save(output, format="PNG")
     return output.getvalue()
 
 
-def _transparent_corner_image_bytes(size=(600, 600), color=(180, 40, 80, 255)):
+def _transparent_corner_image_bytes(
+    size: tuple[int, int] = (600, 600), color: tuple[int, ...] = (180, 40, 80, 255)
+) -> bytes:
     """An RGBA image whose top-left quadrant is fully transparent."""
     image = Image.new("RGBA", size, color)
     hole = Image.new("RGBA", (size[0] // 2, size[1] // 2), (0, 0, 0, 0))
@@ -161,7 +182,9 @@ def _transparent_corner_image_bytes(size=(600, 600), color=(180, 40, 80, 255)):
     return output.getvalue()
 
 
-def _watermarked_subscription(slug, source_bytes, monkeypatch: pytest.MonkeyPatch):
+def _watermarked_subscription(
+    slug: str, source_bytes: bytes, monkeypatch: pytest.MonkeyPatch
+) -> tuple[SubscriptionRepository, Subscription]:
     """Create a subscription with watermarking enabled and a stubbed artwork download."""
     init_db()
     repo = SubscriptionRepository()
@@ -175,13 +198,13 @@ def _watermarked_subscription(slug, source_bytes, monkeypatch: pytest.MonkeyPatc
         slug,
         image_url=f"https://example.com/{slug}.png",
     )
-    monkeypatch.setattr(ArtworkWatermarker, "_download", staticmethod(lambda url: source_bytes))
+    monkeypatch.setattr(ArtworkWatermarker, "_download", Mock(return_value=source_bytes))
     return repo, sub
 
 
 def test_watermark_generation_is_inherited_cached_and_removable(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -194,41 +217,45 @@ def test_watermark_generation_is_inherited_cached_and_removable(
         "watermarked",
         image_url="https://example.com/cover.png",
     )
-    monkeypatch.setattr(ArtworkWatermarker, "_download", staticmethod(lambda url: _image_bytes()))
+    monkeypatch.setattr(ArtworkWatermarker, "_download", Mock(return_value=_image_bytes()))
 
     service = ArtworkWatermarker()
     generated = service.reconcile(sub.id)
-    refreshed = repo.get_by_id(sub.id)
+    refreshed = _stored(repo, sub.id)
 
     assert generated is not None
     assert generated.endswith(".jpg")
     assert Path(generated).is_file()
     assert refreshed.watermark_artwork is True
     assert refreshed.watermarked_image_path == generated
+    assert refreshed.watermarked_image_hash is not None
     assert len(refreshed.watermarked_image_hash) == 64
-    assert effective_artwork_url(refreshed, "https://podcasts.example").startswith(
-        f"https://podcasts.example/artwork/{sub.id}.jpg?v="
-    )
+    artwork_url = effective_artwork_url(refreshed, "https://podcasts.example")
+    assert artwork_url is not None
+    assert artwork_url.startswith(f"https://podcasts.example/artwork/{sub.id}.jpg?v=")
 
     with Image.open(generated) as image:
         assert image.format == "JPEG"
         assert image.mode == "RGB"
         assert image.size == (600, 600)
-        assert image.getpixel((560, 560))[:3] != (180, 40, 80)
+        pixel = image.getpixel((560, 560))
+        assert isinstance(pixel, tuple)
+        assert pixel[:3] != (180, 40, 80)
 
     assert service.reconcile(sub.id) == generated
     service.clear(sub.id)
-    cleared = repo.get_by_id(sub.id)
+    cleared = _stored(repo, sub.id)
     assert not Path(generated).exists()
     assert cleared.watermarked_image_path is None
 
 
 def test_watermark_downscales_large_source_to_the_output_cap(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     _, sub = _watermarked_subscription("large", _image_bytes(size=(3000, 3000)), monkeypatch)
 
     generated = ArtworkWatermarker().reconcile(sub.id)
+    assert generated is not None
 
     with Image.open(generated) as image:
         assert image.size == (1400, 1400)
@@ -237,10 +264,11 @@ def test_watermark_downscales_large_source_to_the_output_cap(
 
 def test_watermark_does_not_upscale_a_small_source(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     _, sub = _watermarked_subscription("small", _image_bytes(size=(800, 800)), monkeypatch)
 
     generated = ArtworkWatermarker().reconcile(sub.id)
+    assert generated is not None
 
     with Image.open(generated) as image:
         assert image.size == (800, 800)
@@ -248,20 +276,23 @@ def test_watermark_does_not_upscale_a_small_source(
 
 def test_watermark_flattens_transparency_onto_white(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     _, sub = _watermarked_subscription("alpha", _transparent_corner_image_bytes(), monkeypatch)
 
     generated = ArtworkWatermarker().reconcile(sub.id)
+    assert generated is not None
 
     with Image.open(generated) as image:
         assert image.mode == "RGB"
-        red, green, blue = image.getpixel((10, 10))
+        pixel = image.getpixel((10, 10))
+        assert isinstance(pixel, tuple)
+        red, green, blue = pixel
     assert min(red, green, blue) > 240
 
 
 def test_reconcile_regenerates_and_removes_a_stale_png_output(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     """A pre-migration PNG output is replaced by a JPEG and its stored hash changes."""
     source = _image_bytes()
     repo, sub = _watermarked_subscription("stale", source, monkeypatch)
@@ -282,7 +313,8 @@ def test_reconcile_regenerates_and_removes_a_stale_png_output(
         conn.commit()
 
     generated = ArtworkWatermarker().reconcile(sub.id)
-    refreshed = repo.get_by_id(sub.id)
+    assert generated is not None
+    refreshed = _stored(repo, sub.id)
 
     assert generated.endswith(".jpg")
     assert Path(generated).is_file()
@@ -292,7 +324,7 @@ def test_reconcile_regenerates_and_removes_a_stale_png_output(
 
 def test_effective_artwork_url_follows_the_stored_file_extension(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     """During migration the URL must match the file actually on disk."""
     repo, sub = _watermarked_subscription("transition", _image_bytes(), monkeypatch)
 
@@ -310,20 +342,22 @@ def test_effective_artwork_url_follows_the_stored_file_extension(
         )
         conn.commit()
 
-    before = effective_artwork_url(repo.get_by_id(sub.id), "https://podcasts.example")
+    before = effective_artwork_url(_stored(repo, sub.id), "https://podcasts.example")
+    assert before is not None
     assert before.startswith(f"https://podcasts.example/artwork/{sub.id}.png?v=")
 
     ArtworkWatermarker().reconcile(sub.id)
 
-    after = effective_artwork_url(repo.get_by_id(sub.id), "https://podcasts.example")
+    after = effective_artwork_url(_stored(repo, sub.id), "https://podcasts.example")
+    assert after is not None
     assert after.startswith(f"https://podcasts.example/artwork/{sub.id}.jpg?v=")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_point", ["execute", "commit"])
 async def test_failed_jpeg_publication_keeps_legacy_artwork_available(
-    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch, failure_point
-):
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch, failure_point: str
+) -> None:
     source = _image_bytes()
     repo, sub = _watermarked_subscription("failed-publication", source, monkeypatch)
     legacy = Path(settings.ARTWORK_DIR) / f"{sub.id}.png"
@@ -338,16 +372,16 @@ async def test_failed_jpeg_publication_keeps_legacy_artwork_available(
         conn.commit()
 
     @contextmanager
-    def failing_connection():
+    def failing_connection() -> Generator[object, None, None]:
         with get_db_connection() as conn:
 
             class FailingPublication:
-                def execute(self, *args):
+                def execute(self, sql: str, parameters: tuple[object, ...] = ()) -> sqlite3.Cursor:
                     if failure_point == "execute":
                         raise sqlite3.OperationalError("database is locked")
-                    return conn.execute(*args)
+                    return conn.execute(sql, parameters)
 
-                def commit(self):
+                def commit(self) -> None:
                     raise sqlite3.OperationalError("commit failed")
 
             yield FailingPublication()
@@ -357,28 +391,30 @@ async def test_failed_jpeg_publication_keeps_legacy_artwork_available(
         with pytest.raises(sqlite3.OperationalError):
             ArtworkWatermarker().reconcile(sub.id)
 
-    saved = repo.get_by_id(sub.id)
+    saved = _stored(repo, sub.id)
     assert saved.watermarked_image_path == str(legacy)
     assert saved.watermarked_image_hash == old_hash
     assert legacy.read_bytes() == source
     response = await serve_watermarked_artwork(sub.id)
     assert response.media_type == "image/png"
-    assert Path(response.path).read_bytes() == source
+    assert await asyncio.to_thread(Path(response.path).read_bytes) == source
 
     # A normal retry must finish the transition and remove the superseded PNG.
     generated = ArtworkWatermarker().reconcile(sub.id)
+    assert generated is not None
     assert generated.endswith(".jpg")
     assert not legacy.exists()
-    assert repo.get_by_id(sub.id).watermarked_image_path == generated
+    assert _stored(repo, sub.id).watermarked_image_path == generated
     assert (await serve_watermarked_artwork(sub.id)).media_type == "image/jpeg"
 
 
 def test_cached_jpeg_retries_interrupted_legacy_cleanup(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     _, sub = _watermarked_subscription("interrupted-cleanup", _image_bytes(), monkeypatch)
     service = ArtworkWatermarker()
     generated = service.reconcile(sub.id)
+    assert generated is not None
     legacy = Path(settings.ARTWORK_DIR) / f"{sub.id}.png"
     legacy.write_bytes(_image_bytes())
     before = Path(generated).stat().st_mtime_ns
@@ -391,9 +427,10 @@ def test_cached_jpeg_retries_interrupted_legacy_cleanup(
 @pytest.mark.asyncio
 async def test_artwork_route_serves_jpeg_with_immutable_caching(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     _, sub = _watermarked_subscription("served", _image_bytes(), monkeypatch)
     generated = ArtworkWatermarker().reconcile(sub.id)
+    assert generated is not None
 
     response = await serve_watermarked_artwork(sub.id)
 
@@ -402,7 +439,7 @@ async def test_artwork_route_serves_jpeg_with_immutable_caching(
     assert response.headers["cache-control"] == CACHE_CONTROL
 
 
-def test_artwork_route_still_accepts_the_legacy_png_path():
+def test_artwork_route_still_accepts_the_legacy_png_path() -> None:
     """Clients holding stale feed XML must not get a 404 for the old .png URL."""
     from fastapi import FastAPI
 
@@ -416,7 +453,7 @@ def test_artwork_route_still_accepts_the_legacy_png_path():
 
 def test_watermark_rejects_extreme_dimensions(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -431,7 +468,7 @@ def test_watermark_rejects_extreme_dimensions(
     monkeypatch.setattr(
         ArtworkWatermarker,
         "_download",
-        staticmethod(lambda url: _image_bytes(size=(8001, 1))),
+        Mock(return_value=_image_bytes(size=(8001, 1))),
     )
 
     try:
@@ -442,7 +479,7 @@ def test_watermark_rejects_extreme_dimensions(
         raise AssertionError("Expected oversized artwork to be rejected")
 
 
-def test_original_artwork_is_used_when_watermark_is_disabled(isolated_data_dir: Path):
+def test_original_artwork_is_used_when_watermark_is_disabled(isolated_data_dir: Path) -> None:
     init_db()
     sub = SubscriptionRepository().create(
         SubscriptionCreate(feed_url="https://example.com/plain.xml"),

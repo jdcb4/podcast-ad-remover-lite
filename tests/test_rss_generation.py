@@ -4,18 +4,18 @@ import pytest
 
 import app.core.utils as utils
 from app.core.config import settings
-from app.core.rss_gen import _cdata, _get_feed_base_url, _serialize_rss
+from app.core.rss_gen import cdata, get_feed_base_url, serialize_rss
 
 
-def test_serialize_rss_emits_html_description_as_cdata():
+def test_serialize_rss_emits_html_description_as_cdata() -> None:
     description = (
         '<p>Hosted by <a href="https://example.com">Example</a></p><p>Tom &amp; Jerry&nbsp;</p>'
     )
     rss = Element("rss")
     item = SubElement(rss, "item")
-    SubElement(item, "description").text = _cdata(description)
+    SubElement(item, "description").text = cdata(description)
 
-    xml = _serialize_rss(rss)
+    xml = serialize_rss(rss)
     parsed_description = fromstring(xml).findtext("./item/description")
 
     assert parsed_description == description
@@ -23,37 +23,37 @@ def test_serialize_rss_emits_html_description_as_cdata():
     assert "&lt;p&gt;Hosted by" not in xml
 
 
-def test_serialize_rss_safely_round_trips_cdata_terminator_text():
+def test_serialize_rss_safely_round_trips_cdata_terminator_text() -> None:
     rss = Element("rss")
     item = SubElement(rss, "item")
-    SubElement(item, "description").text = _cdata("before ]]> after")
+    SubElement(item, "description").text = cdata("before ]]> after")
 
-    xml = _serialize_rss(rss)
+    xml = serialize_rss(rss)
 
     assert fromstring(xml).findtext("./item/description") == "before ]]> after"
     assert "<![CDATA[before ]]]]><![CDATA[> after]]>" in xml
 
 
-def test_serialize_rss_restores_cdata_marker_after_serialization():
+def test_serialize_rss_restores_cdata_marker_after_serialization() -> None:
     rss = Element("rss")
     description = SubElement(SubElement(rss, "item"), "description")
-    description.text = _cdata("<p>Notes</p>")
+    description.text = cdata("<p>Notes</p>")
 
-    _serialize_rss(rss)
+    serialize_rss(rss)
 
     assert description.text == "<p>Notes</p>"
     assert type(description.text).__name__ == "_CDATA"
 
 
-def test_feed_base_url_prefers_configured_external_url():
+def test_feed_base_url_prefers_configured_external_url() -> None:
     assert (
-        _get_feed_base_url({"app_external_url": "https://podcasts.example.com/"})
+        get_feed_base_url({"app_external_url": "https://podcasts.example.com/"})
         == "https://podcasts.example.com"
     )
 
 
-def test_feed_base_url_preserves_existing_lan_fallback(monkeypatch: pytest.MonkeyPatch):
+def test_feed_base_url_preserves_existing_lan_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "BASE_URL", "http://localhost:9000")
     monkeypatch.setattr(utils, "get_lan_ip", lambda: "192.168.1.20")
 
-    assert _get_feed_base_url({"app_external_url": ""}) == "http://192.168.1.20:9000"
+    assert get_feed_base_url({"app_external_url": ""}) == "http://192.168.1.20:9000"

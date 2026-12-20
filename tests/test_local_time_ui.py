@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 
-def test_local_time_script_exists_and_defines_the_hydrator():
+def test_local_time_script_exists_and_defines_the_hydrator() -> None:
     source = Path("app/web/static/js/local-time.js").read_text(encoding="utf-8")
 
     assert "window.AppLocalTime" in source
@@ -14,7 +14,7 @@ def test_local_time_script_exists_and_defines_the_hydrator():
     assert "formatIso" in source
 
 
-def test_base_template_loads_local_time_script():
+def test_base_template_loads_local_time_script() -> None:
     template_source = Path("app/web/templates/base.html").read_text(encoding="utf-8")
 
     assert (
@@ -24,5 +24,5 @@ def test_base_template_loads_local_time_script():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_local_time_js_has_valid_syntax():
+def test_local_time_js_has_valid_syntax() -> None:
     subprocess.run(["node", "--check", "app/web/static/js/local-time.js"], check=True)

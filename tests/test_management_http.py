@@ -1,39 +1,18 @@
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import TypeAdapter
 from starlette.middleware.sessions import SessionMiddleware
+from typing_extensions import TypedDict, override
 
-from app.api import audio_routes, subscriptions
+from app.api import subscriptions
 from app.core.config import settings
+from app.core.models import User
+from app.core.sources import ResolvedSource, RssSourceAdapter, SourceDiscovery
 from app.infra.database import get_db_connection, init_db
-from app.web import router as web
 from app.web.auth import auth_middleware, require_auth
-
-
-@pytest.fixture
-def populated_client(isolated_data_dir: Path):
-    init_db()
-    with get_db_connection() as conn:
-        conn.execute(
-            "INSERT INTO users (id,username,password_hash) VALUES (91,'owner','unused'), (92,'reader','unused')"
-        )
-        conn.execute(
-            "INSERT INTO subscriptions (id,feed_url,title,slug,owner_user_id) VALUES (90,'https://example.com/feed','Show','show',91)"
-        )
-        conn.execute(
-            "INSERT INTO episodes (id,subscription_id,guid,title,original_url,status) VALUES (90,90,'one','One','https://example.com/one','completed'), (91,90,'two','Two','https://example.com/two','completed')"
-        )
-        conn.commit()
-    app = FastAPI()
-    app.add_middleware(SessionMiddleware, secret_key="test-only")
-    app.include_router(web.router)
-    app.include_router(subscriptions.router, prefix="/api")
-    app.include_router(audio_routes.router)
-    app.dependency_overrides[require_auth] = lambda: SimpleNamespace(id=92, is_admin=False)
-    return TestClient(app, raise_server_exceptions=False)
 
 
 @pytest.mark.parametrize(
@@ -47,13 +26,15 @@ def populated_client(isolated_data_dir: Path):
         ("POST", "/episodes/90/download"),
     ],
 )
-def test_non_owner_cannot_mutate_shared_episode(populated_client, method, path):
+def test_non_owner_cannot_mutate_shared_episode(
+    populated_client: TestClient, method: str, path: str
+) -> None:
     assert populated_client.request(method, path).status_code == 403
     with get_db_connection() as conn:
         assert conn.execute("SELECT status FROM episodes WHERE id=90").fetchone()[0] == "completed"
 
 
-def test_membership_json_and_form_use_real_repository(populated_client):
+def test_membership_json_and_form_use_real_repository(populated_client: TestClient) -> None:
     for action, member in [("add", True), ("add", True), ("remove", False), ("remove", False)]:
         result = populated_client.post(
             "/subscriptions/90/library",
@@ -71,11 +52,11 @@ def test_membership_json_and_form_use_real_repository(populated_client):
 
 @pytest.mark.parametrize("initial_count", [0, 2, 5])
 def test_rss_api_initial_count_controls_actual_queue(
-    populated_client, monkeypatch: pytest.MonkeyPatch, initial_count
-):
+    populated_client: TestClient, monkeypatch: pytest.MonkeyPatch, initial_count: int
+) -> None:
     from app.core import processor
 
-    source = SimpleNamespace(
+    source = ResolvedSource(
         source_type="rss",
         external_id=None,
         canonical_url="https://example.com/new-feed",
@@ -84,27 +65,34 @@ def test_rss_api_initial_count_controls_actual_queue(
         description="",
         image_url=None,
     )
-    monkeypatch.setattr(subscriptions, "resolve_source", lambda url: source)
 
-    async def discover(source_type, url):
-        return SimpleNamespace(
-            entries=[
-                {
-                    "guid": f"new-{i}",
-                    "title": f"Episode {i}",
-                    "original_url": f"https://example.com/{i}.mp3",
-                    "pub_date": "2026-09-06T00:00:00",
-                    "duration": 120,
-                    "description": "",
-                    "file_size": 1000,
-                }
-                for i in range(5)
-            ]
-        )
+    def resolve(url: str) -> ResolvedSource:
+        return source
 
-    monkeypatch.setattr(
-        processor, "get_source_adapter", lambda source_type: SimpleNamespace(discover=discover)
-    )
+    monkeypatch.setattr(subscriptions, "resolve_source", resolve)
+
+    class TestAdapter(RssSourceAdapter):
+        @override
+        async def discover(self, source_type: str, canonical_url: str) -> SourceDiscovery:
+            return SourceDiscovery(
+                entries=[
+                    {
+                        "guid": f"new-{i}",
+                        "title": f"Episode {i}",
+                        "original_url": f"https://example.com/{i}.mp3",
+                        "pub_date": "2026-09-06T00:00:00",
+                        "duration": 120,
+                        "description": "",
+                        "file_size": 1000,
+                    }
+                    for i in range(5)
+                ]
+            )
+
+    def get_adapter(source_type: str) -> TestAdapter:
+        return TestAdapter()
+
+    monkeypatch.setattr(processor, "get_source_adapter", get_adapter)
     response = populated_client.post(
         f"/api/subscriptions?initial_count={initial_count}", json={"feed_url": source.canonical_url}
     )
@@ -126,7 +114,9 @@ def test_rss_api_initial_count_controls_actual_queue(
         )
 
 
-def test_rss_api_rejects_negative_initial_count_without_creating_subscription(populated_client):
+def test_rss_api_rejects_negative_initial_count_without_creating_subscription(
+    populated_client: TestClient,
+) -> None:
     response = populated_client.post(
         "/api/subscriptions?initial_count=-1", json={"feed_url": "https://example.com/new-feed"}
     )
@@ -135,7 +125,9 @@ def test_rss_api_rejects_negative_initial_count_without_creating_subscription(po
         assert conn.execute("SELECT COUNT(*) FROM subscriptions").fetchone()[0] == 1
 
 
-def test_owner_cancellation_preserves_audio_and_running_lease(populated_client, tmp_path: Path):
+def test_owner_cancellation_preserves_audio_and_running_lease(
+    populated_client: TestClient, tmp_path: Path
+) -> None:
     from app.infra.repository import EpisodeRepository, JobRepository
 
     audio = tmp_path / "published.mp3"
@@ -148,13 +140,16 @@ def test_owner_cancellation_preserves_audio_and_running_lease(populated_client, 
     jobs = JobRepository()
     jobs.enqueue(90)
     claim = jobs.claim_due(1)[0]
-    populated_client.app.dependency_overrides[require_auth] = lambda: SimpleNamespace(
-        id=91, is_admin=False
+    assert isinstance(populated_client.app, FastAPI)
+    populated_client.app.dependency_overrides[require_auth] = lambda: User(
+        id=91, username="owner", password_hash="unused"
     )
     response = populated_client.post("/api/episodes/90/cancel")
     assert response.status_code == 200
     episode = EpisodeRepository().get_by_id(90)
-    assert episode.status == "unprocessed" and episode.local_filename == str(audio)
+    assert episode is not None
+    assert episode.status == "unprocessed"
+    assert episode.local_filename == str(audio)
     assert audio.read_bytes() == b"previous publication"
     assert jobs.is_running_for_episode(90)
     jobs.acknowledge(claim["job_id"], claim["claim_token"])
@@ -165,8 +160,8 @@ def test_owner_cancellation_preserves_audio_and_running_lease(populated_client, 
     "status", ["completed", "pending", "processing", "failed", "unprocessed", "ignored"]
 )
 def test_published_episode_counts_and_listens_survive_reprocessing(
-    populated_client, tmp_path: Path, status
-):
+    populated_client: TestClient, tmp_path: Path, status: str
+) -> None:
     from app.infra.repository import EpisodeRepository
 
     audio = tmp_path / "published.mp3"
@@ -179,24 +174,44 @@ def test_published_episode_counts_and_listens_survive_reprocessing(
         conn.commit()
     public = populated_client.get("/subscribe")
     assert public.status_code == 200
-    entry = public.context["subscriptions"][0]
+
+    class PublicEntry(TypedDict):
+        episode_count: int
+        latest_episode: object
+
+    class PublicContext(TypedDict):
+        subscriptions: list[PublicEntry]
+
+    context = TypeAdapter(PublicContext).validate_python(
+        getattr(public, "context", None), strict=True
+    )
+    entry = context["subscriptions"][0]
     expected = 0 if status == "ignored" else 1
     assert entry["episode_count"] == expected
     assert bool(entry["latest_episode"]) is bool(expected)
     dashboard = populated_client.get("/")
     assert dashboard.status_code == 200
-    assert len(dashboard.context["subscriptions"][0]["episodes"]) == expected
+
+    class DashboardEntry(TypedDict):
+        episodes: list[object]
+
+    class DashboardContext(TypedDict):
+        subscriptions: list[DashboardEntry]
+
+    dashboard_context = TypeAdapter(DashboardContext).validate_python(
+        getattr(dashboard, "context", None), strict=True
+    )
+    assert len(dashboard_context["subscriptions"][0]["episodes"]) == expected
     assert EpisodeRepository().get_subscription_listen_count(90) == 7 * expected
 
 
-def test_rendered_episode_page_and_shipped_javascript(populated_client):
-    import shutil
+def test_rendered_episode_page_and_shipped_javascript(populated_client: TestClient) -> None:
     import subprocess
 
     response = populated_client.get("/subscriptions/90")
     assert response.status_code == 200
     result = subprocess.run(
-        [shutil.which("node"), "tests/episode_dom.cjs"],
+        ["node", "tests/episode_dom.cjs"],
         input=response.text,
         text=True,
         encoding="utf-8",
@@ -206,7 +221,9 @@ def test_rendered_episode_page_and_shipped_javascript(populated_client):
     assert result.returncode == 0, result.stderr
 
 
-def test_paginated_cards_share_safe_markup_and_read_only_controls(populated_client):
+def test_paginated_cards_share_safe_markup_and_read_only_controls(
+    populated_client: TestClient,
+) -> None:
     with get_db_connection() as conn:
         conn.execute(
             "UPDATE episodes SET title=?,description=? WHERE id=90",
@@ -215,12 +232,14 @@ def test_paginated_cards_share_safe_markup_and_read_only_controls(populated_clie
         conn.commit()
     html = populated_client.get("/api/subscriptions/90/episodes").json()["html"]
     assert "&lt;img src=x onerror=alert(1)&gt;" in html
-    assert "<img src=x" not in html and "<script>bad()" not in html
+    assert "<img src=x" not in html
+    assert "<script>bad()" not in html
     assert "disabled hidden" in html
-    assert 'onclick="downloadEpisode' not in html and 'onclick="deleteEpisode' not in html
+    assert 'onclick="downloadEpisode' not in html
+    assert 'onclick="deleteEpisode' not in html
 
 
-def test_filter_and_search_apply_before_pagination(populated_client):
+def test_filter_and_search_apply_before_pagination(populated_client: TestClient) -> None:
     with get_db_connection() as conn:
         for i in range(100, 650):
             conn.execute(
@@ -231,12 +250,15 @@ def test_filter_and_search_apply_before_pagination(populated_client):
     page = populated_client.get("/api/subscriptions/90/episodes?filter=played").json()
     assert [ep["id"] for ep in page["episodes"]] == [100]
     page = populated_client.get("/api/subscriptions/90/episodes?search=Match&offset=500").json()
-    assert page["total"] == 550 and page["has_more"]
+    assert page["total"] == 550
+    assert page["has_more"]
     assert len(page["episodes"]) == 20
     assert populated_client.get("/api/subscriptions/90/episodes?limit=500").status_code == 422
 
 
-def test_audio_tracking_uses_complete_path_and_invalid_range_is_client_error(populated_client):
+def test_audio_tracking_uses_complete_path_and_invalid_range_is_client_error(
+    populated_client: TestClient,
+) -> None:
     from pathlib import Path
 
     for episode, name in [(90, "one"), (91, "two")]:
@@ -270,8 +292,8 @@ def test_audio_tracking_uses_complete_path_and_invalid_range_is_client_error(pop
     ],
 )
 def test_play_link_serves_inline_audio_and_supports_seeking(
-    populated_client, extension, media_type
-):
+    populated_client: TestClient, extension: str, media_type: str
+) -> None:
     from pathlib import Path
     from urllib.parse import quote
 
@@ -288,11 +310,10 @@ def test_play_link_serves_inline_audio_and_supports_seeking(
     assert 'data-audio-url="/episodes/90/audio"' in page.text
     assert 'href="/episodes/90/audio?download=true" download' in page.text
     if extension == "mp3":
-        import shutil
         import subprocess
 
         result = subprocess.run(
-            [shutil.which("node"), "tests/episode_player_dom.cjs"],
+            ["node", "tests/episode_player_dom.cjs"],
             input=page.text,
             text=True,
             encoding="utf-8",
@@ -325,7 +346,7 @@ def test_play_link_serves_inline_audio_and_supports_seeking(
     ].replace("inline;", "attachment;")
 
 
-def test_ip_denial_crosses_real_middleware_stack_as_403(isolated_data_dir: Path):
+def test_ip_denial_crosses_real_middleware_stack_as_403(isolated_data_dir: Path) -> None:
     init_db()
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET ip_allowlist='192.0.2.1' WHERE id=1")

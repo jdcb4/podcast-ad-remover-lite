@@ -1,11 +1,14 @@
 import json
 import logging
 import threading
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
+from typing_extensions import override
 
 from app.core.ai_services import (
     AdDetector,
@@ -26,16 +29,18 @@ from app.infra.database import get_db_connection, init_db
         "",
     ],
 )
-def test_custom_base_url_rejects_unsafe_forms(value):
-    with pytest.raises(ValueError):
+def test_custom_base_url_rejects_unsafe_forms(value: str) -> None:
+    with pytest.raises(ValueError, match="Custom API base URL"):
         normalize_openai_base_url(value)
 
 
-def test_custom_base_url_normalizes_trailing_slash():
+def test_custom_base_url_normalizes_trailing_slash() -> None:
     assert normalize_openai_base_url(" http://localhost:11434/v1/ ") == "http://localhost:11434/v1"
 
 
-def test_custom_provider_is_keyless_and_never_reuses_openai_cloud_key(caplog):
+def test_custom_provider_is_keyless_and_never_reuses_openai_cloud_key(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     detector = AdDetector()
     detector.settings = {
         "openai_api_key": "cloud-secret-must-not-leak",
@@ -54,7 +59,7 @@ def test_custom_provider_is_keyless_and_never_reuses_openai_cloud_key(caplog):
     assert "keyless-local-endpoint" not in caplog.text
 
 
-def test_custom_provider_uses_only_its_explicit_key():
+def test_custom_provider_uses_only_its_explicit_key() -> None:
     detector = AdDetector()
     detector.settings = {
         "openai_api_key": "cloud-secret-must-not-leak",
@@ -65,25 +70,29 @@ def test_custom_provider_uses_only_its_explicit_key():
 
     provider = detector.create_provider("custom")
 
+    assert isinstance(provider, OpenAIProvider)
     assert provider.api_keys == ["custom-endpoint-key"]
     assert provider.models == ["vendor/arbitrary-model"]
 
 
 class CompatibleHandler(BaseHTTPRequestHandler):
-    calls = []
+    calls: ClassVar[
+        list[tuple[str, str, str | None] | tuple[str, str, str | None, dict[str, object]]]
+    ] = []
 
-    def log_message(self, format, *args):
+    @override
+    def log_message(self, *args: object, **kwargs: object) -> None:
         return
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self.__class__.calls.append(("GET", self.path, self.headers.get("Authorization")))
-        payload = {
+        payload: dict[str, object] = {
             "object": "list",
             "data": [{"id": "vendor/arbitrary-local-model", "object": "model"}],
         }
         self._send_json(payload)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         request_body = json.loads(self.rfile.read(length))
         self.__class__.calls.append(
@@ -110,7 +119,7 @@ class CompatibleHandler(BaseHTTPRequestHandler):
             }
         )
 
-    def _send_json(self, payload):
+    def _send_json(self, payload: dict[str, object]) -> None:
         body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -120,7 +129,7 @@ class CompatibleHandler(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def compatible_endpoint():
+def compatible_endpoint() -> Iterator[str]:
     CompatibleHandler.calls = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), CompatibleHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -134,8 +143,8 @@ def compatible_endpoint():
 
 
 def test_keyless_endpoint_uses_same_base_for_listing_and_generation(
-    compatible_endpoint,
-):
+    compatible_endpoint: str,
+) -> None:
     detector = AdDetector()
     detector.settings = {
         "custom_llm_base_url": compatible_endpoint,
@@ -147,10 +156,10 @@ def test_keyless_endpoint_uses_same_base_for_listing_and_generation(
     assert provider.generate("Return []") == "[]"
     assert CompatibleHandler.calls[0][0:2] == ("GET", "/v1/models")
     assert CompatibleHandler.calls[1][0:2] == ("POST", "/v1/chat/completions")
-    assert all("keyless-local-endpoint" in call[2] for call in CompatibleHandler.calls)
+    assert all("keyless-local-endpoint" in (call[2] or "") for call in CompatibleHandler.calls)
 
 
-def test_custom_endpoint_migration_adds_only_endpoint_settings(isolated_data_dir: Path):
+def test_custom_endpoint_migration_adds_only_endpoint_settings(isolated_data_dir: Path) -> None:
     init_db()
 
     with get_db_connection() as conn:
@@ -179,7 +188,7 @@ def test_custom_endpoint_migration_adds_only_endpoint_settings(isolated_data_dir
 
 def test_ai_section_update_preserves_other_sections_and_saved_secrets(
     isolated_data_dir: Path,
-):
+) -> None:
     init_db()
     with get_db_connection() as conn:
         conn.execute(
@@ -220,7 +229,7 @@ def test_ai_section_update_preserves_other_sections_and_saved_secrets(
 
 def test_text_settings_store_arbitrary_custom_endpoint_and_model(
     isolated_data_dir: Path,
-):
+) -> None:
     init_db()
     from app.main import app
 
@@ -247,7 +256,7 @@ def test_text_settings_store_arbitrary_custom_endpoint_and_model(
     assert row["custom_llm_model"] == "company/nonstandard:model-tag"
 
 
-def test_text_settings_reject_unsafe_custom_endpoint(isolated_data_dir: Path):
+def test_text_settings_reject_unsafe_custom_endpoint(isolated_data_dir: Path) -> None:
     init_db()
     from app.main import app
 
@@ -267,8 +276,8 @@ def test_text_settings_reject_unsafe_custom_endpoint(isolated_data_dir: Path):
 
 def test_custom_model_refresh_uses_post_body_and_supplied_base_url(
     isolated_data_dir: Path,
-    compatible_endpoint,
-):
+    compatible_endpoint: str,
+) -> None:
     init_db()
     from app.main import app
 
@@ -286,7 +295,7 @@ def test_custom_model_refresh_uses_post_body_and_supplied_base_url(
     assert CompatibleHandler.calls[0][0:2] == ("GET", "/v1/models")
 
 
-def test_ai_page_never_renders_saved_api_key_values(isolated_data_dir: Path):
+def test_ai_page_never_renders_saved_api_key_values(isolated_data_dir: Path) -> None:
     init_db()
     with get_db_connection() as conn:
         conn.execute(

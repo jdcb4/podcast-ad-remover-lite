@@ -1,6 +1,10 @@
 import socket
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import TracebackType
+from typing import Literal, Self
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -10,47 +14,63 @@ from app.core.feed import FeedManager
 
 
 class FakeStreamResponse:
-    def __init__(self, *, headers=None, chunks=None, url="https://example.com/feed.xml"):
+    def __init__(
+        self,
+        *,
+        headers: dict[str, str] | None = None,
+        chunks: list[bytes] | None = None,
+        url: str = "https://example.com/feed.xml",
+    ) -> None:
         self.headers = headers or {}
         self._chunks = chunks or []
         self.url = url
         self.is_redirect = False
         self.extensions: dict[str, object] = {}
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc, tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> Literal[False]:
         return False
 
-    def raise_for_status(self):
+    def raise_for_status(self) -> None:
         return None
 
-    def iter_bytes(self):
+    def iter_bytes(self) -> Iterator[bytes]:
         yield from self._chunks
 
 
 class FakeHttpClient:
     response = FakeStreamResponse()
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: object, **kwargs: object) -> None:
         self.args = args
         self.kwargs = kwargs
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc, tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> Literal[False]:
         return False
 
-    def stream(self, method, url, **kwargs):
+    def stream(self, method: str, url: str, **kwargs: object) -> FakeStreamResponse:
         return self.response
 
 
 @pytest.mark.parametrize("host", ["rss.buzzsprout.com", "feeds.buzzsprout.com"])
 def test_rss_reader_header_survives_validated_redirects(
     monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path, host: str
-):
+) -> None:
     from app.infra.database import init_db
 
     init_db()
@@ -58,7 +78,7 @@ def test_rss_reader_header_survives_validated_redirects(
     monkeypatch.setattr(
         socket,
         "getaddrinfo",
-        lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))],
+        Mock(return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))]),
     )
     requests: list[httpx.Request] = []
     xml = b'<rss version="2.0"><channel><title>Example</title></channel></rss>'
@@ -74,10 +94,16 @@ def test_rss_reader_header_survives_validated_redirects(
         return httpx.Response(200, content=xml)
 
     client_class = httpx.Client
-    monkeypatch.setattr(
-        "app.core.feed.httpx.Client",
-        lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
-    )
+
+    def client(*, timeout: float, trust_env: bool, headers: dict[str, str]) -> httpx.Client:
+        return client_class(
+            timeout=timeout,
+            trust_env=trust_env,
+            headers=headers,
+            transport=httpx.MockTransport(handler),
+        )
+
+    monkeypatch.setattr("app.core.feed.httpx.Client", client)
     document = FeedManager.fetch_page(f"https://{host}/2040953.rss")
     assert document == xml
     assert document.url == "https://rss.buzzsprout.com/2040953.rss"
@@ -90,15 +116,16 @@ def test_rss_reader_header_survives_validated_redirects(
 
 def test_feed_client_blocks_private_redirect_with_reader_header(
     monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path
-):
+) -> None:
     from app.infra.database import init_db
 
     init_db()
     monkeypatch.setattr(settings, "ALLOW_PRIVATE_FEEDS", False)
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda host, *args, **kwargs: [
+
+    def resolve(
+        host: str, *_args: object, **_kwargs: object
+    ) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        return [
             (
                 socket.AF_INET,
                 socket.SOCK_STREAM,
@@ -106,8 +133,9 @@ def test_feed_client_blocks_private_redirect_with_reader_header(
                 "",
                 ("127.0.0.1" if host == "private.test" else "8.8.8.8", 443),
             )
-        ],
-    )
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -115,26 +143,29 @@ def test_feed_client_blocks_private_redirect_with_reader_header(
         return httpx.Response(302, headers={"Location": "https://private.test/feed"})
 
     client_class = httpx.Client
-    monkeypatch.setattr(
-        "app.core.feed.httpx.Client",
-        lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
-    )
+
+    def client(*, timeout: float, trust_env: bool, headers: dict[str, str]) -> httpx.Client:
+        return client_class(
+            timeout=timeout,
+            trust_env=trust_env,
+            headers=headers,
+            transport=httpx.MockTransport(handler),
+        )
+
+    monkeypatch.setattr("app.core.feed.httpx.Client", client)
     with pytest.raises(ValueError, match="non-public"):
         FeedManager.fetch_page("https://public.test/feed")
     assert len(requests) == 1
 
 
+@pytest.mark.usefixtures("public_download_dns")
 def test_fetch_feed_rejects_oversized_content_length(
     monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path
 ) -> None:
-    from unittest.mock import Mock
 
     from app.infra.database import init_db
 
     init_db()
-    monkeypatch.setattr(
-        socket, "getaddrinfo", Mock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
-    )
     monkeypatch.setattr(settings, "MAX_FEED_BYTES", 10)
     FakeHttpClient.response = FakeStreamResponse(
         headers={"Content-Length": "11"},
@@ -146,17 +177,14 @@ def test_fetch_feed_rejects_oversized_content_length(
         FeedManager.fetch_page("https://example.com/feed.xml")
 
 
+@pytest.mark.usefixtures("public_download_dns")
 def test_fetch_feed_rejects_stream_that_exceeds_limit(
     monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path
 ) -> None:
-    from unittest.mock import Mock
 
     from app.infra.database import init_db
 
     init_db()
-    monkeypatch.setattr(
-        socket, "getaddrinfo", Mock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
-    )
     monkeypatch.setattr(settings, "MAX_FEED_BYTES", 10)
     FakeHttpClient.response = FakeStreamResponse(
         chunks=[b"12345", b"67890", b"x"],
@@ -167,7 +195,7 @@ def test_fetch_feed_rejects_stream_that_exceeds_limit(
         FeedManager.fetch_page("https://example.com/feed.xml")
 
 
-def test_parse_feed_and_episodes_from_sample_rss(monkeypatch: pytest.MonkeyPatch):
+def test_parse_feed_and_episodes_from_sample_rss(monkeypatch: pytest.MonkeyPatch) -> None:
     sample_rss = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
   <channel>
@@ -217,7 +245,7 @@ def test_parse_feed_and_episodes_from_sample_rss(monkeypatch: pytest.MonkeyPatch
     assert episodes[0]["pub_date"] == datetime(2024, 1, 1, 10, tzinfo=UTC).replace(tzinfo=None)
 
 
-def test_parse_problematic_feed_reproduces_issue(monkeypatch: pytest.MonkeyPatch):
+def test_parse_problematic_feed_reproduces_issue(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     Test to reproduce and debug the specific parsing issue with a known problematic feed.
     """

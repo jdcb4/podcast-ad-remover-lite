@@ -61,7 +61,7 @@ def test_access_request_submission_hashes_requested_password(isolated_data_dir: 
 
 
 @pytest.mark.asyncio
-async def test_approving_access_request_uses_stored_password_hash(isolated_data_dir: Path):
+async def test_approving_access_request_uses_stored_password_hash(isolated_data_dir: Path) -> None:
     init_db()
     chosen_hash = hash_password("chosen-password")
 
@@ -98,7 +98,9 @@ async def test_approving_access_request_uses_stored_password_hash(isolated_data_
 
 
 @pytest.mark.asyncio
-async def test_legacy_access_request_without_password_hash_is_not_approved(isolated_data_dir: Path):
+async def test_legacy_access_request_without_password_hash_is_not_approved(
+    isolated_data_dir: Path,
+) -> None:
     init_db()
 
     with get_db_connection() as conn:

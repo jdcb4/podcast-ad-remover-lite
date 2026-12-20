@@ -1,5 +1,7 @@
+import asyncio
 from io import BytesIO
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi import FastAPI
@@ -12,10 +14,14 @@ from app.web import router as web
 
 
 @pytest.fixture
-def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     init_db()
+
+    def skip_reconcile(subscription_ids: list[int] | None = None) -> None:
+        pass
+
     for module in (web.episode_views, web.feed_settings, web.library):
-        monkeypatch.setattr(module, "reconcile_artwork_and_feeds", lambda *a: None)
+        monkeypatch.setattr(module, "reconcile_artwork_and_feeds", skip_reconcile)
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="fixture-only-secret")
     app.include_router(web.router)
@@ -39,7 +45,7 @@ def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
         "/admin/setup",
     ],
 )
-def test_pages_render(client, path):
+def test_pages_render(client: TestClient, path: str) -> None:
     response = client.get(path)
     assert response.status_code == 200, response.text
     assert "app-sidebar" in response.text
@@ -47,7 +53,7 @@ def test_pages_render(client, path):
     assert ">Legacy (existing behaviour)<" not in response.text
 
 
-def test_scoped_system_save_preserves_access_and_api(client):
+def test_scoped_system_save_preserves_access_and_api(client: TestClient) -> None:
     with get_db_connection() as conn:
         conn.execute(
             "UPDATE app_settings SET ai_api_enabled=1,ai_api_default_requests_per_day=1234,ip_allowlist=?",
@@ -56,7 +62,7 @@ def test_scoped_system_save_preserves_access_and_api(client):
         conn.commit()
     response = client.post(
         "/admin/system/update",
-        data={"section": "system", "concurrent_downloads": 3},
+        data={"section": "system", "concurrent_downloads": "3"},
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -66,14 +72,14 @@ def test_scoped_system_save_preserves_access_and_api(client):
     assert values["ip_allowlist"] == "127.0.0.1"
 
 
-def test_setup_dismiss_resume_and_finish(client):
+def test_setup_dismiss_resume_and_finish(client: TestClient) -> None:
     assert web.get_global_settings()["onboarding_status"] == "not_started"
     client.post("/admin/setup", data={"action": "dismiss"})
     assert web.get_global_settings()["onboarding_status"] == "dismissed"
     assert client.get("/admin/setup").status_code == 200
-    client.post("/admin/setup", data={"step": 1, "app_external_url": "http://podcast.local:8000"})
+    client.post("/admin/setup", data={"step": "1", "app_external_url": "http://podcast.local:8000"})
     assert web.get_global_settings()["app_external_url"] != "http://podcast.local:8000"
-    client.post("/admin/setup", data={"step": 4, "remove_ads": "true"})
+    client.post("/admin/setup", data={"step": "4", "remove_ads": "true"})
     assert "Review changes" in client.get("/admin/setup?step=5").text
     client.post("/admin/setup", data={"action": "finish"})
     assert web.get_global_settings()["onboarding_status"] == "completed"
@@ -81,7 +87,7 @@ def test_setup_dismiss_resume_and_finish(client):
     assert web.get_global_settings()["default_remove_intros"] == 0
 
 
-def test_upload_artwork_validates_and_serves_encoded_raster(client):
+def test_upload_artwork_validates_and_serves_encoded_raster(client: TestClient) -> None:
     image = BytesIO()
     Image.new("RGB", (128, 128), "red").save(image, "PNG")
     response = client.post(
@@ -90,7 +96,8 @@ def test_upload_artwork_validates_and_serves_encoded_raster(client):
         files={"artwork_upload": ("image.png", image.getvalue(), "image/png")},
         follow_redirects=False,
     )
-    assert response.status_code == 303 and "error=" not in response.headers["location"]
+    assert response.status_code == 303
+    assert "error=" not in response.headers["location"]
     values = web.get_global_settings()
     filename = values["unified_feed_artwork_upload"]
     assert values["unified_feed_artwork_source"] == "upload"
@@ -105,7 +112,7 @@ def test_upload_artwork_validates_and_serves_encoded_raster(client):
     assert web.get_global_settings()["unified_feed_title"] == "Mine"
 
 
-def test_users_and_legacy_links_converge(client):
+def test_users_and_legacy_links_converge(client: TestClient) -> None:
     assert (
         client.get("/admin/feed-access", follow_redirects=False).headers["location"]
         == "/admin/users#feed-tokens"
@@ -120,7 +127,9 @@ def test_users_and_legacy_links_converge(client):
     assert 'action="/admin/api-tokens"' not in client.get("/admin/system").text
 
 
-def test_optional_podcast_guidance_can_be_cleared(client):
+def test_optional_podcast_guidance_can_be_cleared(
+    client: TestClient, settings_feed_checks: list[int]
+) -> None:
     from app.core.models import SubscriptionCreate
 
     sub = web.sub_repo.create(
@@ -133,19 +142,24 @@ def test_optional_podcast_guidance_can_be_cleared(client):
     )
     assert response.status_code == 303
     assert "error=" not in response.headers["location"]
-    assert web.sub_repo.get_by_id(sub.id).custom_instructions is None
+    updated = web.sub_repo.get_by_id(sub.id)
+    assert updated is not None
+    assert updated.custom_instructions is None
     response = client.post(
         f"/subscriptions/{sub.id}/settings", data={"append_summary": "true"}, follow_redirects=False
     )
     assert response.status_code == 422
+    assert settings_feed_checks == [sub.id]
 
 
-def test_preview_provider_transport_failure_is_actionable(client, monkeypatch: pytest.MonkeyPatch):
+def test_preview_provider_transport_failure_is_actionable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import httpx
 
     import app.core.speech as speech
 
-    async def unavailable(*args, **kwargs):
+    async def unavailable(*args: object, **kwargs: object) -> Never:
         raise httpx.ConnectError("private endpoint details")
 
     monkeypatch.setattr(speech, "generate_speech", unavailable)
@@ -155,41 +169,46 @@ def test_preview_provider_transport_failure_is_actionable(client, monkeypatch: p
     assert "private endpoint" not in response.text
 
 
-def test_setup_cancel_discards_and_apply_detects_concurrent_edits(client):
+def test_setup_cancel_discards_and_apply_detects_concurrent_edits(client: TestClient) -> None:
     original = web.get_global_settings()["app_external_url"]
-    client.post("/admin/setup", data={"step": 1, "app_external_url": "http://draft.local"})
+    client.post("/admin/setup", data={"step": "1", "app_external_url": "http://draft.local"})
     client.post("/admin/setup", data={"action": "dismiss"})
     assert web.get_global_settings()["app_external_url"] == original
-    client.post("/admin/setup", data={"step": 1, "app_external_url": "http://draft.local"})
+    client.post("/admin/setup", data={"step": "1", "app_external_url": "http://draft.local"})
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET app_external_url='http://changed.local' WHERE id=1")
         conn.commit()
     result = client.post("/admin/setup", data={"action": "finish"})
-    assert result.status_code == 400 and "changed elsewhere" in result.text
+    assert result.status_code == 400
+    assert "changed elsewhere" in result.text
     assert web.get_global_settings()["app_external_url"] == "http://changed.local"
 
 
-def test_setup_error_retains_values_and_ai_can_be_skipped(client):
+def test_setup_error_retains_values_and_ai_can_be_skipped(client: TestClient) -> None:
     result = client.post(
         "/admin/setup",
-        data={"step": 2, "provider": "custom", "model": "my-model", "base_url": "invalid"},
+        data={"step": "2", "provider": "custom", "model": "my-model", "base_url": "invalid"},
     )
-    assert result.status_code == 400 and 'value="my-model"' in result.text
-    result = client.post("/admin/setup", data={"step": 2, "action": "skip"}, follow_redirects=False)
+    assert result.status_code == 400
+    assert 'value="my-model"' in result.text
+    result = client.post(
+        "/admin/setup", data={"step": "2", "action": "skip"}, follow_redirects=False
+    )
     assert result.headers["location"].endswith("step=3")
     assert "Transcription" in client.get("/admin/setup?step=3").text
-    client.post("/admin/setup", data={"step": 3})
-    client.post("/admin/setup", data={"step": 4, "retention": "standard"})
+    client.post("/admin/setup", data={"step": "3"})
+    client.post("/admin/setup", data={"step": "4", "retention": "standard"})
     client.post("/admin/setup", data={"action": "finish"})
     assert web.get_global_settings()["stt_model"] == "openai/whisper-large-v3-turbo"
     assert web.get_global_settings()["default_retention_limit"] == 1
 
 
-def test_speech_defaults_disabled_controls_preserve_intent(client):
+def test_speech_defaults_disabled_controls_preserve_intent(client: TestClient) -> None:
     import re
 
     values = web.get_global_settings()
-    assert values["default_watermark_artwork"] == 1 and values["cut_tone_enabled"] == 1
+    assert values["default_watermark_artwork"] == 1
+    assert values["cut_tone_enabled"] == 1
     assert (
         values["default_ai_rewrite_description"]
         == values["default_ai_audio_summary"]
@@ -200,9 +219,9 @@ def test_speech_defaults_disabled_controls_preserve_intent(client):
         conn.execute("UPDATE app_settings SET default_ai_audio_summary=1 WHERE id=1")
         conn.commit()
     page = client.get("/admin/global-subscription-settings").text
-    assert (
-        "disabled" in re.search(r'<input[^>]*name="default_ai_audio_summary"[^>]*>', page).group()
-    )
+    summary = re.search(r'<input[^>]*name="default_ai_audio_summary"[^>]*>', page)
+    assert summary is not None
+    assert "disabled" in summary.group()
     client.post("/admin/global-subscription-settings/update", data={"cut_tone_enabled": "true"})
     assert web.get_global_settings()["default_ai_audio_summary"] == 1
     init_db()
@@ -212,11 +231,11 @@ def test_speech_defaults_disabled_controls_preserve_intent(client):
 
 
 def test_speech_catalog_failure_does_not_expose_endpoint_details(
-    client, monkeypatch: pytest.MonkeyPatch
-):
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app.core import speech_catalog
 
-    async def fail(*args):
+    async def fail(*args: object) -> Never:
         raise RuntimeError("secret-token-in-url")
 
     monkeypatch.setattr(speech_catalog, "refresh_catalog", fail)
@@ -225,25 +244,27 @@ def test_speech_catalog_failure_does_not_expose_endpoint_details(
         data={"provider": "openai"},
         headers={"Origin": "http://testserver"},
     )
-    assert response.status_code == 502 and "secret-token" not in response.text
+    assert response.status_code == 502
+    assert "secret-token" not in response.text
 
 
-def test_unsaved_voice_preview_uses_draft_without_saving(client, monkeypatch: pytest.MonkeyPatch):
-    from pathlib import Path
+def test_unsaved_voice_preview_uses_draft_without_saving(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
 
     from app.core import speech
     from app.core.config import settings
     from app.core.provider_settings import credential
 
     before = web.get_global_settings()
-    seen = {}
+    seen: dict[str, object] = {}
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "environment-fixture")
 
-    async def generate(text, path, values):
+    async def generate(text: str, path: str, values: dict[str, object]) -> None:
         seen.update(values)
         seen["resolved_key"] = credential("openai", values)
         seen["path"] = path
-        Path(path).write_bytes(b"RIFFsynthetic-preview")
+        await asyncio.to_thread(Path(path).write_bytes, b"RIFFsynthetic-preview")
 
     monkeypatch.setattr(speech, "generate_speech", generate)
     response = client.post(
@@ -258,9 +279,11 @@ def test_unsaved_voice_preview_uses_draft_without_saving(client, monkeypatch: py
         headers={"Origin": "http://testserver"},
     )
     assert response.status_code == 200
-    assert seen["tts_model"] == "draft-model" and seen["tts_voice"] == "draft-voice"
+    assert seen["tts_model"] == "draft-model"
+    assert seen["tts_voice"] == "draft-voice"
     assert seen["resolved_key"] == "environment-fixture"
     assert web.get_global_settings() == before
+    assert isinstance(seen["path"], str)
     assert not Path(seen["path"]).exists()
     assert b"fixture" not in response.content
     assert (
@@ -272,8 +295,8 @@ def test_unsaved_voice_preview_uses_draft_without_saving(client, monkeypatch: py
 
 
 def test_remove_only_selected_credential_with_environment_precedence(
-    client, monkeypatch: pytest.MonkeyPatch
-):
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "environment-fixture")
@@ -286,10 +309,12 @@ def test_remove_only_selected_credential_with_environment_precedence(
         "/admin/ai/credentials/openai", headers={"Origin": "http://testserver"}
     )
     assert response.status_code == 200
-    assert "environment credential remains active" in response.text and "Voice" in response.text
+    assert "environment credential remains active" in response.text
+    assert "Voice" in response.text
     assert "fixture" not in response.text
     values = web.get_global_settings()
-    assert values["openai_api_key"] is None and values["gemini_api_key"] == "keep-fixture"
+    assert values["openai_api_key"] is None
+    assert values["gemini_api_key"] == "keep-fixture"
     assert (
         client.delete(
             "/admin/ai/credentials/gemini", headers={"Origin": "https://evil.invalid"}
@@ -299,22 +324,22 @@ def test_remove_only_selected_credential_with_environment_precedence(
     assert web.get_global_settings()["gemini_api_key"] == "keep-fixture"
 
 
-def test_voice_actions_require_admin(client):
+def test_voice_actions_require_admin(client: TestClient) -> None:
     from fastapi import HTTPException
 
     from app.web.auth import require_admin
 
-    def denied():
+    def denied() -> Never:
         raise HTTPException(403, "Administrator required")
 
+    assert isinstance(client.app, FastAPI)
     client.app.dependency_overrides[require_admin] = denied
     assert client.post("/admin/ai/voice/preview").status_code == 403
     assert client.delete("/admin/ai/credentials/openai").status_code == 403
 
 
-def test_voice_catalog_refresh_preserves_manual_selection_in_browser(client):
+def test_voice_catalog_refresh_preserves_manual_selection_in_browser(client: TestClient) -> None:
     import json
-    import shutil
     import subprocess
 
     with get_db_connection() as conn:
@@ -348,7 +373,7 @@ w.eval(fs.readFileSync('app/web/static/js/v2.js','utf8'));
 })().catch(error=>{console.error(error);process.exitCode=1;dom.window.close();});
 """
     result = subprocess.run(
-        [shutil.which("node"), "--input-type=commonjs", "-e", script],
+        ["node", "--input-type=commonjs", "-e", script],
         input=json.dumps(html),
         text=True,
         capture_output=True,
@@ -356,9 +381,8 @@ w.eval(fs.readFileSync('app/web/static/js/v2.js','utf8'));
     assert result.returncode == 0, result.stderr
 
 
-def test_podcast_tabs_preserve_drafts_inheritance_and_form_membership(client):
+def test_podcast_tabs_preserve_drafts_inheritance_and_form_membership(client: TestClient) -> None:
     import json
-    import shutil
     import subprocess
 
     with get_db_connection() as conn:
@@ -411,7 +435,7 @@ assert.equal(d.querySelector('[data-tab="downloads"]').getAttribute('aria-select
 w.close();
 """
     result = subprocess.run(
-        [shutil.which("node"), "--input-type=commonjs", "-e", script],
+        ["node", "--input-type=commonjs", "-e", script],
         input=json.dumps(response.text),
         text=True,
         capture_output=True,

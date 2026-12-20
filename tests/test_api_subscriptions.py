@@ -1,5 +1,4 @@
-from datetime import datetime
-from types import SimpleNamespace
+from datetime import UTC, datetime
 
 import pytest
 from fastapi import BackgroundTasks, Request
@@ -8,12 +7,13 @@ from fastapi.responses import HTMLResponse
 from app.api import subscriptions
 from app.core.feed import FeedManager
 from app.core.models import Subscription, SubscriptionCreate, User
+from app.core.sources import ResolvedSource
 from app.web import library as web_router
 
 
 class FakeSubscriptionRepository:
-    def __init__(self):
-        self.created = None
+    def __init__(self) -> None:
+        self.created: dict[str, object] | None = None
 
     def get_by_source_identity(self, source_type: str, external_id: str | None) -> None:
         return None
@@ -21,22 +21,22 @@ class FakeSubscriptionRepository:
     def available_slug(self, slug: str, external_id: str | None) -> str:
         return slug
 
-    def get_by_url(self, url):
+    def get_by_url(self, url: str) -> None:
         return None
 
     def create(
         self,
-        sub,
-        title,
-        slug,
+        sub: SubscriptionCreate,
+        title: str,
+        slug: str,
         *,
-        image_url=None,
-        description=None,
-        retention_limit=1,
-        owner_user_id=None,
-        inherit_retention=True,
-        **source,
-    ):
+        image_url: str | None = None,
+        description: str | None = None,
+        retention_limit: int = 1,
+        owner_user_id: int | None = None,
+        inherit_retention: bool = True,
+        **source: object,
+    ) -> Subscription:
         self.created = {
             "sub": sub,
             "title": title,
@@ -55,31 +55,31 @@ class FakeSubscriptionRepository:
             image_url=image_url,
             description=description,
             is_active=True,
-            created_at=datetime(2026, 1, 1),
+            created_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
 
 
 class FakeProcessor:
-    def __init__(self):
-        self.checked = None
+    def __init__(self) -> None:
+        self.checked: dict[str, int | None] | None = None
 
-    async def check_feeds(self, subscription_id=None, limit=5):
+    async def check_feeds(self, subscription_id: int | None = None, limit: int = 5) -> None:
         self.checked = {"subscription_id": subscription_id, "limit": limit}
 
 
 @pytest.mark.asyncio
-async def test_create_subscription_accepts_parse_feed_description(monkeypatch: pytest.MonkeyPatch):
+async def test_create_subscription_accepts_parse_feed_description(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     fake_repo = FakeSubscriptionRepository()
     fake_processor = FakeProcessor()
 
     monkeypatch.setattr(subscriptions, "repo", fake_repo)
-    monkeypatch.setattr(
-        FeedManager,
-        "parse_feed",
-        staticmethod(
-            lambda url: ("Example", "example", "https://example.com/art.jpg", "Feed notes")
-        ),
-    )
+
+    def parse_feed(url: str) -> tuple[str, str, str, str]:
+        return "Example", "example", "https://example.com/art.jpg", "Feed notes"
+
+    monkeypatch.setattr(FeedManager, "parse_feed", staticmethod(parse_feed))
     monkeypatch.setattr(subscriptions, "get_processor", lambda: fake_processor)
 
     created = await subscriptions.create_subscription(
@@ -89,6 +89,7 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch: p
     )
 
     assert created.description == "Feed notes"
+    assert fake_repo.created is not None
     assert fake_repo.created["description"] == "Feed notes"
     assert fake_processor.checked == {"subscription_id": 1, "limit": 3}
 
@@ -97,15 +98,14 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch: p
 @pytest.mark.parametrize("count", [0, 2, 10])
 async def test_create_rss_subscription_persists_requested_limit(
     monkeypatch: pytest.MonkeyPatch, count: int
-):
+) -> None:
     repo = FakeSubscriptionRepository()
     processor = FakeProcessor()
     monkeypatch.setattr(subscriptions, "repo", repo)
     monkeypatch.setattr(subscriptions, "get_processor", lambda: processor)
-    monkeypatch.setattr(
-        subscriptions,
-        "resolve_source",
-        lambda url: SimpleNamespace(
+
+    def resolve(url: str) -> ResolvedSource:
+        return ResolvedSource(
             source_type="rss",
             external_id=None,
             canonical_url=url,
@@ -113,13 +113,15 @@ async def test_create_rss_subscription_persists_requested_limit(
             slug="test",
             image_url=None,
             description="",
-        ),
-    )
+        )
+
+    monkeypatch.setattr(subscriptions, "resolve_source", resolve)
     await subscriptions.create_subscription(
         SubscriptionCreate(feed_url="https://example.org/rss"),
         initial_count=count,
         user=User(username="user", password_hash="unused"),
     )
+    assert repo.created is not None
     assert repo.created["retention_limit"] == count
     assert repo.created["inherit_retention"] is False
     assert processor.checked == {"subscription_id": 1, "limit": count}
@@ -128,7 +130,7 @@ async def test_create_rss_subscription_persists_requested_limit(
 @pytest.mark.asyncio
 async def test_web_add_subscription_validates_feed_url_before_placeholder_insert(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     fake_repo = FakeSubscriptionRepository()
     rendered: dict[str, str | None] = {}
 

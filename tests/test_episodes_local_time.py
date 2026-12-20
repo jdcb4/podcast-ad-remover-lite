@@ -23,7 +23,7 @@ def script_source() -> str:
     return EPISODES_JS.read_text(encoding="utf-8")
 
 
-def test_server_rendered_episode_card_localizes_pub_date():
+def test_server_rendered_episode_card_localizes_pub_date() -> None:
     """The visible date is a <time> element; the data-* attribute is a bare instant."""
     source = cards_source()
 
@@ -36,13 +36,13 @@ def test_server_rendered_episode_card_localizes_pub_date():
     assert "{{ ep.pub_date }}" not in source
 
 
-def test_local_time_is_never_used_in_an_attribute_context():
+def test_local_time_is_never_used_in_an_attribute_context() -> None:
     """local_time renders a whole <time> element and cannot sit inside quotes."""
     for source in (template_source(), cards_source()):
         assert not re.search(r'="[^"]*\|\s*local_time', source)
 
 
-def test_one_server_renderer_feeds_both_the_first_paint_and_pagination():
+def test_one_server_renderer_feeds_both_the_first_paint_and_pagination() -> None:
     """There is no second, JS-side card template to keep in sync any more.
 
     PR #20's follow-up collapsed the duplicated markup into
@@ -56,7 +56,7 @@ def test_one_server_renderer_feeds_both_the_first_paint_and_pagination():
     assert "createEpisodeCardHTML" not in script_source()
 
 
-def test_pagination_hydrates_the_grid_it_just_filled():
+def test_pagination_hydrates_the_grid_it_just_filled() -> None:
     """Server-rendered fragments arrive after local-time.js has already run,
     so the newly inserted <time> elements need an explicit hydrate pass."""
     script = script_source()
@@ -72,7 +72,7 @@ def test_pagination_hydrates_the_grid_it_just_filled():
     assert "querySelectorAll('.date-relative')" not in script
 
 
-def test_hydrator_is_loaded_before_the_page_script_that_calls_it():
+def test_hydrator_is_loaded_before_the_page_script_that_calls_it() -> None:
     """Load-order guard.
 
     Both files are deferred, and deferred scripts execute in document order.
@@ -95,7 +95,7 @@ def test_hydrator_is_loaded_before_the_page_script_that_calls_it():
     assert "window.AppLocalTime?.hydrate(" in script
 
 
-def test_undated_episode_renders_the_shared_placeholder():
+def test_undated_episode_renders_the_shared_placeholder() -> None:
     """A NULL pub_date must read as local_time's placeholder, not an empty cell.
 
     The expected text is not hard-coded: it is whatever the real Jinja
@@ -116,7 +116,7 @@ def test_undated_episode_renders_the_shared_placeholder():
     assert "<time" not in ssr, "a falsy pub_date must not emit a <time> element"
 
 
-def test_hand_rolled_episode_date_code_is_gone():
+def test_hand_rolled_episode_date_code_is_gone() -> None:
     """timeAgo, its DOMContentLoaded hydrator and the dead .date-formatted
     loop are deleted -- from the page shell and from the extracted JS, which
     is where dev moved them."""
@@ -128,7 +128,7 @@ def test_hand_rolled_episode_date_code_is_gone():
         assert "toLocaleDateString" not in source
 
 
-def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_dir: Path):
+def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_dir: Path) -> None:
     import asyncio
 
     from fastapi import Request
@@ -164,7 +164,7 @@ def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_
     assert payload["episodes"][0]["pub_date"] == "2026-01-01T10:00:00Z"
 
 
-def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir: Path):
+def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir: Path) -> None:
     """A NULL pub_date must stay falsy rather than becoming the string 'None'."""
     import asyncio
 
@@ -201,7 +201,7 @@ def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir: Path):
     assert not payload["episodes"][0]["pub_date"]
 
 
-def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir: Path):
+def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir: Path) -> None:
     """SELECT * returns four timestamp columns; shipping one normalized and
     three raw is the same "two formats in one row" defect Task 7 removed
     from the queue endpoints.

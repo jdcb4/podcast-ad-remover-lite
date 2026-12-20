@@ -7,7 +7,7 @@ from app.infra.database import get_db_connection, init_db
 from app.infra.repository import ApiTokenRepository
 
 
-def test_link_api_token_user_script_lists_and_links_token(isolated_data_dir: Path):
+def test_link_api_token_user_script_lists_and_links_token(isolated_data_dir: Path) -> None:
     init_db()
     with get_db_connection() as conn:
         cursor = conn.execute(
@@ -49,5 +49,6 @@ def test_link_api_token_user_script_lists_and_links_token(isolated_data_dir: Pat
     assert "Existing token" in listed.stdout
     assert "unlinked" in listed.stdout
     assert f"Linked API token id={token_id}" in linked.stdout
+    assert token_row is not None
     assert token_row["user_id"] == user_id
     assert token_row["username"] == "assistant"

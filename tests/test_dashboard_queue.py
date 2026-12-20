@@ -8,7 +8,7 @@ from app.web import dashboard as web_router
 @pytest.mark.asyncio
 async def test_dashboard_queue_returns_a_small_safe_partial_refresh_payload(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     monkeypatch.setattr(
         web_router,
         "ep_repo",

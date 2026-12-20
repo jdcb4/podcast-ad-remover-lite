@@ -12,7 +12,28 @@ import urllib.request
 from pathlib import Path
 
 
-def main():
+def check_server(server: subprocess.Popen[bytes]) -> None:
+    for _ in range(60):
+        if server.poll() is not None:
+            raise RuntimeError("Application exited during startup")
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8199/health", timeout=1) as response:
+                assert json.load(response)["status"] == "healthy"
+            break
+        except OSError:
+            time.sleep(0.25)
+    else:
+        raise RuntimeError("Application did not become healthy")
+    with urllib.request.urlopen("http://127.0.0.1:8199/", timeout=5) as response:
+        assert response.status == 200
+        assert b"Podcast" in response.read()
+    with urllib.request.urlopen(
+        "http://127.0.0.1:8199/static/js/episodes.js", timeout=5
+    ) as response:
+        assert response.status == 200
+
+
+def main() -> None:
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
     with tempfile.TemporaryDirectory(prefix="podcast-smoke-") as temporary:
@@ -24,10 +45,13 @@ def main():
         from app.infra.backup import backup_database
         from app.infra.database import get_db_connection, init_db
 
-        assert settings.CLOUD_AUDIO and settings.PROCESSOR_IN_PROCESS
+        assert settings.CLOUD_AUDIO
+        assert settings.PROCESSOR_IN_PROCESS
         assert importlib.util.find_spec("faster_whisper") is None
-        assert not shutil.which("ffmpeg") and not shutil.which("ffprobe")
-        assert shutil.which("lame") and shutil.which("faad")
+        assert not shutil.which("ffmpeg")
+        assert not shutil.which("ffprobe")
+        assert shutil.which("lame")
+        assert shutil.which("faad")
         init_db()
         with get_db_connection() as conn:
             assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -59,25 +83,7 @@ def main():
             cwd=root,
         )
         try:
-            for _ in range(60):
-                if server.poll() is not None:
-                    raise RuntimeError("Application exited during startup")
-                try:
-                    with urllib.request.urlopen(
-                        "http://127.0.0.1:8199/health", timeout=1
-                    ) as response:
-                        assert json.load(response)["status"] == "healthy"
-                    break
-                except OSError:
-                    time.sleep(0.25)
-            else:
-                raise RuntimeError("Application did not become healthy")
-            with urllib.request.urlopen("http://127.0.0.1:8199/", timeout=5) as response:
-                assert response.status == 200 and b"Podcast" in response.read()
-            with urllib.request.urlopen(
-                "http://127.0.0.1:8199/static/js/episodes.js", timeout=5
-            ) as response:
-                assert response.status == 200
+            check_server(server)
         finally:
             server.terminate()
             server.wait(timeout=10)

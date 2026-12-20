@@ -16,7 +16,7 @@ from app.infra.database import get_db_connection, init_db
 
 def test_health_distinguishes_disabled_starting_healthy_stale(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", False)
     assert worker_status()["state"] == "disabled"
@@ -48,7 +48,7 @@ def test_health_distinguishes_disabled_starting_healthy_stale(
 
 
 @pytest.mark.asyncio
-async def test_supervisor_restarts_dead_child_with_backoff(monkeypatch: pytest.MonkeyPatch):
+async def test_supervisor_restarts_dead_child_with_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.main import supervise_processor
 
     delays: list[int] = []
@@ -79,7 +79,7 @@ async def test_supervisor_restarts_dead_child_with_backoff(monkeypatch: pytest.M
 
 def test_custom_keyless_readiness_and_initial_whisper_setting(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     monkeypatch.setattr(settings, "WHISPER_MODEL", "tiny")
     init_db()
     with get_db_connection() as conn:

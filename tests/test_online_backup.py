@@ -9,7 +9,9 @@ from app.infra.database import init_db
 from scripts.migration_dry_run import run_migration_dry_run
 
 
-def test_snapshot_includes_committed_wal_and_restores(isolated_data_dir: Path, tmp_path: Path):
+def test_snapshot_includes_committed_wal_and_restores(
+    isolated_data_dir: Path, tmp_path: Path
+) -> None:
     init_db()
     live = sqlite3.connect(settings.DB_PATH)
     try:
@@ -28,13 +30,13 @@ def test_snapshot_includes_committed_wal_and_restores(isolated_data_dir: Path, t
                 assert restored.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         with pytest.raises(FileExistsError):
             backup_database(settings.DB_PATH, snapshot)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="destination must differ"):
             backup_database(settings.DB_PATH, settings.DB_PATH)
     finally:
         live.close()
 
 
-def test_startup_snapshot_precedes_legacy_schema_changes(isolated_data_dir: Path):
+def test_startup_snapshot_precedes_legacy_schema_changes(isolated_data_dir: Path) -> None:
     with sqlite3.connect(settings.DB_PATH) as conn:
         conn.execute("CREATE TABLE pre_upgrade_marker (id INTEGER)")
     init_db()

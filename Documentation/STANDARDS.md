@@ -43,7 +43,24 @@ receivers. The 27 TypeScript entry points replace 18 browser scripts and nine bl
 template logic. These counts describe the migration revision. They are not permanent
 targets or a measure of test coverage.
 
-The remaining findings are in tests, utilities and the cloud audio lab. Some internal
+## After the test suite migration
+
+At revision `0c0120b` the test ledger held 3,523 diagnostics in 74 files. A single
+missing annotation could generate several messages. We compared pytest collection
+before and after the migration, preserving all 932 case identifiers and adding a
+malformed dependency-audit regression. The stricter annotation check also covers
+helpers, fixtures, methods and nested functions that did not appear in that ledger.
+
+| Scope | Remaining diagnostics | Entries removed in this phase |
+|---|---:|---:|
+| Production Python and browser source | 0 | 0 |
+| Tests and DOM harnesses | 0 | 3,523 |
+| Scripts and lab | 19 | 111 |
+| **Total** | **19** | **3,634** |
+
+The remaining entries concern CLI output types in `scripts/promote_release.py`,
+imports in `scripts/migration_dry_run.py` and an initialisation warning in the
+cloud audio lab. No additional entries were accepted. Some internal
 SQLite settings, template contexts and third-party metadata still have dynamic fields.
 The access flags, queued processing inputs and data used to edit audio are checked at
 runtime. Keep narrowing the remaining mappings as their consumers change. Review inline

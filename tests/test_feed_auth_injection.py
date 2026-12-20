@@ -1,7 +1,7 @@
 from app.web.views import append_feed_access_to_enclosures
 
 
-def test_feed_access_injection_url_encodes_legacy_basic_auth_values():
+def test_feed_access_injection_url_encodes_legacy_basic_auth_values() -> None:
     xml = (
         '<enclosure url="https://podcasts.example.com/audio/show/episode.mp3" type="audio/mpeg" />'
     )
@@ -12,7 +12,7 @@ def test_feed_access_injection_url_encodes_legacy_basic_auth_values():
     assert "abc+/=" not in rendered
 
 
-def test_feed_access_injection_uses_xml_safe_separator_for_existing_query():
+def test_feed_access_injection_uses_xml_safe_separator_for_existing_query() -> None:
     xml = '<enclosure url="https://podcasts.example.com/audio/show/episode.mp3?download=1" type="audio/mpeg" />'
 
     rendered = append_feed_access_to_enclosures(xml, "token", "feed-token")
@@ -20,7 +20,7 @@ def test_feed_access_injection_uses_xml_safe_separator_for_existing_query():
     assert "episode.mp3?download=1&amp;token=feed-token" in rendered
 
 
-def test_feed_access_injection_leaves_non_enclosure_links_unchanged():
+def test_feed_access_injection_leaves_non_enclosure_links_unchanged() -> None:
     xml = "<link>https://podcasts.example.com/audio/show/episode.mp3</link>"
 
     assert append_feed_access_to_enclosures(xml, "token", "feed-token") == xml

@@ -1,26 +1,31 @@
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Never
+from unittest.mock import Mock
 
 import httpx
 import pytest
-from test_processing_recovery import episodes
 
 from app.core.ai_services import PermanentProviderError
 from app.core.audio import AudioProcessor
-from app.core.processor import Processor
 from app.core.provider_budget import ProviderBudgetExceeded
 from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection
-from app.infra.repository import EpisodeRepository, SubscriptionRepository
+from app.infra.repository import EpisodeRepository, JobRepository
+from tests.processor_probe import ProcessorProbe
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("previous_retries,delay", list(enumerate((5, 10, 20, 40, 80, 180, None))))
 async def test_analysis_timeout_schedules_durable_retries_then_notifies(
-    local_audio_backend, episodes, monkeypatch: pytest.MonkeyPatch, previous_retries, delay
-):
-    repo, jobs = episodes
+    local_audio_backend: None,
+    episodes: tuple[EpisodeRepository, JobRepository],
+    monkeypatch: pytest.MonkeyPatch,
+    previous_retries: int,
+    delay: int | None,
+) -> None:
+    _, jobs = episodes
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET retry_count=? WHERE id=90", (previous_retries,))
         conn.commit()
@@ -29,35 +34,34 @@ async def test_analysis_timeout_schedules_durable_retries_then_notifies(
     clock = now_utc()
     monkeypatch.setattr("app.core.episode_pipeline.now_utc", lambda: clock)
 
-    async def download(url, directory, **kwargs):
+    async def download(url: str, directory: str, **kwargs: object) -> str:
         source = Path(directory) / "original.mp3"
         source.write_bytes(b"fixture-source")
         return str(source)
 
-    notifications = []
+    notifications: list[tuple[tuple[str, ...], dict[str, object]]] = []
 
-    async def notify(*args, **kwargs):
+    async def notify(*args: str, **kwargs: object) -> None:
         notifications.append((args, kwargs))
 
-    def timeout(*args, **kwargs):
+    def timeout(*args: object, **kwargs: object) -> Never:
         raise httpx.ReadTimeout("analysis request timed out")
 
     monkeypatch.setattr(
-        "app.core.episode_pipeline.get_source_adapter", lambda _: SimpleNamespace(download=download)
+        "app.core.episode_pipeline.get_source_adapter",
+        Mock(return_value=SimpleNamespace(download=download)),
     )
     monkeypatch.setattr("app.core.episode_pipeline.send_notification_async", notify)
-    monkeypatch.setattr(AudioProcessor, "get_duration", lambda _: 4)
-    worker = Processor()
+    monkeypatch.setattr(AudioProcessor, "get_duration", Mock(return_value=4))
+    worker = ProcessorProbe()
     worker.ep_repo = EpisodeRepository(attempt=(claim["job_id"], claim["claim_token"]))
-    worker.transcriber = SimpleNamespace(
-        transcribe=lambda *a, **k: {"segments": [{"start": 0, "end": 4, "text": "Text"}]}
+    monkeypatch.setattr(
+        worker.transcriber,
+        "transcribe",
+        Mock(return_value={"segments": [{"start": 0, "end": 4, "text": "Text"}]}),
     )
     monkeypatch.setattr(worker.ad_detector, "classify_timeline", timeout)
-    await worker._process_episode_inner(
-        repo.get_by_id(90), SubscriptionRepository().get_by_id(90), claim
-    )
-
-    episode = repo.get_by_id(90)
+    episode = await worker.run_claim(claim)
     assert episode.status == "failed"
     assert episode.local_filename is None
     with get_db_connection() as conn:
@@ -97,37 +101,39 @@ async def test_analysis_timeout_schedules_durable_retries_then_notifies(
     ],
 )
 async def test_long_retry_does_not_override_terminal_guards(
-    episodes, monkeypatch: pytest.MonkeyPatch, error
-):
-    repo, jobs = episodes
+    episodes: tuple[EpisodeRepository, JobRepository],
+    monkeypatch: pytest.MonkeyPatch,
+    error: PermanentProviderError | ProviderBudgetExceeded,
+) -> None:
+    _, jobs = episodes
     claim = jobs.claim_due(1)[0]
 
-    async def fail_download(*args, **kwargs):
+    async def fail_download(*args: object, **kwargs: object) -> Never:
         raise error
 
-    async def notify(*args, **kwargs):
+    async def notify(*args: str, **kwargs: object) -> None:
         pytest.fail("Terminal provider guards unexpectedly notified")
 
     monkeypatch.setattr(
         "app.core.episode_pipeline.get_source_adapter",
-        lambda _: SimpleNamespace(download=fail_download),
+        Mock(return_value=SimpleNamespace(download=fail_download)),
     )
     monkeypatch.setattr("app.core.episode_pipeline.send_notification_async", notify)
-    worker = Processor()
+    worker = ProcessorProbe()
     worker.ep_repo = EpisodeRepository(attempt=(claim["job_id"], claim["claim_token"]))
-    await worker._process_episode_inner(
-        repo.get_by_id(claim["id"]), SubscriptionRepository().get_by_id(90), claim
-    )
-    episode = repo.get_by_id(claim["id"])
+    episode = await worker.run_claim(claim)
     assert episode.status == "failed"
     assert episode.next_retry_at is None
     assert all(c["id"] != claim["id"] for c in jobs.claim_due(10))
 
 
-def test_timeout_default_and_explicit_override(monkeypatch: pytest.MonkeyPatch):
+def test_timeout_default_and_explicit_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from app.core.config import Settings
 
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PROVIDER_TIMEOUT_SECONDS", raising=False)
-    assert Settings(_env_file=None).PROVIDER_TIMEOUT_SECONDS == 300
+    assert Settings().PROVIDER_TIMEOUT_SECONDS == 300
     monkeypatch.setenv("PROVIDER_TIMEOUT_SECONDS", "480")
-    assert Settings(_env_file=None).PROVIDER_TIMEOUT_SECONDS == 480
+    assert Settings().PROVIDER_TIMEOUT_SECONDS == 480

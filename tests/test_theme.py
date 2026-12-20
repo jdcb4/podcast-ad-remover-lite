@@ -1,7 +1,6 @@
 """Browser preference behavior against the real shared header and theme script."""
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -13,7 +12,7 @@ from app.infra.database import init_db
 from app.web import router as web
 
 
-def test_browser_theme_preference(isolated_data_dir: Path):
+def test_browser_theme_preference(isolated_data_dir: Path) -> None:
     init_db()
     app = FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="theme-test-only")
@@ -76,7 +75,7 @@ blocked.dom.window.close();
 console.log('Theme default, toggle, persistence, reload, storage events and blocked storage passed');
 """
     result = subprocess.run(
-        [shutil.which("node"), "-e", script],
+        ["node", "-e", script],
         input=json.dumps(html),
         text=True,
         capture_output=True,

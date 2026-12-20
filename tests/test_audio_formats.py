@@ -13,8 +13,12 @@ from app.core.audio import AudioProcessor
 )
 @pytest.mark.parametrize("cuts", [[], [{"start": 1, "end": 3}]])
 def test_real_audio_always_publishes_playable_mp3(
-    local_audio_backend, tmp_path: Path, extension, codec, cuts
-):
+    local_audio_backend: None,
+    tmp_path: Path,
+    extension: str,
+    codec: str,
+    cuts: list[dict[str, int]],
+) -> None:
     source, output = tmp_path / ("input." + extension), tmp_path / "processed.mp3"
     subprocess.run(
         [

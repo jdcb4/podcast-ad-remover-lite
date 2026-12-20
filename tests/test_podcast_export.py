@@ -1,20 +1,18 @@
-import json
-import shutil
 import subprocess
-from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree as ET
 
 import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 
+from app.core.models import User
 from app.infra.database import get_db_connection
-from tests.test_management_http import populated_client
 
 
 def test_export_replacement_feeds_with_current_user_token_and_no_processing_changes(
-    populated_client,
-):
+    populated_client: TestClient,
+) -> None:
     with get_db_connection() as conn:
         conn.execute(
             "UPDATE app_settings SET enable_feed_auth=1,app_external_url='https://par.example'"
@@ -39,7 +37,8 @@ def test_export_replacement_feeds_with_current_user_token_and_no_processing_chan
         response.headers["content-disposition"] == 'attachment; filename="par-subscriptions.opml"'
     )
     assert response.headers["cache-control"] == "private, no-store"
-    assert "ingestion-key" not in response.text and "youtube.com" not in response.text
+    assert "ingestion-key" not in response.text
+    assert "youtube.com" not in response.text
     root = ET.fromstring(response.content)
     assert root.attrib["version"] == "2.0"
     rows = root.findall("./body/outline")
@@ -69,7 +68,9 @@ def test_export_replacement_feeds_with_current_user_token_and_no_processing_chan
 @pytest.mark.parametrize(
     "ids,status", [([], 422), (["90", "99999"], 404), ([str(i) for i in range(501)], 400)]
 )
-def test_export_invalid_selection_is_atomic(populated_client, ids, status):
+def test_export_invalid_selection_is_atomic(
+    populated_client: TestClient, ids: list[str], status: int
+) -> None:
     response = populated_client.post("/subscriptions/export-opml", data={"subscription_ids": ids})
     assert response.status_code == status
     with get_db_connection() as conn:
@@ -77,7 +78,7 @@ def test_export_invalid_selection_is_atomic(populated_client, ids, status):
         assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
 
 
-def test_deleted_selection_and_cross_origin_export_rejected(populated_client):
+def test_deleted_selection_and_cross_origin_export_rejected(populated_client: TestClient) -> None:
     response = populated_client.post(
         "/subscriptions/export-opml",
         data={"subscription_ids": "90"},
@@ -95,12 +96,13 @@ def test_deleted_selection_and_cross_origin_export_rejected(populated_client):
     )
 
 
-def test_export_requires_authentication(populated_client):
+def test_export_requires_authentication(populated_client: TestClient) -> None:
     from app.web.auth import require_auth
 
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET auth_enabled=1")
         conn.commit()
+    assert isinstance(populated_client.app, FastAPI)
     populated_client.app.dependency_overrides.pop(require_auth)
     assert (
         populated_client.post(
@@ -110,7 +112,9 @@ def test_export_requires_authentication(populated_client):
     )
 
 
-def test_ingestion_url_only_in_owner_management(populated_client, monkeypatch: pytest.MonkeyPatch):
+def test_ingestion_url_only_in_owner_management(
+    populated_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app.web import auth
 
     with get_db_connection() as conn:
@@ -119,22 +123,25 @@ def test_ingestion_url_only_in_owner_management(populated_client, monkeypatch: p
             ("https://source.example/private?key=secret&other=1",),
         )
         conn.commit()
-    monkeypatch.setattr(
-        auth, "get_current_user", lambda _: SimpleNamespace(id=91, is_admin=False, username="owner")
-    )
+
+    def owner(request: Request) -> User:
+        return User(id=91, username="owner", password_hash="unused")
+
+    def reader(request: Request) -> User:
+        return User(id=92, username="reader", password_hash="unused")
+
+    monkeypatch.setattr(auth, "get_current_user", owner)
     page = populated_client.get("/subscriptions/90")
     assert page.status_code == 200
-    assert 'id="ingestion-url"' in page.text and "key=secret&amp;other=1" in page.text
-    monkeypatch.setattr(
-        auth,
-        "get_current_user",
-        lambda _: SimpleNamespace(id=92, is_admin=False, username="reader"),
-    )
+    assert 'id="ingestion-url"' in page.text
+    assert "key=secret&amp;other=1" in page.text
+    monkeypatch.setattr(auth, "get_current_user", reader)
     page = populated_client.get("/subscriptions/90")
-    assert 'id="ingestion-url"' not in page.text and "key=secret" not in page.text
+    assert 'id="ingestion-url"' not in page.text
+    assert "key=secret" not in page.text
 
 
-def test_selection_sync_export_and_view_replacement():
+def test_selection_sync_export_and_view_replacement() -> None:
     script = r"""
 const {JSDOM}=require('jsdom'),fs=require('node:fs'),assert=require('node:assert/strict');
 const dom=new JSDOM(`<form id="opml-export-form"><span id="bulk-selection-count"></span><div id="opml-selected-podcasts"></div><button id="export-opml" disabled></button><p id="bulk-export-only" hidden></p></form><form id="bulk-settings-form"></form><div id="dashboard-podcast-results"></div>`,{runScripts:'outside-only'});
@@ -164,5 +171,5 @@ assert.deepEqual(fields(),['1','2']);assert.equal(d.getElementById('bulk-selecti
 all.checked=false;change(all);assert.deepEqual(fields(),[]);
 dom.window.close();
 """
-    result = subprocess.run([shutil.which("node"), "-e", script], capture_output=True, text=True)
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

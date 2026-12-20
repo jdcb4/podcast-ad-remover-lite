@@ -1,14 +1,15 @@
 from pathlib import Path
 
 import pytest
+from fastapi import Request
 
 from app.core.config import settings
 from app.infra.database import get_db_connection, init_db
 from app.web.views import get_setup_status
 
 
-class DummyRequest:
-    base_url = "http://localhost:8000/"
+def setup_request() -> Request:
+    return Request({"type": "http", "path": "/", "server": ("localhost", 8000), "headers": []})
 
 
 def set_auth_state(*, dashboard: bool, feed: bool, app_external_url: str | None = None) -> None:
@@ -28,14 +29,14 @@ def set_auth_state(*, dashboard: bool, feed: bool, app_external_url: str | None 
 
 def test_setup_status_warns_when_https_auth_uses_insecure_cookie(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     set_auth_state(dashboard=True, feed=False, app_external_url="https://podcasts.example.com")
     monkeypatch.setattr(settings, "COOKIE_SECURE", False)
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "test-secret-that-is-not-default")
 
     setup_status = get_setup_status(
-        DummyRequest(),
+        setup_request(),
         {
             "auth_enabled": 1,
             "enable_feed_auth": 0,
@@ -52,14 +53,14 @@ def test_setup_status_warns_when_https_auth_uses_insecure_cookie(
 
 def test_setup_status_does_not_warn_for_lan_http_auth(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     set_auth_state(dashboard=True, feed=False, app_external_url="http://podcasts.local:8000")
     monkeypatch.setattr(settings, "COOKIE_SECURE", False)
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "test-secret-that-is-not-default")
 
     setup_status = get_setup_status(
-        DummyRequest(),
+        setup_request(),
         {
             "auth_enabled": 1,
             "enable_feed_auth": 0,
@@ -73,13 +74,13 @@ def test_setup_status_does_not_warn_for_lan_http_auth(
 
 def test_setup_status_warns_when_session_secret_is_default(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     set_auth_state(dashboard=False, feed=False, app_external_url="http://podcasts.local:8000")
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "super-secret-session-key-change-me")
 
     setup_status = get_setup_status(
-        DummyRequest(),
+        setup_request(),
         {
             "auth_enabled": 0,
             "enable_feed_auth": 0,
@@ -94,7 +95,7 @@ def test_setup_status_warns_when_session_secret_is_default(
     ]
 
 
-def test_system_links_to_optional_setup_wizard():
-    source = open("app/web/templates/admin/system.html", encoding="utf-8").read()
+def test_system_links_to_optional_setup_wizard() -> None:
+    source = Path("app/web/templates/admin/system.html").read_text(encoding="utf-8")
     assert 'href="/admin/setup"' in source
     assert "Setup Checklist" not in source

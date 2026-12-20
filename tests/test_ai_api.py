@@ -2,27 +2,20 @@ from pathlib import Path
 
 import pytest
 
-from app.core.models import SubscriptionCreate
+from app.core.models import Subscription, SubscriptionCreate
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import ApiRateLimitRepository, ApiTokenRepository, SubscriptionRepository
-from tests.conftest import (  # noqa: F401 (re-used by this file's tests)
+from tests.conftest import (
     auth_header,
+    create_user,
     enable_ai_api,
     make_client,
 )
 
 
-def create_user(username: str, *, is_admin: bool = False) -> int:
-    with get_db_connection() as conn:
-        cursor = conn.execute(
-            "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)",
-            (username, "hash", 1 if is_admin else 0),
-        )
-        conn.commit()
-        return cursor.lastrowid
-
-
-def create_subscription(feed_url: str, title: str, slug: str, *, owner_user_id: int | None = None):
+def create_subscription(
+    feed_url: str, title: str, slug: str, *, owner_user_id: int | None = None
+) -> Subscription:
     return SubscriptionRepository().create(
         sub=SubscriptionCreate(feed_url=feed_url),
         title=title,
@@ -31,7 +24,7 @@ def create_subscription(feed_url: str, title: str, slug: str, *, owner_user_id: 
     )
 
 
-def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir: Path):
+def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir: Path) -> None:
     init_db()
 
     with get_db_connection() as conn:
@@ -64,7 +57,7 @@ def test_ai_api_migration_creates_defaults_and_tables(isolated_data_dir: Path):
     assert settings["ai_api_unauth_requests_per_minute"] == 10
 
 
-def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data_dir: Path):
+def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data_dir: Path) -> None:
     init_db()
     repo = ApiTokenRepository()
 
@@ -96,7 +89,7 @@ def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data
     assert repo.validate(token) is None
 
 
-def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir: Path):
+def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir: Path) -> None:
     init_db()
     client = make_client()
 
@@ -106,7 +99,7 @@ def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir: Path):
     assert response.json()["error"]["code"] == "not_found"
 
 
-def test_ai_api_requires_valid_token_and_scope(isolated_data_dir: Path):
+def test_ai_api_requires_valid_token_and_scope(isolated_data_dir: Path) -> None:
     init_db()
     enable_ai_api()
     token = ApiTokenRepository().create("Reader", scopes=["read"])
@@ -126,7 +119,7 @@ def test_ai_api_requires_valid_token_and_scope(isolated_data_dir: Path):
 
 def test_ai_api_rate_limits_authenticated_tokens(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     enable_ai_api(per_minute=1, per_day=100)
     token = ApiTokenRepository().create("Limited", scopes=["read"])
@@ -145,7 +138,7 @@ def test_ai_api_rate_limits_authenticated_tokens(
 
 def test_ai_api_rate_limiter_recovers_after_window_changes(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     repo = ApiRateLimitRepository()
     times = iter([1000, 1001, 1061])
@@ -156,7 +149,7 @@ def test_ai_api_rate_limiter_recovers_after_window_changes(
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is True
 
 
-def test_ai_api_openapi_schema_includes_v2_paths(isolated_data_dir: Path):
+def test_ai_api_openapi_schema_includes_v2_paths(isolated_data_dir: Path) -> None:
     init_db()
     enable_ai_api()
     client = make_client()
@@ -173,31 +166,24 @@ def test_ai_api_openapi_schema_includes_v2_paths(isolated_data_dir: Path):
 def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_duplicate(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     init_db()
     enable_ai_api()
     token = ApiTokenRepository().create("Writer", scopes=["read", "write"])
     client = make_client()
-    checked = []
+    checked: list[dict[str, int | None]] = []
 
     class FakeProcessor:
-        async def check_feeds(self, subscription_id=None, limit=5):
+        async def check_feeds(self, subscription_id: int | None = None, limit: int = 5) -> None:
             checked.append({"subscription_id": subscription_id, "limit": limit})
 
     async def fake_send_notification_async(*args: object, **kwargs: object) -> None:
         return None
 
-    monkeypatch.setattr(
-        "app.core.feed.FeedManager.parse_feed",
-        staticmethod(
-            lambda url: (
-                "NASA Podcast",
-                "nasa-podcast",
-                "https://example.com/art.jpg",
-                "Space notes",
-            )
-        ),
-    )
+    def parse_feed(url: str) -> tuple[str, str, str, str]:
+        return ("NASA Podcast", "nasa-podcast", "https://example.com/art.jpg", "Space notes")
+
+    monkeypatch.setattr("app.core.feed.FeedManager.parse_feed", staticmethod(parse_feed))
     monkeypatch.setattr("app.api.v2.router._processor", lambda: FakeProcessor())
     monkeypatch.setattr("app.api.v2.router.send_notification_async", fake_send_notification_async)
 
@@ -230,7 +216,7 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
     assert all("feed_url" not in sub for sub in listed.json())
 
 
-def test_create_subscription_rejects_invalid_url(isolated_data_dir: Path):
+def test_create_subscription_rejects_invalid_url(isolated_data_dir: Path) -> None:
     init_db()
     enable_ai_api()
     token = ApiTokenRepository().create("Writer", scopes=["write"])
@@ -246,7 +232,7 @@ def test_create_subscription_rejects_invalid_url(isolated_data_dir: Path):
     assert response.json()["error"]["code"] == "invalid_request"
 
 
-def test_linked_user_token_reads_entire_library(isolated_data_dir: Path):
+def test_linked_user_token_reads_entire_library(isolated_data_dir: Path) -> None:
     init_db()
     enable_ai_api()
     first_user_id = create_user("first")
@@ -276,7 +262,9 @@ def test_linked_user_token_reads_entire_library(isolated_data_dir: Path):
     assert other.status_code == 200
 
 
-def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir: Path):
+def test_linked_user_token_can_update_owned_subscription_only(
+    isolated_data_dir: Path, settings_feed_checks: list[int]
+) -> None:
     init_db()
     enable_ai_api()
     first_user_id = create_user("first")
@@ -309,19 +297,20 @@ def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir:
 
     assert owned.status_code == 200
     assert owned.json()["status"] == "updated"
+    assert settings_feed_checks == [first_sub.id]
     assert other.status_code == 403
     assert other.json()["error"]["code"] == "forbidden"
 
 
 def test_linked_user_token_can_process_owned_subscription_only(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     enable_ai_api()
-    checked = []
+    checked: list[int | None] = []
 
     class FakeProcessor:
-        async def check_feeds(self, subscription_id=None, limit=5):
+        async def check_feeds(self, subscription_id: int | None = None, limit: int = 5) -> None:
             checked.append(subscription_id)
 
     monkeypatch.setattr("app.api.v2.router._processor", lambda: FakeProcessor())
@@ -355,7 +344,7 @@ def test_linked_user_token_can_process_owned_subscription_only(
     assert other.json()["error"]["code"] == "forbidden"
 
 
-def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir: Path):
+def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir: Path) -> None:
     init_db()
     enable_ai_api()
     admin_user_id = create_user("site-admin", is_admin=True)
@@ -380,7 +369,9 @@ def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir: 
     assert status_response.status_code == 200
 
 
-def test_non_admin_linked_token_with_admin_scope_is_denied_system_status(isolated_data_dir: Path):
+def test_non_admin_linked_token_with_admin_scope_is_denied_system_status(
+    isolated_data_dir: Path,
+) -> None:
     init_db()
     enable_ai_api()
     user_id = create_user("regular")

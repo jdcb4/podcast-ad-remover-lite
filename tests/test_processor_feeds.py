@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -10,8 +12,15 @@ from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
 
 
+@dataclass
+class FeedHarness:
+    processor: Processor
+    ep_repo: MagicMock
+    sub_repo: MagicMock
+
+
 @pytest.fixture
-def mock_processor(isolated_data_dir: Path):
+def mock_processor(isolated_data_dir: Path) -> Iterator[FeedHarness]:
     """Fixture to provide a Processor instance with mocked external dependencies."""
     init_db()
     with (
@@ -23,11 +32,13 @@ def mock_processor(isolated_data_dir: Path):
         patch("app.core.processor.RSSGenerator"),
     ):
         processor = Processor()
-        yield processor
+        yield FeedHarness(processor, mock_ep_repo.return_value, mock_sub_repo.return_value)
 
 
 @patch("app.core.sources.FeedManager")
-def test_check_feeds_creates_new_episodes_from_feed(mock_feed_manager, mock_processor):
+def test_check_feeds_creates_new_episodes_from_feed(
+    mock_feed_manager: MagicMock, mock_processor: FeedHarness
+) -> None:
     """Test that new episodes are queued (status: pending) from feed."""
     mock_sub = MagicMock(processing_paused=False)
     mock_sub.id = 1
@@ -42,7 +53,7 @@ def test_check_feeds_creates_new_episodes_from_feed(mock_feed_manager, mock_proc
     # True means the episode did not exist and was created
     mock_processor.ep_repo.create_or_ignore.return_value = True
 
-    asyncio.run(mock_processor.check_feeds())
+    asyncio.run(mock_processor.processor.check_feeds())
 
     # Verify FeedManager was used instead of requests.get
     mock_feed_manager.parse_episodes.assert_called_once_with("https://example.com/feed")
@@ -55,7 +66,9 @@ def test_check_feeds_creates_new_episodes_from_feed(mock_feed_manager, mock_proc
 
 
 @patch("app.core.sources.FeedManager")
-def test_check_feeds_skips_existing_episodes(mock_feed_manager, mock_processor):
+def test_check_feeds_skips_existing_episodes(
+    mock_feed_manager: MagicMock, mock_processor: FeedHarness
+) -> None:
     """Test that existing episodes are handled correctly (skipped or backfilled)."""
     mock_sub = MagicMock(processing_paused=False)
     mock_sub.id = 1
@@ -67,7 +80,7 @@ def test_check_feeds_skips_existing_episodes(mock_feed_manager, mock_processor):
     # False means the episode already exists in the database
     mock_processor.ep_repo.create_or_ignore.return_value = False
 
-    asyncio.run(mock_processor.check_feeds())
+    asyncio.run(mock_processor.processor.check_feeds())
 
     # Should attempt to backfill/update status since it's within the limit
     mock_processor.ep_repo.update_status_by_guid.assert_called_once_with(
@@ -80,7 +93,9 @@ def test_check_feeds_skips_existing_episodes(mock_feed_manager, mock_processor):
 
 
 @patch("app.core.sources.FeedManager")
-def test_check_feeds_respects_retention_limit(mock_feed_manager, mock_processor):
+def test_check_feeds_respects_retention_limit(
+    mock_feed_manager: MagicMock, mock_processor: FeedHarness
+) -> None:
     """Test that retention limit is respected by marking older episodes unprocessed."""
     mock_sub = MagicMock(processing_paused=False)
     mock_sub.id = 1
@@ -92,7 +107,7 @@ def test_check_feeds_respects_retention_limit(mock_feed_manager, mock_processor)
         {"title": "Episode 2", "guid": "guid-2"},
     ]
 
-    asyncio.run(mock_processor.check_feeds())
+    asyncio.run(mock_processor.processor.check_feeds())
 
     assert mock_processor.ep_repo.create_or_ignore.call_count == 2
 
@@ -105,7 +120,9 @@ def test_check_feeds_respects_retention_limit(mock_feed_manager, mock_processor)
 
 
 @patch("app.core.sources.FeedManager")
-def test_check_feeds_handles_feed_parsing_error(mock_feed_manager, mock_processor):
+def test_check_feeds_handles_feed_parsing_error(
+    mock_feed_manager: MagicMock, mock_processor: FeedHarness
+) -> None:
     """Test that feed parsing errors are handled gracefully without crashing the loop."""
     mock_sub = MagicMock(processing_paused=False)
     mock_processor.sub_repo.get_all.return_value = [mock_sub]
@@ -114,13 +131,15 @@ def test_check_feeds_handles_feed_parsing_error(mock_feed_manager, mock_processo
     mock_feed_manager.parse_episodes.side_effect = Exception("Invalid XML")
 
     # This should execute and catch the exception internally, preventing a crash
-    asyncio.run(mock_processor.check_feeds())
+    asyncio.run(mock_processor.processor.check_feeds())
 
     mock_processor.ep_repo.create_or_ignore.assert_not_called()
 
 
 @patch("app.core.sources.FeedManager")
-def test_check_feeds_all_subscriptions(mock_feed_manager, mock_processor):
+def test_check_feeds_all_subscriptions(
+    mock_feed_manager: MagicMock, mock_processor: FeedHarness
+) -> None:
     """Test processing loops over all active subscriptions."""
     mock_sub1 = MagicMock(processing_paused=False, id=1, feed_url="https://feed1.com")
     mock_sub2 = MagicMock(processing_paused=False, id=2, feed_url="https://feed2.com")
@@ -128,13 +147,15 @@ def test_check_feeds_all_subscriptions(mock_feed_manager, mock_processor):
     mock_processor.sub_repo.get_all.return_value = [mock_sub1, mock_sub2]
     mock_feed_manager.parse_episodes.return_value = []
 
-    asyncio.run(mock_processor.check_feeds())
+    asyncio.run(mock_processor.processor.check_feeds())
 
     assert mock_feed_manager.parse_episodes.call_count == 2
 
 
 @patch("app.core.sources.FeedManager")
-def test_check_feeds_with_zero_limit_skips_initial_downloads(mock_feed_manager, mock_processor):
+def test_check_feeds_with_zero_limit_skips_initial_downloads(
+    mock_feed_manager: MagicMock, mock_processor: FeedHarness
+) -> None:
     """Test that a retention limit of zero sets status to unprocessed (skips downloads)."""
     mock_sub = MagicMock(processing_paused=False)
     mock_sub.id = 1
@@ -143,7 +164,7 @@ def test_check_feeds_with_zero_limit_skips_initial_downloads(mock_feed_manager, 
 
     mock_feed_manager.parse_episodes.return_value = [{"title": "Episode 1", "guid": "guid-1"}]
 
-    asyncio.run(mock_processor.check_feeds())
+    asyncio.run(mock_processor.processor.check_feeds())
 
     call_args = mock_processor.ep_repo.create_or_ignore.call_args[0][0]
     assert call_args["status"] == "unprocessed"
@@ -151,10 +172,10 @@ def test_check_feeds_with_zero_limit_skips_initial_downloads(mock_feed_manager, 
 
 @patch("app.core.sources.FeedManager")
 def test_check_feeds_uses_current_global_limit_for_inheriting_subscription(
-    mock_feed_manager,
-    mock_processor,
+    mock_feed_manager: MagicMock,
+    mock_processor: FeedHarness,
     isolated_data_dir: Path,
-):
+) -> None:
     init_db()
     repository = SubscriptionRepository()
     subscription = repository.create(
@@ -168,12 +189,12 @@ def test_check_feeds_uses_current_global_limit_for_inheriting_subscription(
         conn.execute("UPDATE app_settings SET default_retention_limit = 3 WHERE id = 1")
         conn.commit()
 
-    mock_processor.sub_repo = repository
+    mock_processor.processor.sub_repo = repository
     mock_feed_manager.parse_episodes.return_value = [
         {"title": f"Episode {index}", "guid": f"guid-{index}"} for index in range(1, 5)
     ]
 
-    asyncio.run(mock_processor.check_feeds(subscription_id=subscription.id))
+    asyncio.run(mock_processor.processor.check_feeds(subscription_id=subscription.id))
 
     statuses = [
         call.args[0]["status"] for call in mock_processor.ep_repo.create_or_ignore.call_args_list

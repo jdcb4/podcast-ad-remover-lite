@@ -1,58 +1,90 @@
 import asyncio
 from pathlib import Path
+from unittest.mock import Mock
 from xml.etree.ElementTree import fromstring
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.core.models import User
 from app.core.processor import Processor
 from app.core.rss_gen import RSSGenerator
-from app.core.statistics import get_statistics, record_completion
+from app.core.statistics import Statistics, get_statistics, record_completion
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import EpisodeRepository, JobRepository
 from app.web import router as web
-from app.web.auth import require_admin, require_auth
+from app.web.auth import require_auth
+
+Sample = tuple[TestClient, FastAPI, list[int], list[int], list[int]]
+
+
+class Scope(BaseModel):
+    model_config = ConfigDict(strict=True)
+    current: Statistics
+    history: dict[str, Statistics]
+
+
+class StatsPage(BaseModel):
+    model_config = ConfigDict(strict=True)
+    statistics: dict[str, Scope]
+
+
+def _stats(context: object) -> dict[str, Scope]:
+    return StatsPage.model_validate(context).statistics
+
+
+def _ids(rows: list[int | None]) -> list[int]:
+    ids: list[int] = []
+    for value in rows:
+        assert value is not None
+        ids.append(value)
+    return ids
 
 
 @pytest.fixture
-def sample(isolated_data_dir: Path):
+def sample(isolated_data_dir: Path) -> Sample:
     init_db()
     with get_db_connection() as conn:
-        users = [
-            conn.execute(
-                "INSERT INTO users(username,password_hash,is_admin) VALUES(?,?,?)",
-                (name, "test", admin),
-            ).lastrowid
-            for name, admin in [("joe", 1), ("listener", 0), ("other", 0)]
-        ]
-        shows = [
-            conn.execute(
-                "INSERT INTO subscriptions(feed_url,title,slug) VALUES(?,?,?)",
-                (f"https://example.org/{name}", name, name),
-            ).lastrowid
-            for name in ["one", "two"]
-        ]
+        users = _ids(
+            [
+                conn.execute(
+                    "INSERT INTO users(username,password_hash,is_admin) VALUES(?,?,?)",
+                    (name, "test", admin),
+                ).lastrowid
+                for name, admin in [("joe", 1), ("listener", 0), ("other", 0)]
+            ]
+        )
+        shows = _ids(
+            [
+                conn.execute(
+                    "INSERT INTO subscriptions(feed_url,title,slug) VALUES(?,?,?)",
+                    (f"https://example.org/{name}", name, name),
+                ).lastrowid
+                for name in ["one", "two"]
+            ]
+        )
         conn.execute(
             "INSERT INTO user_subscriptions(user_id,subscription_id,added_at) VALUES(?,?,'2000-01-01')",
             (users[1], shows[0]),
         )
-        episodes = [
-            conn.execute(
-                "INSERT INTO episodes(subscription_id,guid,title,original_url,status,duration,output_duration,local_filename,processed_at) VALUES(?,?,?,'https://example.org/audio','completed',3600,3000,?,CURRENT_TIMESTAMP)",
-                (
-                    sid,
-                    str(sid),
-                    name,
-                    str(Path(isolated_data_dir) / "podcasts" / name / "audio.mp3"),
-                ),
-            ).lastrowid
-            for sid, name in zip(shows, ["one", "two"])
-        ]
+        episodes = _ids(
+            [
+                conn.execute(
+                    "INSERT INTO episodes(subscription_id,guid,title,original_url,status,duration,output_duration,local_filename,processed_at) VALUES(?,?,?,'https://example.org/audio','completed',3600,3000,?,CURRENT_TIMESTAMP)",
+                    (
+                        sid,
+                        str(sid),
+                        name,
+                        str(Path(isolated_data_dir) / "podcasts" / name / "audio.mp3"),
+                    ),
+                ).lastrowid
+                for sid, name in zip(shows, ["one", "two"], strict=True)
+            ]
+        )
         for eid in episodes:
-            assert eid is not None
             record_completion(conn, eid, 12)
         conn.commit()
     app = FastAPI()
@@ -61,8 +93,8 @@ def sample(isolated_data_dir: Path):
     return TestClient(app), app, users, shows, episodes
 
 
-def test_pause_blocks_claims_and_cleanup_but_manual_delete_works(sample):
-    client, app, users, shows, episodes = sample
+def test_pause_blocks_claims_and_cleanup_but_manual_delete_works(sample: Sample) -> None:
+    client, _app, _users, shows, episodes = sample
     repo = EpisodeRepository()
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET status='processing' WHERE id=?", (episodes[0],))
@@ -95,9 +127,11 @@ def test_pause_blocks_claims_and_cleanup_but_manual_delete_works(sample):
     assert "Processing paused" in page
 
 
-def test_pause_discovery_and_bulk_permissions(sample, monkeypatch: pytest.MonkeyPatch):
-    client, app, users, shows, episodes = sample
-    monkeypatch.setattr(Processor, "__init__", lambda self: None)
+def test_pause_discovery_and_bulk_permissions(
+    sample: Sample, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, app, users, shows, _episodes = sample
+    monkeypatch.setattr(Processor, "__init__", Mock(return_value=None))
     processor = Processor()
     processor.sub_repo = web.sub_repo
     with get_db_connection() as conn:
@@ -109,7 +143,7 @@ def test_pause_discovery_and_bulk_permissions(sample, monkeypatch: pytest.Monkey
     app.dependency_overrides[require_auth] = lambda: regular
     result = client.post(
         "/subscriptions/bulk-settings",
-        data={"subscription_ids": shows, "pause_mode": "pause"},
+        data={"subscription_ids": [str(show) for show in shows], "pause_mode": "pause"},
         follow_redirects=False,
     )
     assert result.status_code == 403
@@ -119,14 +153,14 @@ def test_pause_discovery_and_bulk_permissions(sample, monkeypatch: pytest.Monkey
         conn.commit()
     assert (
         client.post(
-            f"/subscriptions/{shows[0]}/pause", data={"processing_paused": True}
+            f"/subscriptions/{shows[0]}/pause", data={"processing_paused": "true"}
         ).status_code
         == 401
     )
 
 
-def test_personal_feed_membership_and_auth(sample):
-    client, app, users, shows, episodes = sample
+def test_personal_feed_membership_and_auth(sample: Sample) -> None:
+    client, _app, users, _shows, _episodes = sample
     global_xml = fromstring(Path(RSSGenerator().generate_unified_feed()).read_text())
     assert len(global_xml.findall("channel/item")) == 2
     url = f"/feed/users/{users[1]}/unified.xml"
@@ -147,10 +181,11 @@ def test_personal_feed_membership_and_auth(sample):
     assert client.get(url + "?token=" + token).status_code == 401
 
 
-def test_personal_stats_survive_cleanup_and_no_reprocessing_double_count(sample):
-    client, app, users, shows, episodes = sample
+def test_personal_stats_survive_cleanup_and_no_reprocessing_double_count(sample: Sample) -> None:
+    client, app, users, _shows, episodes = sample
     stats = get_statistics(user_id=users[1], historical=True, period="week")
-    assert stats["episodes"] == 1 and stats["saved"] == 600
+    assert stats["episodes"] == 1
+    assert stats["saved"] == 600
     with get_db_connection() as conn:
         record_completion(conn, episodes[0], 20)
         conn.execute("DELETE FROM user_subscriptions WHERE user_id=?", (users[1],))
@@ -166,11 +201,12 @@ def test_personal_stats_survive_cleanup_and_no_reprocessing_double_count(sample)
     assert "My Pods" in page
     assert "Library · Current holdings" not in page
     assert "LLM / speech calls" not in page
-    assert ">Tasks</a>" not in page and ">Settings</a>" not in page
+    assert ">Tasks</a>" not in page
+    assert ">Settings</a>" not in page
 
 
-def test_account_feed_uses_selected_collection(sample):
-    client, app, users, shows, episodes = sample
+def test_account_feed_uses_selected_collection(sample: Sample) -> None:
+    client, app, users, _shows, _episodes = sample
     regular = User(id=users[1], username="listener", password_hash="", is_admin=False)
     app.dependency_overrides[require_auth] = lambda: regular
     assert (
@@ -179,8 +215,8 @@ def test_account_feed_uses_selected_collection(sample):
     assert "/feed/unified.xml" in client.get("/account/feed?view=library").json()["rss"]
 
 
-def test_completion_is_recorded_while_running_episode_finishes_during_pause(sample):
-    client, app, users, shows, episodes = sample
+def test_completion_is_recorded_while_running_episode_finishes_during_pause(sample: Sample) -> None:
+    client, _app, users, shows, _episodes = sample
     with get_db_connection() as conn:
         eid = conn.execute(
             "INSERT INTO episodes(subscription_id,guid,title,original_url,status,duration,output_duration) VALUES(?,'new','New','https://example.org/new','pending',120,90)",
@@ -188,22 +224,28 @@ def test_completion_is_recorded_while_running_episode_finishes_during_pause(samp
         ).lastrowid
         conn.commit()
     repo = EpisodeRepository()
+    assert eid is not None
     repo.update_status(eid, "pending")
     claim = JobRepository().claim_due(1)[0]
     client.post(
-        f"/subscriptions/{shows[0]}/pause", data={"processing_paused": True}, follow_redirects=False
+        f"/subscriptions/{shows[0]}/pause",
+        data={"processing_paused": "true"},
+        follow_redirects=False,
     )
     attempt = EpisodeRepository(attempt=(claim["job_id"], claim["claim_token"]))
     attempt.transcription_seconds = 5
     attempt.update_status(eid, "completed", filename="new.mp3")
-    assert repo.get_by_id(eid).status == "completed"
+    finished = repo.get_by_id(eid)
+    assert finished is not None
+    assert finished.status == "completed"
     totals = get_statistics(user_id=users[1], historical=True)
-    assert totals["episodes"] == 2 and totals["saved"] == 630
+    assert totals["episodes"] == 2
+    assert totals["saved"] == 630
     assert not repo.request_deletion(eid, automatic=True)
 
 
-def test_migration_import_backup_and_idempotency(sample, isolated_data_dir: Path):
-    client, app, users, shows, episodes = sample
+def test_migration_import_backup_and_idempotency(sample: Sample, isolated_data_dir: Path) -> None:
+    _client, _app, users, _shows, _episodes = sample
     with get_db_connection() as conn:
         conn.execute("DROP TABLE processing_history_users")
         conn.execute("DROP TABLE processing_history")
@@ -229,8 +271,8 @@ def test_migration_import_backup_and_idempotency(sample, isolated_data_dir: Path
         )
 
 
-def test_history_periods_and_usage_coverage(sample):
-    client, app, users, shows, episodes = sample
+def test_history_periods_and_usage_coverage(sample: Sample) -> None:
+    _client, _app, _users, _shows, episodes = sample
     with get_db_connection() as conn:
         conn.execute(
             "UPDATE processing_history SET processed_at='2000-01-01' WHERE episode_id=?",
@@ -253,12 +295,12 @@ def test_history_periods_and_usage_coverage(sample):
     assert get_statistics(historical=True)["episodes"] == 2
 
 
-def test_personal_basic_auth_and_regular_user_admin_controls(sample):
+def test_personal_basic_auth_and_regular_user_admin_controls(sample: Sample) -> None:
     import base64
 
     from app.web.auth_utils import hash_password
 
-    client, app, users, shows, episodes = sample
+    client, _app, users, shows, _episodes = sample
     with get_db_connection() as conn:
         conn.execute(
             "UPDATE users SET password_hash=? WHERE id=?",
@@ -271,7 +313,9 @@ def test_personal_basic_auth_and_regular_user_admin_controls(sample):
     response = client.get(personal, headers={"Authorization": "Basic " + credentials})
     assert response.status_code == 200
     assert len(fromstring(response.text).findall("channel/item")) == 1
-    assert "auth=" in fromstring(response.text).find("channel/item/enclosure").get("url")
+    enclosure = fromstring(response.text).find("channel/item/enclosure")
+    assert enclosure is not None
+    assert "auth=" in enclosure.attrib["url"]
     assert (
         client.get(
             f"/feed/users/{users[0]}/unified.xml", headers={"Authorization": "Basic " + credentials}
@@ -308,13 +352,14 @@ def test_personal_basic_auth_and_regular_user_admin_controls(sample):
     assert client.get("/admin/queue").status_code == 403
     page = client.get("/?view=mine").text
     assert "My Pods" in page
-    assert ">Tasks</a>" not in page and ">Settings</a>" not in page
+    assert ">Tasks</a>" not in page
+    assert ">Settings</a>" not in page
     page = client.get("/stats").text
     assert "Library · Current holdings" not in page
     assert "LLM / speech calls" not in page
 
 
-def test_stats_preloads_all_periods_and_scopes_without_leaking_admin_data(sample):
+def test_stats_preloads_all_periods_and_scopes_without_leaking_admin_data(sample: Sample) -> None:
     client, app, users, shows, episodes = sample
     with get_db_connection() as conn:
         conn.execute(
@@ -334,33 +379,37 @@ def test_stats_preloads_all_periods_and_scopes_without_leaking_admin_data(sample
     app.dependency_overrides[require_auth] = lambda: admin
     response = client.get("/stats")
     assert response.status_code == 200
-    values = response.context["statistics"]
-    assert values["mine"]["current"]["podcasts"] == 1
-    assert values["library"]["current"]["podcasts"] == 2
+    values = _stats(getattr(response, "context", None))
+    assert values["mine"].current["podcasts"] == 1
+    assert values["library"].current["podcasts"] == 2
     for period in ["all", "week", "month", "year"]:
-        assert values["mine"]["history"][period]["usage"]["calls"] == 1
-        assert values["library"]["history"][period]["usage"]["calls"] == 2
+        mine = values["mine"].history[period]
+        library = values["library"].history[period]
+        assert "usage" in mine
+        assert "usage" in library
+        assert mine["usage"]["calls"] == 1
+        assert library["usage"]["calls"] == 2
         assert f'data-stats-history="{period}"' in response.text
     assert 'data-initial-period="all"' in response.text
-    assert "Time saved excludes" not in response.text and "History counts" not in response.text
-    assert "<select" not in response.text and ">Apply<" not in response.text
+    assert "Time saved excludes" not in response.text
+    assert "History counts" not in response.text
+    assert "<select" not in response.text
+    assert ">Apply<" not in response.text
     assert "Recorded transcription" not in response.text
     regular = User(id=users[1], username="listener", password_hash="", is_admin=False)
     app.dependency_overrides[require_auth] = lambda: regular
     response = client.get("/stats")
-    assert set(response.context["statistics"]) == {"mine"}
-    assert all(
-        "usage" not in row for row in response.context["statistics"]["mine"]["history"].values()
-    )
-    assert (
-        "Resources used" not in response.text and 'data-stats-scope="library"' not in response.text
-    )
+    regular_stats = _stats(getattr(response, "context", None))
+    assert set(regular_stats) == {"mine"}
+    assert all("usage" not in row for row in regular_stats["mine"].history.values())
+    assert "Resources used" not in response.text
+    assert 'data-stats-scope="library"' not in response.text
 
 
 def test_personal_resource_totals_retain_completion_membership_after_removal(
     sample: tuple[TestClient, FastAPI, list[int], list[int], list[int]],
-):
-    client, app, users, shows, episodes = sample
+) -> None:
+    _client, _app, users, _shows, episodes = sample
     with get_db_connection() as conn:
         job = conn.execute(
             "INSERT INTO jobs(episode_id,status) VALUES(?,'completed')", (episodes[0],)

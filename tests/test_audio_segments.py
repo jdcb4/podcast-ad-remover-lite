@@ -1,4 +1,5 @@
 import subprocess
+from typing import Never
 
 import pytest
 
@@ -6,7 +7,7 @@ from app.core.audio import AudioProcessor
 from app.core.audio_edits import calculate_keep_segments
 
 
-def test_calculate_keep_segments_sorts_clamps_and_merges_remove_segments():
+def test_calculate_keep_segments_sorts_clamps_and_merges_remove_segments() -> None:
     keep_segments = calculate_keep_segments(
         100.0,
         [
@@ -24,21 +25,26 @@ def test_calculate_keep_segments_sorts_clamps_and_merges_remove_segments():
     assert keep_segments == [(2.0, 10.0), (30.0, 90.0)]
 
 
-def test_calculate_keep_segments_keeps_whole_file_when_nothing_valid_is_removed():
+def test_calculate_keep_segments_keeps_whole_file_when_nothing_valid_is_removed() -> None:
     assert calculate_keep_segments(42.0, []) == [(0.0, 42.0)]
     assert calculate_keep_segments(42.0, [{"start": 5, "end": 5}]) == [(0.0, 42.0)]
 
 
 def test_remove_segments_uses_calculated_keep_segments_in_filter(
-    local_audio_backend, monkeypatch: pytest.MonkeyPatch
-):
-    captured = {}
+    local_audio_backend: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[list[str], int]] = []
 
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = cmd
-        captured["kwargs"] = kwargs
+    def fake_run(
+        cmd: list[str], *, timeout: int, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, timeout))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(AudioProcessor, "get_duration", staticmethod(lambda path: 100.0))
+    def duration(path: str) -> float:
+        return 100.0
+
+    monkeypatch.setattr(AudioProcessor, "get_duration", staticmethod(duration))
     monkeypatch.setattr("app.core.audio.subprocess.run", fake_run)
 
     AudioProcessor.remove_segments(
@@ -53,26 +59,24 @@ def test_remove_segments_uses_calculated_keep_segments_in_filter(
         ffmpeg_threads=2,
     )
 
-    filter_index = captured["cmd"].index("-filter_complex") + 1
-    filter_complex = captured["cmd"][filter_index]
+    [(command, timeout)] = calls
+    filter_index = command.index("-filter_complex") + 1
+    filter_complex = command[filter_index]
 
     assert "atrim=start=0.0:end=10.0" in filter_complex
     assert "atrim=start=30.0:end=90.0" in filter_complex
     assert "concat=n=2:v=0:a=1" in filter_complex
-    assert "-threads" in captured["cmd"]
-    assert "2" in captured["cmd"]
-    assert captured["kwargs"]["timeout"] == 7200
+    assert "-threads" in command
+    assert "2" in command
+    assert timeout == 7200
 
 
-def test_ffmpeg_timeout_is_reported(monkeypatch: pytest.MonkeyPatch):
-    def fake_run(cmd, **kwargs):
-        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], stderr="still running")
+def test_ffmpeg_timeout_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(cmd: list[str], *, timeout: int, **kwargs: object) -> Never:
+        raise subprocess.TimeoutExpired(cmd, timeout, stderr="still running")
 
     monkeypatch.setattr("app.core.audio.subprocess.run", fake_run)
 
-    try:
-        AudioProcessor._run_ffmpeg(["ffmpeg", "-version"], "FFmpeg test")
-    except TimeoutError as e:
-        assert "FFmpeg test timed out" in str(e)
-    else:
-        raise AssertionError("Expected timeout to be reported")
+    with pytest.raises(TimeoutError, match="FFmpeg audio preparation timed out") as failure:
+        AudioProcessor.prepare_for_transcription("input.mp3", "output.wav")
+    assert isinstance(failure.value.__cause__, subprocess.TimeoutExpired)

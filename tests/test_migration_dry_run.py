@@ -4,7 +4,7 @@ from pathlib import Path
 from scripts.migration_dry_run import run_migration_dry_run
 
 
-def create_legacy_database(db_path):
+def create_legacy_database(db_path: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(db_path) as conn:
         conn.executescript(
@@ -51,7 +51,7 @@ def create_legacy_database(db_path):
         )
 
 
-def table_names(db_path):
+def table_names(db_path: Path) -> set[str]:
     with sqlite3.connect(db_path) as conn:
         return {
             row[0]
@@ -61,7 +61,7 @@ def table_names(db_path):
         }
 
 
-def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path: Path):
+def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path: Path) -> None:
     source_db = tmp_path / "source" / "podcasts.db"
     dry_run_data = tmp_path / "dry-run-data"
     create_legacy_database(source_db)

@@ -175,7 +175,7 @@ def main() -> int:
         print(run("npm", "run", "check:browser"))
         print(run(sys.executable, "scripts/check_lengths.py", *PY))
         print(run("ruff", "format", "--check", *PY))
-        print(run("ruff", "check", "--select", "ANN", "app"))
+        print(run("ruff", "check", "--select", "ANN", "app", "tests"))
         print(run("oxfmt", "--check", *js_files()))
     issues = list(diagnostics())
     stats = Counter(i.rule for i in issues)

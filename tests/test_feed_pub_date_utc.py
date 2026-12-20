@@ -5,20 +5,22 @@ import pytest
 from app.core.feed import FeedManager
 from tests.conftest import DST_TEST_INSTANT
 
-RSS = """<?xml version="1.0"?>
+RSS = f"""<?xml version="1.0"?>
 <rss version="2.0"><channel><title>T</title>
 <item>
   <title>Ep</title>
-  <pubDate>{pub_date}</pubDate>
+  <pubDate>{format_datetime(DST_TEST_INSTANT, usegmt=True)}</pubDate>
   <enclosure url="https://cdn.example.com/e.mp3" type="audio/mpeg" length="1"/>
   <guid>g-1</guid>
 </item>
-</channel></rss>""".format(pub_date=format_datetime(DST_TEST_INSTANT, usegmt=True))
+</channel></rss>"""
 
 EXPECTED_PUB_DATE = DST_TEST_INSTANT.replace(tzinfo=None)
 
 
-def test_parse_episodes_pub_date_is_utc_under_dst(monkeypatch: pytest.MonkeyPatch, dst_timezone):
+def test_parse_episodes_pub_date_is_utc_under_dst(
+    monkeypatch: pytest.MonkeyPatch, dst_timezone: None
+) -> None:
     """Regression guard.
 
     feedparser sets tm_isdst=0 on published_parsed, so the old code's
@@ -45,8 +47,8 @@ def test_parse_episodes_pub_date_is_utc_under_dst(monkeypatch: pytest.MonkeyPatc
 
 
 def test_parse_episodes_pub_date_is_utc_under_large_fixed_offset(
-    monkeypatch: pytest.MonkeyPatch, non_utc_timezone
-):
+    monkeypatch: pytest.MonkeyPatch, non_utc_timezone: None
+) -> None:
     """Branch coverage, not a regression guard.
 
     Pacific/Kiritimati has no DST rule (time.daylight == 0), so mktime()

@@ -12,7 +12,7 @@ from app.infra.repository import JobRepository, SubscriptionRepository
 
 def test_upgrade_keeps_legacy_workflows_jobs_prompts_and_publications(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     migrations = database.FORMAL_MIGRATIONS
     with monkeypatch.context() as patch:
         patch.setattr(
@@ -59,12 +59,10 @@ def test_upgrade_keeps_legacy_workflows_jobs_prompts_and_publications(
     with get_db_connection() as conn:
         before = dict(conn.execute("SELECT * FROM app_settings").fetchone())
         assert before["default_processing_workflow"] == "complete_timeline"
-        assert (
-            before["ad_prompt_base"] == "Saved base" and before["ad_target_sponsor"] == "Saved ads"
-        )
-        assert (
-            before["summary_prompt_template"] == "Saved summary" and before["whitelist_mode"] == 0
-        )
+        assert before["ad_prompt_base"] == "Saved base"
+        assert before["ad_target_sponsor"] == "Saved ads"
+        assert before["summary_prompt_template"] == "Saved summary"
+        assert before["whitelist_mode"] == 0
         assert (
             json.loads(conn.execute("SELECT processing_snapshot FROM jobs").fetchone()[0])[
                 "workflow"
@@ -77,10 +75,13 @@ def test_upgrade_keeps_legacy_workflows_jobs_prompts_and_publications(
         conn.commit()
     repo = SubscriptionRepository()
     old = repo.get_by_id(1)
-    assert old.processing_workflow == "complete_timeline" and not old.inherit_processing_workflow
+    assert old is not None
+    assert old.processing_workflow == "complete_timeline"
+    assert not old.inherit_processing_workflow
     assert old.custom_instructions == "Keep these instructions"
     new = repo.create(SubscriptionCreate(feed_url="https://example.com/new"), "New", "new")
-    assert new.processing_workflow == "complete_timeline" and new.inherit_processing_workflow
+    assert new.processing_workflow == "complete_timeline"
+    assert new.inherit_processing_workflow
     with get_db_connection() as conn:
         conn.execute(
             "INSERT INTO episodes(id,subscription_id,guid,title,original_url,status) VALUES(3,?,'new-guid','New job','https://example.com/new-source','pending')",
@@ -123,7 +124,7 @@ def test_upgrade_keeps_legacy_workflows_jobs_prompts_and_publications(
     assert feed.read_text(encoding="utf-8") == "<rss>Existing feed sentinel</rss>"
 
 
-def test_legacy_api_repository_updates_preserve_new_options(isolated_data_dir: Path):
+def test_legacy_api_repository_updates_preserve_new_options(isolated_data_dir: Path) -> None:
     init_db()
     repo = SubscriptionRepository()
     sub = repo.create(SubscriptionCreate(feed_url="https://example.com/feed"), "Show", "show")
@@ -146,6 +147,7 @@ def test_legacy_api_repository_updates_preserve_new_options(isolated_data_dir: P
         ai_audio_summary=False,
     )
     after = repo.get_by_id(sub.id)
+    assert after is not None
     assert after.processing_workflow == "complete_timeline"
     assert after.setting_overrides["minimum_retained_seconds"] == 0
     assert after.setting_overrides["remove_non_editorial_non_speech"] == 0

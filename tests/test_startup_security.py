@@ -18,7 +18,7 @@ def set_auth_flags(*, dashboard: bool = False, feed: bool = False) -> None:
 
 def test_default_session_secret_is_allowed_when_auth_is_off(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     from app.main import validate_startup_security_settings
 
@@ -40,7 +40,7 @@ def test_default_session_secret_fails_closed_when_auth_is_enabled(
     monkeypatch: pytest.MonkeyPatch,
     dashboard: bool,
     feed: bool,
-):
+) -> None:
     init_db()
     from app.main import validate_startup_security_settings
 
@@ -53,7 +53,7 @@ def test_default_session_secret_fails_closed_when_auth_is_enabled(
 
 def test_custom_session_secret_allows_auth(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     from app.main import validate_startup_security_settings
 
@@ -66,7 +66,7 @@ def test_custom_session_secret_allows_auth(
 @pytest.mark.asyncio
 async def test_system_settings_refuse_auth_with_default_session_secret(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", DEFAULT_SESSION_SECRET_KEY)
 
@@ -94,7 +94,7 @@ async def test_system_settings_refuse_auth_with_default_session_secret(
 @pytest.mark.asyncio
 async def test_setup_admin_refuses_auth_with_default_session_secret(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", DEFAULT_SESSION_SECRET_KEY)
 
@@ -120,7 +120,7 @@ async def test_setup_admin_refuses_auth_with_default_session_secret(
 @pytest.mark.asyncio
 async def test_system_settings_refuse_standalone_feed_auth_without_credentials(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "test-secret-that-is-not-the-default")
 
@@ -152,7 +152,7 @@ async def test_system_settings_refuse_standalone_feed_auth_without_credentials(
 @pytest.mark.parametrize(
     "secret", ["", " ", "replace-with-a-long-random-secret", "change-me", "changeme"]
 )
-def test_documented_placeholders_are_rejected(monkeypatch: pytest.MonkeyPatch, secret: str):
+def test_documented_placeholders_are_rejected(monkeypatch: pytest.MonkeyPatch, secret: str) -> None:
     from app.core.config import is_default_session_secret, settings
 
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", secret)

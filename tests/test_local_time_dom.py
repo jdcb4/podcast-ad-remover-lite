@@ -19,7 +19,9 @@ from app.web.template_filters import local_time
         ("America/Los_Angeles", "2026-09-01 02:30:00"),
     ],
 )
-def test_dashboard_view_switches_keep_browser_local_dates(isolated_data_dir: Path, zone, published):
+def test_dashboard_view_switches_keep_browser_local_dates(
+    isolated_data_dir: Path, zone: str, published: str
+) -> None:
     init_db()
     with get_db_connection() as conn:
         conn.execute(
@@ -46,7 +48,7 @@ def test_dashboard_view_switches_keep_browser_local_dates(isolated_data_dir: Pat
         ).status_code
         == 302
     )
-    views = {}
+    views: dict[str, str] = {}
     for view in ("mine", "library"):
         response = client.get(f"/?view={view}")
         assert response.status_code == 200

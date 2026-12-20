@@ -1,9 +1,11 @@
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Never
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from filelock import FileLock
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.core import cuda_runtime as cuda
@@ -11,17 +13,25 @@ from app.core import cuda_setup as setup
 from app.core.config import settings
 from app.infra.database import get_db_connection, init_db
 
+Tasks = list[Callable[[], None]]
+
 
 @pytest.fixture
-def configured(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+def configured(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Tasks:
     init_db()
-    tasks = []
+    tasks: Tasks = []
 
     class Thread:
-        def __init__(self, target, args, **kwargs):
+        def __init__(
+            self,
+            target: Callable[[FileLock, dict[str, object], int], None],
+            args: tuple[FileLock, dict[str, object], int],
+            *,
+            daemon: bool,
+        ) -> None:
             self.target, self.args = target, args
 
-        def start(self):
+        def start(self) -> None:
             tasks.append(lambda: self.target(*self.args))
 
     monkeypatch.setattr(setup.threading, "Thread", Thread)
@@ -29,25 +39,25 @@ def configured(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cuda, "installed", lambda: True)
     from app.core import cuda_client
 
-    monkeypatch.setattr(
-        cuda_client,
-        "probe",
-        lambda runtime: {
-            "supported": ["float32", "float16"],
-            "precision": runtime.get("whisper_cuda_compute_type") or "float16",
-        },
-    )
+    def probe(runtime: Mapping[str, object]) -> cuda_client.ProbeResult:
+        precision = runtime.get("whisper_cuda_compute_type") or "float16"
+        assert isinstance(precision, str)
+        return {"supported": ["float32", "float16"], "precision": precision}
+
+    monkeypatch.setattr(cuda_client, "probe", probe)
     return tasks
 
 
-def test_cpu_startup_never_downloads(configured, monkeypatch: pytest.MonkeyPatch):
+def test_cpu_startup_never_downloads(configured: Tasks, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "CUDA_SETUP", False)
     setup.startup()
     assert not configured
     assert setup.preferences()["whisper_device"] == "cpu"
 
 
-def test_bootstrap_success_and_manual_cpu_precedence(configured, monkeypatch: pytest.MonkeyPatch):
+def test_bootstrap_success_and_manual_cpu_precedence(
+    configured: Tasks, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(settings, "CUDA_SETUP", True)
     setup.startup()
     configured.pop()()
@@ -61,7 +71,7 @@ def test_bootstrap_success_and_manual_cpu_precedence(configured, monkeypatch: py
     assert setup.preferences()["whisper_device"] == "cpu"
 
 
-def test_newer_manual_choice_wins_setup_race(configured):
+def test_newer_manual_choice_wins_setup_race(configured: Tasks) -> None:
     assert setup.start_setup()
     assert not setup.start_setup()  # Serialized across requests/processes.
     with get_db_connection() as conn:
@@ -75,9 +85,9 @@ def test_newer_manual_choice_wins_setup_race(configured):
 
 
 def test_failed_setup_preserves_preferences_and_retry_unlocks(
-    configured, monkeypatch: pytest.MonkeyPatch
-):
-    def fail():
+    configured: Tasks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail() -> Never:
         raise RuntimeError("No NVIDIA device exposed")
 
     monkeypatch.setattr(cuda, "install_bundle", fail)
@@ -90,7 +100,9 @@ def test_failed_setup_preserves_preferences_and_retry_unlocks(
     configured.pop()()
 
 
-def test_requested_gpu_revalidated_with_flag_off(configured, monkeypatch: pytest.MonkeyPatch):
+def test_requested_gpu_revalidated_with_flag_off(
+    configured: Tasks, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert setup.start_setup()
     configured.pop()()
     monkeypatch.setattr(settings, "CUDA_SETUP", False)
@@ -100,7 +112,9 @@ def test_requested_gpu_revalidated_with_flag_off(configured, monkeypatch: pytest
     assert setup.ready(setup.preferences())
 
 
-def test_admin_settings_validation_and_other_page_preservation(local_audio_backend, configured):
+def test_admin_settings_validation_and_other_page_preservation(
+    local_audio_backend: None, configured: Tasks
+) -> None:
     from app.web import router as web
 
     app = FastAPI()
@@ -145,8 +159,8 @@ def test_admin_settings_validation_and_other_page_preservation(local_audio_backe
 
 
 def test_gpu_failure_retries_cpu_once_and_quarantines(
-    local_audio_backend, configured, monkeypatch: pytest.MonkeyPatch
-):
+    local_audio_backend: None, configured: Tasks, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app.core import cuda_client
     from app.core.ai_services import Transcriber
 
@@ -155,11 +169,11 @@ def test_gpu_failure_retries_cpu_once_and_quarantines(
     calls: list[object] = []
 
     class Worker:
-        def request(self, *args):
+        def request(self, *args: object) -> Never:
             calls.append("gpu")
             raise cuda_client.GpuFailure("out of GPU memory")
 
-        def dispose(self):
+        def dispose(self) -> None:
             pass
 
     monkeypatch.setattr(cuda_client, "GpuWorker", Worker)
@@ -178,7 +192,9 @@ def test_gpu_failure_retries_cpu_once_and_quarantines(
     assert cuda.state()["disabled"]
 
 
-def test_cancellation_does_not_trigger_cpu_retry(configured, monkeypatch: pytest.MonkeyPatch):
+def test_cancellation_does_not_trigger_cpu_retry(
+    configured: Tasks, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app.core import cuda_client
     from app.core.ai_services import Transcriber
 
@@ -186,10 +202,10 @@ def test_cancellation_does_not_trigger_cpu_retry(configured, monkeypatch: pytest
     configured.pop()()
 
     class Worker:
-        def request(self, *args):
+        def request(self, *args: object) -> Never:
             raise RuntimeError("CancelledByUser")
 
-        def dispose(self):
+        def dispose(self) -> None:
             pass
 
     monkeypatch.setattr(cuda_client, "GpuWorker", Worker)

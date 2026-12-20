@@ -5,15 +5,25 @@ import pytest
 from app.core import notifications
 from app.infra.database import get_db_connection, init_db
 
+Notification = tuple[list[str], str, str, str]
 
-def test_notifications_are_off_by_default(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+
+def capture_notifications(monkeypatch: pytest.MonkeyPatch) -> list[Notification]:
+    sent: list[Notification] = []
+
+    def send(urls: list[str], title: str, body: str, severity: str) -> bool:
+        sent.append((urls, title, body, severity))
+        return True
+
+    monkeypatch.setattr(notifications, "_send_with_apprise", send)
+    return sent
+
+
+def test_notifications_are_off_by_default(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     init_db()
-    sent = []
-    monkeypatch.setattr(
-        notifications,
-        "_send_with_apprise",
-        lambda urls, title, body, severity: sent.append((urls, title, body, severity)) or True,
-    )
+    sent = capture_notifications(monkeypatch)
 
     result = notifications.send_notification(
         notifications.EVENT_ACCESS_REQUEST,
@@ -27,14 +37,9 @@ def test_notifications_are_off_by_default(isolated_data_dir: Path, monkeypatch: 
 
 def test_notification_event_toggle_controls_send(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
-    sent = []
-    monkeypatch.setattr(
-        notifications,
-        "_send_with_apprise",
-        lambda urls, title, body, severity: sent.append((urls, title, body, severity)) or True,
-    )
+    sent = capture_notifications(monkeypatch)
 
     with get_db_connection() as conn:
         conn.execute(

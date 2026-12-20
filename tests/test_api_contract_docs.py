@@ -17,7 +17,7 @@ def normalized(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "{id}", path)
 
 
-def test_api_guide_covers_actual_endpoints_and_settings():
+def test_api_guide_covers_actual_endpoints_and_settings() -> None:
     guide = (ROOT / "Documentation/API.md").read_text(encoding="utf-8")
     documented = {
         (method, normalized(path))
@@ -36,7 +36,7 @@ def test_api_guide_covers_actual_endpoints_and_settings():
         assert f"`{field}`" in guide
 
 
-def test_openapi_exposes_runtime_scopes(isolated_data_dir: Path):
+def test_openapi_exposes_runtime_scopes(isolated_data_dir: Path) -> None:
     init_db()
     enable_ai_api()
     response = make_client().get("/api/v2/openapi.json")
@@ -64,7 +64,7 @@ def test_openapi_exposes_runtime_scopes(isolated_data_dir: Path):
     )
 
 
-def test_agent_bundle_embeds_current_reference(tmp_path: Path):
+def test_agent_bundle_embeds_current_reference(tmp_path: Path) -> None:
     path = build(tmp_path / "skill.zip")
     with ZipFile(path) as archive:
         names = archive.namelist()

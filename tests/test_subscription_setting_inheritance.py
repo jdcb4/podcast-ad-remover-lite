@@ -1,13 +1,15 @@
 from pathlib import Path
 
+from typing_extensions import override
+
 from app.core.models import SubscriptionCreate
 from app.core.subscription_settings import resolve_subscription_row
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
 
 
-def _global_settings(**updates):
-    settings = {
+def _global_settings(**updates: object) -> dict[str, object]:
+    settings: dict[str, object] = {
         "default_remove_ads": 1,
         "default_remove_promos": 0,
         "default_remove_intros": 1,
@@ -24,7 +26,7 @@ def _global_settings(**updates):
     return settings
 
 
-def test_resolver_uses_four_group_flags_without_overwriting_stored_values():
+def test_resolver_uses_four_group_flags_without_overwriting_stored_values() -> None:
     row = {
         "inherit_content_removal": 1,
         "inherit_retention": 1,
@@ -63,7 +65,7 @@ def test_resolver_uses_four_group_flags_without_overwriting_stored_values():
 
 def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(
     isolated_data_dir: Path,
-):
+) -> None:
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -115,6 +117,7 @@ def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(
     )
     explicit = repo.get_by_id(sub.id)
 
+    assert explicit is not None
     assert explicit.remove_ads is False
     assert explicit.retention_limit == 3
     assert explicit.custom_instructions == "Podcast rule"
@@ -122,17 +125,20 @@ def test_new_subscription_inherits_all_groups_and_restores_stored_overrides(
 
 def test_settings_form_displays_effective_inherited_values_and_keeps_overrides_reversible(
     isolated_data_dir: Path,
-):
+) -> None:
     from html.parser import HTMLParser
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from starlette.middleware.sessions import SessionMiddleware
 
-    from tests.test_v2_interface import web
+    from app.web import router as web
 
     class Inputs(HTMLParser):
-        def handle_starttag(self, tag, attrs):
+        field: dict[str, str | None] | None = None
+
+        @override
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
             values = dict(attrs)
             if tag == "input" and values.get("name") == "retention_limit":
                 self.field = values
@@ -154,5 +160,8 @@ def test_settings_form_displays_effective_inherited_values_and_keeps_overrides_r
     page = Inputs()
     page.feed(TestClient(app).get(f"/subscriptions/{sub.id}").text)
     field = page.field
-    assert field["value"] == "5" and field["data-effective-value"] == "5"
-    assert field["data-override-value"] == "2" and "disabled" in field
+    assert field is not None
+    assert field["value"] == "5"
+    assert field["data-effective-value"] == "5"
+    assert field["data-override-value"] == "2"
+    assert "disabled" in field

@@ -1,46 +1,56 @@
+from __future__ import annotations
+
 import json
 import multiprocessing
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Never
+from unittest.mock import Mock
 
 import httpx
-import openai
 import pytest
-from test_processing_recovery import episodes as episodes
+from fastapi.testclient import TestClient
 
 from app.core import gemini_quota as quota
-from app.core.ai_services import AdDetector, OpenAIProvider, PermanentProviderError, RateLimitError
+from app.core.ai_services import (
+    AdDetector,
+    Message,
+    OpenAIProvider,
+    PermanentProviderError,
+    RateLimitError,
+)
 from app.core.config import settings
 from app.core.model_defaults import MODEL_DEFAULTS
-from app.core.models import Episode, Subscription
 from app.core.processing_contracts import validated_transcript
 from app.core.provider_budget import ProviderBudgetExceeded, current_claim, provider_request
-from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import EpisodeRepository, JobRepository
-from tests.test_timeline_http import client
+from tests.gemini_fakes import LITE, MODEL, error, provider
+from tests.processor_probe import TimelineProbe
 
-MODEL = "gemini-2.5-flash"
-LITE = "gemini-3.1-flash-lite"
+if TYPE_CHECKING:
+    from multiprocessing.queues import Queue
+    from multiprocessing.synchronize import Barrier
 
 
 @pytest.fixture
-def clock(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+def clock(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> list[float]:
     init_db()
-    now = [datetime(2026, 9, 16, 12, tzinfo=timezone.utc).timestamp()]
+    now = [datetime(2026, 9, 16, 12, tzinfo=UTC).timestamp()]
     monkeypatch.setattr(quota.time, "time", lambda: now[0])
     return now
 
 
-def call(model=MODEL, tokens=100, actual=None):
+def call(model: str = MODEL, tokens: int = 100, actual: int | None = None) -> None:
     with provider_request("gemini", model, gemini_free_tier=True, input_tokens=tokens) as metrics:
         metrics["input_tokens"] = actual
 
 
-def test_rolling_minute_daily_and_restart(clock):
+def test_rolling_minute_daily_and_restart(clock: list[float]) -> None:
     for minute in range(4):
         for _ in range(5):
             call()
@@ -60,24 +70,26 @@ def test_rolling_minute_daily_and_restart(clock):
     assert quota.usage([MODEL])[0]["day_requests"] == 1
 
 
-def test_tokens_reserve_reconcile_and_failed_calls_count(clock):
+def test_tokens_reserve_reconcile_and_failed_calls_count(clock: list[float]) -> None:
     call(tokens=249_999, actual=10)
     call(tokens=249_990)
     with pytest.raises(quota.GeminiCooldown, match="token"):
         call(tokens=1)
     assert quota.usage([MODEL])[0]["minute_tokens"] == 250_000
     clock[0] += 60
-    with pytest.raises(RuntimeError, match="transport"):
-        with provider_request("gemini", MODEL, gemini_free_tier=True, input_tokens=42):
-            raise RuntimeError("transport")
+    with (
+        pytest.raises(RuntimeError, match="transport"),
+        provider_request("gemini", MODEL, gemini_free_tier=True, input_tokens=42),
+    ):
+        raise RuntimeError("transport")
     assert quota.usage([MODEL])[0]["day_requests"] == 3
     assert quota.usage([MODEL])[0]["minute_tokens"] == 42
     with pytest.raises(ValueError, match="exceeds"):
         call(tokens=250_001)
 
 
-def test_cross_worker_atomic_reservations(clock):
-    def attempt(_):
+def test_cross_worker_atomic_reservations(clock: list[float]) -> None:
+    def attempt(_: int) -> bool:
         try:
             call(tokens=100_000)
             return True
@@ -89,7 +101,7 @@ def test_cross_worker_atomic_reservations(clock):
     assert quota.usage([MODEL])[0]["day_requests"] == 2
 
 
-def test_reservations_survive_an_unfinished_request_and_restart(clock):
+def test_reservations_survive_an_unfinished_request_and_restart(clock: list[float]) -> None:
     with get_db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         quota.reserve(conn, MODEL, 250_000)
@@ -102,7 +114,7 @@ def test_reservations_survive_an_unfinished_request_and_restart(clock):
     assert quota.usage([MODEL])[0]["day_requests"] == 2
 
 
-def _process_calls(data_dir, barrier, results):
+def _process_calls(data_dir: str, barrier: Barrier, results: Queue[int]) -> None:
     settings.DATA_DIR = data_dir
     barrier.wait(timeout=20)
     accepted = 0
@@ -115,10 +127,11 @@ def _process_calls(data_dir, barrier, results):
     results.put(accepted)
 
 
-def test_separate_processes_share_model_allowance(isolated_data_dir: Path):
+def test_separate_processes_share_model_allowance(isolated_data_dir: Path) -> None:
     init_db()
     context = multiprocessing.get_context("spawn")
-    barrier, results = context.Barrier(2), context.Queue()
+    barrier = context.Barrier(2)
+    results: Queue[int] = context.Queue()
     workers = [
         context.Process(target=_process_calls, args=(settings.DATA_DIR, barrier, results))
         for _ in range(2)
@@ -138,22 +151,15 @@ def test_separate_processes_share_model_allowance(isolated_data_dir: Path):
         results.close()
 
 
-def error(status=429, message="quota exceeded", body=None, headers=None):
-    response = httpx.Response(
-        status, request=httpx.Request("POST", "https://example.test"), headers=headers
-    )
-    return openai.APIStatusError(message, response=response, body=body)
-
-
 @pytest.mark.parametrize(
     "when,hours", [("2026-03-08T08:00:00+00:00", 23), ("2026-11-01T07:00:00+00:00", 25)]
 )
-def test_pacific_reset_observes_dst(when, hours):
+def test_pacific_reset_observes_dst(when: str, hours: int) -> None:
     now = datetime.fromisoformat(when).timestamp()
     assert quota.day_window(now)[1] - now == hours * 3600
 
 
-def test_provider_daily_beats_short_retry_and_persists(clock):
+def test_provider_daily_beats_short_retry_and_persists(clock: list[float]) -> None:
     body = {
         "error": {
             "details": [
@@ -168,12 +174,15 @@ def test_provider_daily_beats_short_retry_and_persists(clock):
         }
     }
     blocked = quota.record_error(MODEL, error(body=body, headers={"retry-after": "3"}))
+    assert blocked is not None
     assert blocked.until == quota.day_window(clock[0])[1]
     init_db()
     with pytest.raises(quota.GeminiCooldown, match="daily"):
         call()
     # A concurrent shorter minute error cannot shorten a daily suspension.
-    assert quota.record_error(MODEL, error()).until == blocked.until
+    shorter = quota.record_error(MODEL, error())
+    assert shorter is not None
+    assert shorter.until == blocked.until
     clock[0] = blocked.until
     call()
 
@@ -196,7 +205,7 @@ def test_provider_daily_beats_short_retry_and_persists(clock):
     ],
 )
 def test_error_classification(
-    clock: list[float], status: int, message: str, body: object, seconds: int, reason: str
+    clock: list[float], status: int, message: str, body: object, seconds: float, reason: str
 ) -> None:
     delay = quota.error_cooldown(error(status, message, body))
     assert delay is not None
@@ -205,10 +214,10 @@ def test_error_classification(
     assert reason in why
 
 
-def test_retry_after_http_date_and_long_daily_delay(clock):
+def test_retry_after_http_date_and_long_daily_delay(clock: list[float]) -> None:
     from email.utils import format_datetime
 
-    future = datetime.fromtimestamp(clock[0] + 180, timezone.utc)
+    future = datetime.fromtimestamp(clock[0] + 180, UTC)
     result = quota.error_cooldown(error(headers={"retry-after": format_datetime(future)}))
     assert result is not None
     assert result[0] == clock[0] + 180
@@ -220,56 +229,35 @@ def test_retry_after_http_date_and_long_daily_delay(clock):
     assert quota.error_cooldown(error(404, "not found")) is None
 
 
-def provider(monkeypatch: pytest.MonkeyPatch, outcomes, models=None, enabled=True, name="gemini"):
-    calls = []
-
-    def send(**kwargs):
-        calls.append(kwargs["model"])
-        outcome = outcomes.pop(0)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return SimpleNamespace(
-            usage=SimpleNamespace(prompt_tokens=7, completion_tokens=3),
-            choices=[
-                SimpleNamespace(
-                    finish_reason="stop", message=SimpleNamespace(content="ok", refusal=None)
-                )
-            ],
-        )
-
-    fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=send)))
-    monkeypatch.setattr(OpenAIProvider, "_init_client", lambda self: setattr(self, "client", fake))
-    return OpenAIProvider(
-        ["key-one", "key-two"],
-        models or [MODEL, LITE],
-        rate_limit_provider=name,
-        gemini_free_tier=enabled,
-    ), calls
-
-
-def test_single_model_cooldown_prevents_further_requests(clock, monkeypatch: pytest.MonkeyPatch):
+def test_single_model_cooldown_prevents_further_requests(
+    clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
     instance, calls = provider(monkeypatch, [error(message="daily quota exceeded")])
     for _ in range(2):
         with pytest.raises(RateLimitError):
             instance.generate("test")
-    assert calls == [MODEL] and instance.models == [MODEL] and instance.current_key_idx == 0
+    assert calls == [MODEL]
+    assert instance.models == [MODEL]
+    assert instance.current_key_idx == 0
 
 
-def test_single_model_schedules_its_daily_reset(clock, monkeypatch: pytest.MonkeyPatch):
+def test_single_model_schedules_its_daily_reset(
+    clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
     instance, calls = provider(
         monkeypatch, [error(message="daily quota exceeded")], models=[MODEL, LITE]
     )
     with pytest.raises(RateLimitError) as caught:
         instance.generate("test")
     assert caught.value.get_next_retry_time() == datetime.fromtimestamp(
-        quota.day_window(clock[0])[1], timezone.utc
+        quota.day_window(clock[0])[1], UTC
     ).replace(tzinfo=None)
     assert calls == [MODEL]
 
 
 def test_all_excluded_make_no_requests_or_job_budget_charges(
     episodes: tuple[EpisodeRepository, JobRepository], monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     quota.record_error(MODEL, error(message="daily quota exceeded"))
     quota.record_error(LITE, error())
     instance, calls = provider(monkeypatch, [])
@@ -292,7 +280,7 @@ def test_all_excluded_make_no_requests_or_job_budget_charges(
 
 def test_job_budget_rejection_rolls_back_quota_reservation(
     episodes: tuple[EpisodeRepository, JobRepository], monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     claim = episodes[1].claim_due(1)[0]
     token = current_claim.set((claim["job_id"], claim["claim_token"]))
     monkeypatch.setattr(settings, "MAX_PROVIDER_CALLS_PER_JOB", 0)
@@ -308,30 +296,35 @@ def test_job_budget_rejection_rolls_back_quota_reservation(
     "enabled,name", [(False, "gemini"), (True, "openai"), (True, "openrouter"), (True, "custom")]
 )
 def test_other_providers_never_rotate_credentials(
-    clock, monkeypatch: pytest.MonkeyPatch, enabled, name
-):
+    clock: list[float], monkeypatch: pytest.MonkeyPatch, enabled: bool, name: str
+) -> None:
     instance, calls = provider(
         monkeypatch, [error(message="429 rate limit")], models=[MODEL], enabled=enabled, name=name
     )
     with pytest.raises(RateLimitError):
         instance.generate("test")
-    assert len(calls) == 1 and instance.current_key_idx == 0
+    assert len(calls) == 1
+    assert instance.current_key_idx == 0
     assert quota.usage([MODEL])[0]["day_requests"] == 0
 
 
-def test_authentication_stays_actionable(clock, monkeypatch: pytest.MonkeyPatch):
+def test_authentication_stays_actionable(
+    clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
     instance, _ = provider(monkeypatch, [error(401, "unauthorized")])
     with pytest.raises(PermanentProviderError):
         instance.generate("test")
 
 
-def test_checkbox_save_reload_scoping_and_usage(client):
-    page = client.get("/admin/ai/text-analysis")
+def test_checkbox_save_reload_scoping_and_usage(timeline_client: TestClient) -> None:
+    page = timeline_client.get("/admin/ai/text-analysis")
     assert page.status_code == 200
     assert "Gemini free-tier limits" in page.text
 
-    def checkbox(html):
-        return re.search(r'<input\b[^>]*name="gemini_free_tier_enabled"[^>]*>', html).group()
+    def checkbox(html: str) -> str:
+        match = re.search(r'<input\b[^>]*name="gemini_free_tier_enabled"[^>]*>', html)
+        assert match is not None
+        return match.group()
 
     assert "checked" not in checkbox(page.text)
     data = {
@@ -339,14 +332,19 @@ def test_checkbox_save_reload_scoping_and_usage(client):
         "gemini_free_tier_present": "true",
         "gemini_free_tier_enabled": "true",
     }
-    assert client.post("/admin/ai/update", data=data, follow_redirects=False).status_code == 303
+    assert (
+        timeline_client.post("/admin/ai/update", data=data, follow_redirects=False).status_code
+        == 303
+    )
     call()
     quota.record_error(MODEL, error(message="daily quota exceeded"))
     quota.record_error("gemini-3.8-flash", error(message="daily quota exceeded"))
     # Other AI pages and older forms must not unset this checkbox.
-    client.post("/admin/ai/update", data={"section": "ai_transcription", "whisper_model": "base"})
-    client.post("/admin/ai/update", data={"section": "ai_text"})
-    page = client.get("/admin/ai/text-analysis")
+    timeline_client.post(
+        "/admin/ai/update", data={"section": "ai_transcription", "whisper_model": "base"}
+    )
+    timeline_client.post("/admin/ai/update", data={"section": "ai_text"})
+    page = timeline_client.get("/admin/ai/text-analysis")
     assert "checked" in checkbox(page.text)
     assert "Requests/day (Pacific)" in page.text
     assert "provider daily quota exhausted; resets at midnight Pacific" in page.text
@@ -355,17 +353,21 @@ def test_checkbox_save_reload_scoping_and_usage(client):
     assert saved["gemini_free_tier_enabled"] == 1
     detector = AdDetector()
     detector.settings = saved
-    assert detector.create_provider("gemini", api_key="test").gemini_free_tier
+    gemini = detector.create_provider("gemini", api_key="test")
+    assert isinstance(gemini, OpenAIProvider)
+    assert gemini.gemini_free_tier
     assert "gemini-3-flash" not in saved["ai_model_cascade"]
     assert "gemini-3-flash" not in MODEL_DEFAULTS["gemini"]
-    client.post("/admin/ai/update", data={"section": "ai_text", "gemini_free_tier_present": "true"})
+    timeline_client.post(
+        "/admin/ai/update", data={"section": "ai_text", "gemini_free_tier_present": "true"}
+    )
     with get_db_connection() as conn:
         assert conn.execute("SELECT gemini_free_tier_enabled FROM app_settings").fetchone()[0] == 0
 
 
 def test_upgrade_is_additive_backed_up_and_idempotent(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     import sqlite3
     from pathlib import Path
 
@@ -405,16 +407,16 @@ def test_upgrade_is_additive_backed_up_and_idempotent(
 
 @pytest.mark.asyncio
 async def test_speech_quota_does_not_rotate_keys(
-    clock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+    clock: list[float], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     import httpx
 
     from app.core.speech import generate_speech
 
-    calls = []
+    calls: list[httpx.Request] = []
     original = httpx.AsyncClient
 
-    async def handle(request):
+    async def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(
             429, json={"error": {"message": "daily quota exceeded"}}, request=request
@@ -422,7 +424,7 @@ async def test_speech_quota_does_not_rotate_keys(
 
     monkeypatch.setattr(
         "app.core.speech.httpx.AsyncClient",
-        lambda **kw: original(transport=httpx.MockTransport(handle), **kw),
+        partial(original, transport=httpx.MockTransport(handle)),
     )
     values = {
         "tts_provider": "gemini",
@@ -450,7 +452,7 @@ async def test_speech_quota_does_not_rotate_keys(
         ("gemini-3.7-flash", 5, 20),
     ],
 )
-def test_requested_model_limits(clock, model, rpm, rpd):
+def test_requested_model_limits(clock: list[float], model: str, rpm: int, rpd: int) -> None:
     for _ in range(rpm):
         call(model)
     with pytest.raises(quota.GeminiCooldown, match="minute request"):
@@ -464,12 +466,14 @@ def test_requested_model_limits(clock, model, rpm, rpd):
         call(model)
 
 
-def test_combined_analysis_propagates_quota(clock, monkeypatch: pytest.MonkeyPatch):
+def test_combined_analysis_propagates_quota(
+    clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app.core import timeline
 
     detector = AdDetector()
 
-    def fail(*args, **kwargs):
+    def fail(*args: object, **kwargs: object) -> Never:
         raise RateLimitError("wait")
 
     monkeypatch.setattr(
@@ -484,19 +488,18 @@ def test_combined_analysis_propagates_quota(clock, monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.asyncio
 async def test_timeline_summary_wait_preserves_classification_cache(
-    clock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+    clock: list[float], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from app.core import timeline
-    from app.core.processor import Processor
 
-    worker = Processor()
-    worker._attempt_dir = tmp_path / "attempt"
-    worker._attempt_dir.mkdir()
-    monkeypatch.setattr("app.core.episode_pipeline.AudioProcessor.get_duration", lambda _: 5.0)
-    calls = []
-    retry = datetime.fromtimestamp(clock[0] + 60, timezone.utc).replace(tzinfo=None)
+    worker = TimelineProbe(tmp_path)
+    monkeypatch.setattr(
+        "app.core.episode_pipeline.AudioProcessor.get_duration", Mock(return_value=5.0)
+    )
+    calls: list[dict[str, object]] = []
+    retry = datetime.fromtimestamp(clock[0] + 60, UTC).replace(tzinfo=None)
 
-    def generate(messages, schema, mode):
+    def generate(messages: list[Message], schema: dict[str, object], mode: str) -> str:
         calls.append(schema)
         if len(calls) == 1:
             return json.dumps(
@@ -512,35 +515,22 @@ async def test_timeline_summary_wait_preserves_classification_cache(
         return json.dumps({"summary": "This episode includes discussion. It reviews a topic."})
 
     monkeypatch.setattr(
-        AdDetector, "_get_provider", lambda self: SimpleNamespace(generate_structured=generate)
+        AdDetector,
+        "_get_provider",
+        Mock(return_value=SimpleNamespace(generate_structured=generate)),
     )
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     args = (
-        Episode(
-            id=1,
-            subscription_id=1,
-            guid="fixture",
-            original_url="https://example.org/fixture",
-            title="Episode",
-            status="processing",
-        ),
-        Subscription(
-            id=1,
-            title="Show",
-            feed_url="https://example.org/feed",
-            is_active=True,
-            created_at=now_utc(),
-        ),
         validated_transcript({"segments": [{"start": 0, "end": 5, "text": "Discussion"}]}),
         "source",
         "fingerprint",
         snapshot,
-        tmp_path,
     )
-    first = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
+    first = await worker.classify(*args)
     assert first["summary_retry_at"] == retry.isoformat()
     with pytest.raises(RateLimitError):
-        await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
-    result = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
-    assert result["summary_retry_at"] is None and result["summary"]
+        await worker.classify(*args)
+    result = await worker.classify(*args)
+    assert result["summary_retry_at"] is None
+    assert result["summary"]
     assert calls == [timeline.SCHEMA] + [timeline.SUMMARY_SCHEMA] * 3

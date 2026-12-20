@@ -4,7 +4,7 @@ from app.infra.database import get_db_connection, init_db
 from app.infra.repository import EpisodeRepository
 
 
-def seed_completed_episode_rows():
+def seed_completed_episode_rows() -> None:
     with get_db_connection() as conn:
         conn.execute(
             """
@@ -30,7 +30,7 @@ def seed_completed_episode_rows():
         conn.commit()
 
 
-def test_get_completed_by_subscription_filters_and_orders(isolated_data_dir: Path):
+def test_get_completed_by_subscription_filters_and_orders(isolated_data_dir: Path) -> None:
     init_db()
     seed_completed_episode_rows()
 
@@ -41,7 +41,9 @@ def test_get_completed_by_subscription_filters_and_orders(isolated_data_dir: Pat
     assert all(row["status"] == "completed" for row in rows)
 
 
-def test_get_completed_with_subscription_info_includes_feed_metadata(isolated_data_dir: Path):
+def test_get_completed_with_subscription_info_includes_feed_metadata(
+    isolated_data_dir: Path,
+) -> None:
     init_db()
     seed_completed_episode_rows()
 

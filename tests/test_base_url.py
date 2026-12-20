@@ -8,14 +8,16 @@ class DummyRequest:
     base_url = "http://podcast-host.local:8000/"
 
 
-def test_base_url_prefers_configured_external_url():
+def test_base_url_prefers_configured_external_url() -> None:
     assert (
         utils.get_app_base_url({"app_external_url": "http://example.test/"}, DummyRequest())
         == "http://example.test"
     )
 
 
-def test_base_url_prefers_request_when_external_url_missing(monkeypatch: pytest.MonkeyPatch):
+def test_base_url_prefers_request_when_external_url_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(utils, "is_running_in_container", lambda: True)
 
     assert (
@@ -24,7 +26,9 @@ def test_base_url_prefers_request_when_external_url_missing(monkeypatch: pytest.
     )
 
 
-def test_base_url_uses_base_url_in_container_without_request(monkeypatch: pytest.MonkeyPatch):
+def test_base_url_uses_base_url_in_container_without_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     original_base_url = settings.BASE_URL
     monkeypatch.setattr(utils, "is_running_in_container", lambda: True)
     settings.BASE_URL = "http://configured-host:8000"

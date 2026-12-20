@@ -1,4 +1,3 @@
-import sqlite3
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +9,7 @@ from app.core.ai_services import Transcriber
 from app.infra.database import CUDA_SETTINGS_MIGRATION, get_db_connection, init_db
 
 
-def test_cpu_precision_capabilities_and_fallback(monkeypatch: pytest.MonkeyPatch):
+def test_cpu_precision_capabilities_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ts, "supported_compute_types", lambda: ["float32", "int8"])
     assert ts.cpu_compute_type({}) == "float32"
     assert ts.cpu_compute_type({"whisper_compute_type": "int8"}) == "int8"
@@ -19,7 +18,7 @@ def test_cpu_precision_capabilities_and_fallback(monkeypatch: pytest.MonkeyPatch
     assert not ts.provenance_matches({}, {"whisper_compute_type": "int8"})
 
 
-def test_precision_change_reloads_model(monkeypatch: pytest.MonkeyPatch):
+def test_precision_change_reloads_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ts, "supported_compute_types", lambda: ["float32", "int8"])
     calls: list[tuple[str, dict[str, object]]] = []
 
@@ -37,7 +36,7 @@ def test_precision_change_reloads_model(monkeypatch: pytest.MonkeyPatch):
 
 def test_migration_is_backed_up_and_idempotent(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     from app.infra import database
 
     with monkeypatch.context() as patch:
@@ -70,7 +69,7 @@ def test_migration_is_backed_up_and_idempotent(
     )
 
 
-def test_fresh_threads_and_preserved_explicit_auto(isolated_data_dir: Path):
+def test_fresh_threads_and_preserved_explicit_auto(isolated_data_dir: Path) -> None:
     init_db()
     with get_db_connection() as conn:
         assert conn.execute("SELECT whisper_cpu_threads FROM app_settings").fetchone()[0] == 3

@@ -13,7 +13,7 @@ from app.infra.database import get_db_connection, init_db
 
 
 @pytest.fixture(autouse=True)
-def redirect_database(isolated_data_dir: Path):
+def redirect_database(isolated_data_dir: Path) -> None:
     init_db()
 
 
@@ -21,13 +21,8 @@ def redirect_database(isolated_data_dir: Path):
 @pytest.mark.parametrize("limit", [0, 1, 12, 50])
 @pytest.mark.parametrize("excess", [0, 1])
 async def test_configurable_boundary_for_both_transports(
-    limit: int, excess: int, monkeypatch: pytest.MonkeyPatch
+    limit: int, excess: int, public_download_dns: None
 ) -> None:
-    from unittest.mock import Mock
-
-    monkeypatch.setattr(
-        "socket.getaddrinfo", Mock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
-    )
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET download_max_redirects=?", (limit,))
         conn.commit()
@@ -44,9 +39,11 @@ async def test_configurable_boundary_for_both_transports(
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         if excess:
-            with pytest.raises(ValueError, match="too many redirects"):
-                with stream_get(client, "https://public.test/0"):
-                    pytest.fail("Exceeded limit")
+            with (
+                pytest.raises(ValueError, match="too many redirects"),
+                stream_get(client, "https://public.test/0"),
+            ):
+                pytest.fail("Exceeded limit")
         else:
             with stream_get(client, "https://public.test/0") as response:
                 assert response.status_code == 200
@@ -64,14 +61,14 @@ async def test_configurable_boundary_for_both_transports(
 
 
 @pytest.mark.parametrize("stored,expected", [("invalid", 8), (-1, 0), (100, 50)])
-def test_invalid_persisted_limit_is_bounded(stored, expected):
+def test_invalid_persisted_limit_is_bounded(stored: str | int, expected: int) -> None:
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET download_max_redirects=?", (stored,))
         conn.commit()
     assert max_download_redirects() == expected
 
 
-def test_settings_zero_round_trip_validation_and_omission():
+def test_settings_zero_round_trip_validation_and_omission() -> None:
     from app.web import router as web
 
     app = FastAPI()
@@ -81,7 +78,7 @@ def test_settings_zero_round_trip_validation_and_omission():
         for value in [12, 0, 50]:
             response = client.post(
                 "/admin/system/update",
-                data={"download_max_redirects": value},
+                data={"download_max_redirects": str(value)},
                 follow_redirects=False,
             )
             assert response.status_code == 303
@@ -94,7 +91,7 @@ def test_settings_zero_round_trip_validation_and_omission():
         for value in [-1, 51, "invalid", "1.5"]:
             assert (
                 client.post(
-                    "/admin/system/update", data={"download_max_redirects": value}
+                    "/admin/system/update", data={"download_max_redirects": str(value)}
                 ).status_code
                 == 422
             )
@@ -106,7 +103,9 @@ def test_settings_zero_round_trip_validation_and_omission():
 
 
 @pytest.mark.parametrize("contributor_value", [None, 0, 12])
-def test_upgrade_backup_and_existing_contributor_values(isolated_data_dir: Path, contributor_value):
+def test_upgrade_backup_and_existing_contributor_values(
+    isolated_data_dir: Path, contributor_value: int | None
+) -> None:
     # Recreate the schema immediately before this feature, including a PR #29 variant.
     with get_db_connection() as conn:
         conn.execute("ALTER TABLE app_settings DROP COLUMN download_max_redirects")

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import jinja2
 import pytest
 
 INDEX_TEMPLATE = Path("app/web/templates/index.html")
@@ -26,7 +27,7 @@ def _find_line(source: str, needle: str) -> str:
 # --- Source assertions: new filter present, old constructs gone -----------
 
 
-def test_dashboard_recent_episode_list_uses_local_time_and_drops_split():
+def test_dashboard_recent_episode_list_uses_local_time_and_drops_split() -> None:
     source = _source(INDEX_TEMPLATE)
 
     assert (
@@ -38,7 +39,7 @@ def test_dashboard_recent_episode_list_uses_local_time_and_drops_split():
     assert "{{ ep.published_date }}" not in source
 
 
-def test_transcript_page_uses_local_time_and_drops_bare_pub_date():
+def test_transcript_page_uses_local_time_and_drops_bare_pub_date() -> None:
     source = _source(TRANSCRIPT_TEMPLATE)
 
     assert "{{ episode.pub_date|local_time('date') }}" in source
@@ -46,14 +47,14 @@ def test_transcript_page_uses_local_time_and_drops_bare_pub_date():
     assert "{{ episode.pub_date }}" not in source
 
 
-def test_public_subscribe_badge_uses_local_time_and_drops_truncate_chain():
+def test_public_subscribe_badge_uses_local_time_and_drops_truncate_chain() -> None:
     source = _source(PUBLIC_SUBSCRIBE_TEMPLATE)
 
     assert "{{ item.latest_episode.pub_date|local_time('date') }}" in source
     assert "|string|truncate(10, True, '')" not in source
 
 
-def test_local_time_never_lands_in_an_html_attribute_at_these_three_sites():
+def test_local_time_never_lands_in_an_html_attribute_at_these_three_sites() -> None:
     """Belt-and-suspenders companion to the repo-wide attribute guard: confirm
     none of the three edits accidentally put local_time inside quotes.
     """
@@ -64,7 +65,7 @@ def test_local_time_never_lands_in_an_html_attribute_at_these_three_sites():
         assert not re.search(r'="[^"]*\|\s*local_time', source), path
 
 
-def test_router_latest_episode_date_uses_utc_iso_not_raw_isoformat():
+def test_router_latest_episode_date_uses_utc_iso_not_raw_isoformat() -> None:
     import ast
 
     source = ast.unparse(ast.parse(_source(ROUTER)))
@@ -81,13 +82,15 @@ def test_router_latest_episode_date_uses_utc_iso_not_raw_isoformat():
 
 
 @pytest.fixture()
-def env():
+def env() -> jinja2.Environment:
     from app.web.router import templates
 
     return templates.env
 
 
-def test_dashboard_recent_line_renders_time_element_for_a_real_date(env):
+def test_dashboard_recent_line_renders_time_element_for_a_real_date(
+    env: jinja2.Environment,
+) -> None:
     line = _find_line(_source(INDEX_TEMPLATE), "ep.published_date|local_time")
     template = env.from_string(line)
 
@@ -101,7 +104,7 @@ def test_dashboard_recent_line_renders_time_element_for_a_real_date(env):
     assert "15 Jan 2026" in html
 
 
-def test_dashboard_recent_line_renders_nothing_for_a_falsy_date(env):
+def test_dashboard_recent_line_renders_nothing_for_a_falsy_date(env: jinja2.Environment) -> None:
     """The {% if %} guard means a falsy published_date renders empty, not
     'Never' -- local_time's falsy branch is never reached at this site.
     """
@@ -113,7 +116,7 @@ def test_dashboard_recent_line_renders_nothing_for_a_falsy_date(env):
     assert html == ""
 
 
-def test_dashboard_recent_line_falls_back_for_an_unparseable_date(env):
+def test_dashboard_recent_line_falls_back_for_an_unparseable_date(env: jinja2.Environment) -> None:
     line = _find_line(_source(INDEX_TEMPLATE), "ep.published_date|local_time")
     template = env.from_string(line)
 
@@ -123,13 +126,17 @@ def test_dashboard_recent_line_falls_back_for_an_unparseable_date(env):
     assert "<time" not in html
 
 
-def test_transcript_line_renders_time_element_for_a_real_date(env):
+def _placeholder_duration(seconds: int) -> str:
+    return "-"
+
+
+def test_transcript_line_renders_time_element_for_a_real_date(env: jinja2.Environment) -> None:
     line = _find_line(_source(TRANSCRIPT_TEMPLATE), "episode.pub_date|local_time")
     template = env.from_string(line)
 
     html = template.render(
         episode={"pub_date": "2026-01-15 09:30:00", "duration": 0},
-        format_duration=lambda seconds: "-",
+        format_duration=_placeholder_duration,
     ).strip()
 
     assert (
@@ -140,13 +147,13 @@ def test_transcript_line_renders_time_element_for_a_real_date(env):
     assert "• -" in html
 
 
-def test_transcript_line_shows_never_for_a_falsy_pub_date(env):
+def test_transcript_line_shows_never_for_a_falsy_pub_date(env: jinja2.Environment) -> None:
     line = _find_line(_source(TRANSCRIPT_TEMPLATE), "episode.pub_date|local_time")
     template = env.from_string(line)
 
     html = template.render(
         episode={"pub_date": None, "duration": 0},
-        format_duration=lambda seconds: "-",
+        format_duration=_placeholder_duration,
     ).strip()
 
     assert "Never" in html
@@ -156,20 +163,22 @@ def test_transcript_line_shows_never_for_a_falsy_pub_date(env):
     assert "None" not in html
 
 
-def test_transcript_line_falls_back_for_an_unparseable_pub_date(env):
+def test_transcript_line_falls_back_for_an_unparseable_pub_date(env: jinja2.Environment) -> None:
     line = _find_line(_source(TRANSCRIPT_TEMPLATE), "episode.pub_date|local_time")
     template = env.from_string(line)
 
     html = template.render(
         episode={"pub_date": "not-a-date", "duration": 0},
-        format_duration=lambda seconds: "-",
+        format_duration=_placeholder_duration,
     ).strip()
 
     assert "not-a-date" in html
     assert "<time" not in html
 
 
-def test_public_subscribe_badge_renders_time_element_for_a_real_date(env):
+def test_public_subscribe_badge_renders_time_element_for_a_real_date(
+    env: jinja2.Environment,
+) -> None:
     line = _find_line(_source(PUBLIC_SUBSCRIBE_TEMPLATE), "item.latest_episode.pub_date|local_time")
     template = env.from_string(line)
 
@@ -182,7 +191,7 @@ def test_public_subscribe_badge_renders_time_element_for_a_real_date(env):
     )
 
 
-def test_public_subscribe_badge_shows_never_for_a_falsy_pub_date(env):
+def test_public_subscribe_badge_shows_never_for_a_falsy_pub_date(env: jinja2.Environment) -> None:
     line = _find_line(_source(PUBLIC_SUBSCRIBE_TEMPLATE), "item.latest_episode.pub_date|local_time")
     template = env.from_string(line)
 
@@ -192,7 +201,9 @@ def test_public_subscribe_badge_shows_never_for_a_falsy_pub_date(env):
     assert "<time" not in html
 
 
-def test_public_subscribe_badge_falls_back_for_an_unparseable_pub_date(env):
+def test_public_subscribe_badge_falls_back_for_an_unparseable_pub_date(
+    env: jinja2.Environment,
+) -> None:
     line = _find_line(_source(PUBLIC_SUBSCRIBE_TEMPLATE), "item.latest_episode.pub_date|local_time")
     template = env.from_string(line)
 
@@ -206,7 +217,7 @@ def test_public_subscribe_badge_falls_back_for_an_unparseable_pub_date(env):
 
 
 @pytest.mark.asyncio
-async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_dir: Path):
+async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_dir: Path) -> None:
     """End-to-end through the real app: GET '/' with a seeded episode and
     confirm both data-recent attributes (table row + grid card) carry the
     Z-suffixed instant, not a bare local-naive string.
@@ -261,7 +272,7 @@ async def test_dashboard_data_recent_attribute_is_z_suffixed_utc(isolated_data_d
 @pytest.mark.asyncio
 async def test_dashboard_data_recent_attribute_empty_for_zero_episode_subscription(
     isolated_data_dir: Path,
-):
+) -> None:
     """End-to-end through the real app: GET '/' for a subscription with no
     episode rows at all must render data-recent="", never data-recent="None".
     """

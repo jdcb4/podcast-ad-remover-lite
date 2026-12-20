@@ -1,17 +1,23 @@
+import asyncio
+import shutil
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+from typing import BinaryIO
+from unittest.mock import Mock
 
 import pytest
-from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
-from app.api.audio_routes import _resolve_audio_file_path
 from app.core import media_storage as media
 from app.core.config import settings
 from app.infra.database import get_db_connection, init_db
-from app.infra.repository import JobRepository
+from app.infra.repository import EpisodeRepository, JobRepository
+from tests.processor_probe import ProcessorProbe, install_ad_fixture
 
 
 @pytest.fixture
-def storage(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def storage(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     init_db()
     destination = tmp_path / "media"
     destination.mkdir()
@@ -28,7 +34,7 @@ def storage(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: 
     return destination
 
 
-def audio(attempt="old", content=b"published audio"):
+def audio(attempt: str = "old", content: bytes = b"published audio") -> Path:
     path = (
         Path(settings.PODCASTS_DIR)
         / "show"
@@ -43,7 +49,7 @@ def audio(attempt="old", content=b"published audio"):
     return path
 
 
-def run():
+def run() -> None:
     for _ in range(20):
         media.step()
         if media.state()["status"] not in {"waiting", "copying", "cleaning"}:
@@ -51,7 +57,9 @@ def run():
     raise AssertionError("Migration did not finish")
 
 
-def test_copy_old_revisions_stable_urls_then_explicit_cleanup(storage):
+def test_copy_old_revisions_stable_urls_then_explicit_cleanup(
+    storage: Path, audio_client: TestClient
+) -> None:
     old, current = audio("old"), audio("new", b"new audio")
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET local_filename=? WHERE id=90", (str(current),))
@@ -61,32 +69,45 @@ def test_copy_old_revisions_stable_urls_then_explicit_cleanup(storage):
     media.start()
     run()
     assert media.state()["status"] == "complete"
-    assert Path(media.state()["backup_path"]).is_file()
+    backup = media.state()["backup_path"]
+    assert isinstance(backup, str)
+    assert Path(backup).is_file()
     for path in (old, current):
         key = media.key_for(path)
-        assert _resolve_audio_file_path(key) == storage / "audio" / key
+        assert media.resolve(key) == storage / "audio" / key
         assert path.exists()
+        response = audio_client.get("/audio/" + key)
+        assert response.status_code == 200
+        assert response.content == path.read_bytes()
     with get_db_connection() as conn:
         assert conn.execute("SELECT local_filename FROM episodes WHERE id=90").fetchone()[0] == str(
             current
         )
     media.start("cleanup")
     run()
-    assert not old.exists() and not current.exists()
+    assert not old.exists()
+    assert not current.exists()
+    for path, payload in [(old, b"published audio"), (current, b"new audio")]:
+        response = audio_client.get("/audio/" + media.key_for(path))
+        assert response.status_code == 200
+        assert response.content == payload
     assert (current.parent / "transcript.json").exists()
     assert media.status()["retained"] == 0
 
 
-def test_missing_mount_never_falls_back_to_original(storage):
+def test_missing_mount_never_falls_back_to_original(
+    storage: Path, audio_client: TestClient
+) -> None:
     path = audio()
     media.enable()
     media.start()
     run()
+    with get_db_connection() as conn:
+        conn.execute("UPDATE episodes SET local_filename=? WHERE id=90", (str(path),))
+        conn.commit()
     (storage / ".par-media-volume").unlink()
     assert path.exists()
-    with pytest.raises(HTTPException) as exc:
-        _resolve_audio_file_path(media.key_for(path))
-    assert exc.value.status_code == 503
+    assert audio_client.get("/audio/" + media.key_for(path)).status_code == 503
     with get_db_connection() as conn:
         assert media.processing_blocked(conn)
     with pytest.raises(media.StorageUnavailable):
@@ -94,7 +115,7 @@ def test_missing_mount_never_falls_back_to_original(storage):
     assert path.exists()
 
 
-def test_conflicting_destination_never_overwritten_resume_after_repair(storage):
+def test_conflicting_destination_never_overwritten_resume_after_repair(storage: Path) -> None:
     path = audio()
     media.enable()
     target = storage / "audio" / media.key_for(path)
@@ -103,7 +124,8 @@ def test_conflicting_destination_never_overwritten_resume_after_repair(storage):
     media.start()
     run()
     assert media.state()["status"] == "error"
-    assert target.read_bytes() == b"other" and path.exists()
+    assert target.read_bytes() == b"other"
+    assert path.exists()
     target.unlink()
     media.control("resume")
     run()
@@ -111,7 +133,7 @@ def test_conflicting_destination_never_overwritten_resume_after_repair(storage):
     assert media.status()["completed"] == 1
 
 
-def test_cleanup_rechecks_destination_and_source(storage):
+def test_cleanup_rechecks_destination_and_source(storage: Path) -> None:
     path = audio()
     media.enable()
     media.start()
@@ -120,15 +142,17 @@ def test_cleanup_rechecks_destination_and_source(storage):
     target.write_bytes(b"corruption")
     media.start("cleanup")
     run()
-    assert media.state()["status"] == "error" and path.exists()
+    assert media.state()["status"] == "error"
+    assert path.exists()
     target.write_bytes(path.read_bytes())
     path.write_bytes(b"changed original")
     media.control("resume")
     run()
-    assert media.state()["status"] == "error" and path.exists()
+    assert media.state()["status"] == "error"
+    assert path.exists()
 
 
-def test_pause_cancel_and_restart_resume_manifest(storage):
+def test_pause_cancel_and_restart_resume_manifest(storage: Path) -> None:
     audio("one")
     audio("two")
     media.enable()
@@ -151,7 +175,7 @@ def test_pause_cancel_and_restart_resume_manifest(storage):
     assert media.status()["retained"] == 2
 
 
-def test_claims_pause_and_running_job_drains(storage):
+def test_claims_pause_and_running_job_drains(storage: Path) -> None:
     audio()
     media.enable()
     with get_db_connection() as conn:
@@ -172,10 +196,10 @@ def test_claims_pause_and_running_job_drains(storage):
     assert media.state()["status"] == "complete"
 
 
-def test_low_space_changes_no_mapping(storage, monkeypatch: pytest.MonkeyPatch):
+def test_low_space_changes_no_mapping(storage: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     audio()
     media.enable()
-    monkeypatch.setattr(media.shutil, "disk_usage", lambda _: type("Usage", (), {"free": 0})())
+    monkeypatch.setattr(media.shutil, "disk_usage", Mock(return_value=SimpleNamespace(free=0)))
     assert not media.preview()["enough"]
     media.start()
     run()
@@ -184,7 +208,7 @@ def test_low_space_changes_no_mapping(storage, monkeypatch: pytest.MonkeyPatch):
         assert conn.execute("SELECT COUNT(*) FROM media_files").fetchone()[0] == 0
 
 
-def test_new_publication_has_relative_mapping_and_explicit_enable(storage):
+def test_new_publication_has_relative_mapping_and_explicit_enable(storage: Path) -> None:
     path = audio()
     with pytest.raises(media.StorageUnavailable):
         media.stage_publication(path)
@@ -196,7 +220,7 @@ def test_new_publication_has_relative_mapping_and_explicit_enable(storage):
     assert media.resolve(media.key_for(path)).read_bytes() == b"published audio"
 
 
-def test_symlink_escape_rejected(storage, tmp_path: Path):
+def test_symlink_escape_rejected(storage: Path, tmp_path: Path) -> None:
     media.enable()
     path = audio()
     outside = tmp_path / "outside"
@@ -206,12 +230,12 @@ def test_symlink_escape_rejected(storage, tmp_path: Path):
         (storage / "audio" / "show").symlink_to(outside, target_is_directory=True)
     except OSError:
         pytest.skip("Symlinks unavailable")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="aliases"):
         media.stage_publication(path)
     assert not list(outside.iterdir())
 
 
-def test_retention_deletes_media_but_not_other_episode(storage):
+def test_retention_deletes_media_but_not_other_episode(storage: Path) -> None:
     path = audio()
     media.enable()
     media.start()
@@ -225,7 +249,7 @@ def test_retention_deletes_media_but_not_other_episode(storage):
     assert not (storage / "audio" / media.key_for(path)).exists()
 
 
-def test_admin_storage_auth_and_confirmation(storage):
+def test_admin_storage_auth_and_confirmation(storage: Path) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from starlette.middleware.sessions import SessionMiddleware
@@ -250,21 +274,15 @@ def test_admin_storage_auth_and_confirmation(storage):
     ).status_code in {302, 303, 401, 403}
 
 
-import asyncio
-import shutil
-import subprocess
-from types import SimpleNamespace
-
-from app.core.processor import Processor
-from app.infra.repository import EpisodeRepository, SubscriptionRepository
-from tests.test_processing_recovery import fixture_analysis
-
-
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 @pytest.mark.parametrize("failure", [None, "stage", "commit"])
 def test_pipeline_publishes_to_media_and_keeps_metadata_local(
-    local_audio_backend, storage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure
-):
+    local_audio_backend: None,
+    storage: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str | None,
+) -> None:
     media.enable()
     source = tmp_path / "fixture.mp3"
     subprocess.run(
@@ -282,16 +300,17 @@ def test_pipeline_publishes_to_media_and_keeps_metadata_local(
         timeout=30,
     )
 
-    async def download(url, directory, **kwargs):
+    async def download(url: str, directory: str, **kwargs: object) -> str:
         target = Path(directory) / "original.mp3"
         shutil.copyfile(source, target)
         return str(target)
 
-    async def notify(*args, **kwargs):
+    async def notify(*args: object, **kwargs: object) -> None:
         pass
 
     monkeypatch.setattr(
-        "app.core.episode_pipeline.get_source_adapter", lambda _: SimpleNamespace(download=download)
+        "app.core.episode_pipeline.get_source_adapter",
+        Mock(return_value=SimpleNamespace(download=download)),
     )
     monkeypatch.setattr("app.core.episode_pipeline.send_notification_async", notify)
     with get_db_connection() as conn:
@@ -301,42 +320,31 @@ def test_pipeline_publishes_to_media_and_keeps_metadata_local(
     jobs = JobRepository()
     jobs.enqueue(90)
     claim = jobs.claim_due(1)[0]
-    processor = Processor()
+    processor = ProcessorProbe()
     processor.ep_repo = EpisodeRepository(attempt=(claim["job_id"], claim["claim_token"]))
-    processor.transcriber = SimpleNamespace(
-        transcribe=lambda *a, **k: {
-            "segments": [
-                {"start": 0, "end": 1, "text": "hello"},
-                {"start": 1, "end": 3, "text": "Ad"},
-                {"start": 3, "end": 4, "text": "Closing"},
-            ]
-        }
-    )
-    monkeypatch.setattr(
-        processor.ad_detector, "classify_timeline", lambda units, *a: fixture_analysis(units, 2)
-    )
+    install_ad_fixture(processor, monkeypatch)
     if failure == "stage":
 
-        def fail_stage(*args):
+        def fail_stage(*args: object) -> None:
             raise OSError("simulated media outage")
 
         monkeypatch.setattr(media, "stage_publication", fail_stage)
     elif failure == "commit":
         original_update = processor.ep_repo.update_status
 
-        def fail_commit(id, status, **kwargs):
+        def fail_commit(
+            episode_id: int,
+            status: str,
+            error: str | None = None,
+            filename: str | None = None,
+            file_size: int | None = None,
+        ) -> None:
             if status == "completed":
                 raise OSError("simulated commit failure")
-            return original_update(id, status, **kwargs)
+            original_update(episode_id, status, error, filename, file_size)
 
         monkeypatch.setattr(processor.ep_repo, "update_status", fail_commit)
-    asyncio.run(
-        processor._process_episode_inner(
-            EpisodeRepository().get_by_id(90), SubscriptionRepository().get_by_id(90), claim
-        )
-    )
-    ep = EpisodeRepository().get_by_id(90)
-    assert ep is not None
+    ep = asyncio.run(processor.run_claim(claim))
     if failure:
         assert ep.status != "completed"
         assert not list(Path(settings.PODCASTS_DIR).rglob("published.json"))
@@ -346,26 +354,29 @@ def test_pipeline_publishes_to_media_and_keeps_metadata_local(
     assert ep.local_filename is not None
     assert not Path(ep.local_filename).exists()
     output = media.resolve(media.key_for(ep.local_filename))
-    assert output.is_file() and output.is_relative_to(storage)
-    assert (
-        Path(ep.transcript_path).is_relative_to(Path(settings.DATA_DIR))
-        and Path(ep.transcript_path).is_file()
-    )
+    assert output.is_file()
+    assert output.is_relative_to(storage)
+    assert ep.transcript_path is not None
+    assert Path(ep.transcript_path).is_relative_to(Path(settings.DATA_DIR))
+    assert Path(ep.transcript_path).is_file()
     assert not (Path(ep.local_filename).parent / "original.mp3").exists()
     feed = (Path(settings.FEEDS_DIR) / "show.xml").read_text()
-    assert "/audio/show/episode-90/attempt-" in feed and "/media/" not in feed
+    assert "/audio/show/episode-90/attempt-" in feed
+    assert "/media/" not in feed
     asyncio.run(processor.delete_episode(90))
     assert not output.exists()
 
 
-def test_interrupted_copy_does_not_switch_playback(storage, monkeypatch: pytest.MonkeyPatch):
+def test_interrupted_copy_does_not_switch_playback(
+    storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = audio()
     media.enable()
     media.start()
     media.step()
     real_copy = media.shutil.copyfileobj
 
-    def fail_copy(source, destination, *args):
+    def fail_copy(source: BinaryIO, destination: BinaryIO, *args: object) -> None:
         destination.write(b"partial")
         raise OSError("simulated disconnected NAS")
 
@@ -380,47 +391,47 @@ def test_interrupted_copy_does_not_switch_playback(storage, monkeypatch: pytest.
     assert media.resolve(media.key_for(path)).read_bytes() == path.read_bytes()
 
 
-def test_cancelled_attempt_removes_unpublished_media_copy(storage):
+def test_cancelled_attempt_removes_unpublished_media_copy(storage: Path) -> None:
     path = audio()
     media.enable()
     media.stage_publication(path)
     target = media.resolve(media.key_for(path))
     assert target.exists()
-    processor = Processor()
-    processor._attempt_dir = path.parent
-    processor._cleanup_artifacts(EpisodeRepository().get_by_id(90))
-    assert not target.exists() and not path.parent.exists()
+    processor = ProcessorProbe()
+    processor.discard_attempt(90, path.parent)
+    assert not target.exists()
+    assert not path.parent.exists()
 
 
-def test_cancel_cleanup_never_removes_committed_publication(storage):
+def test_cancel_cleanup_never_removes_committed_publication(storage: Path) -> None:
     path = audio()
     media.enable()
     media.stage_publication(path)
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET local_filename=? WHERE id=90", (str(path),))
         conn.commit()
-    processor = Processor()
-    processor._attempt_dir = path.parent
-    processor._cleanup_artifacts(EpisodeRepository().get_by_id(90))
-    assert media.resolve(media.key_for(path)).exists() and path.exists()
+    processor = ProcessorProbe()
+    processor.discard_attempt(90, path.parent)
+    assert media.resolve(media.key_for(path)).exists()
+    assert path.exists()
 
 
 def test_cancel_during_copy_keeps_processing_and_deletion_paused_until_file_finishes(
-    storage, monkeypatch: pytest.MonkeyPatch
-):
+    storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     audio()
     media.enable()
     media.start()
     media.step()
     original = media.shutil.copyfileobj
 
-    def cancel_during_copy(src, dst, *args):
+    def cancel_during_copy(src: BinaryIO, dst: BinaryIO, length: int = 0) -> None:
         media.control("cancel")
         with get_db_connection() as conn:
             assert media.processing_blocked(conn)
             with pytest.raises(media.StorageUnavailable):
                 media.delete_media("show", conn)
-        return original(src, dst, *args)
+        original(src, dst, length)
 
     monkeypatch.setattr(media.shutil, "copyfileobj", cancel_during_copy)
     media.step()
@@ -430,22 +441,23 @@ def test_cancel_during_copy_keeps_processing_and_deletion_paused_until_file_fini
     assert media.status()["completed"] == 1
 
 
-def test_episode_deletion_defers_cleanly_during_migration(storage):
+def test_episode_deletion_defers_cleanly_during_migration(storage: Path) -> None:
     path = audio()
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET local_filename=? WHERE id=90", (str(path),))
         conn.commit()
     media.enable()
     media.start()
-    processor = Processor()
+    processor = ProcessorProbe()
     assert asyncio.run(processor.delete_episode(90))
     assert path.exists()
     with get_db_connection() as conn:
         row = conn.execute("SELECT status,processing_step FROM episodes WHERE id=90").fetchone()
-        assert row["status"] == "ignored" and row["processing_step"] != "deleted"
+        assert row["status"] == "ignored"
+        assert row["processing_step"] != "deleted"
     media.control("cancel")
     media.step()
-    processor._finalize_episode_deletion(90)
+    processor.finalize_episode_deletion(90)
     assert not path.exists()
     with get_db_connection() as conn:
         assert (
@@ -465,8 +477,8 @@ def test_episode_deletion_defers_cleanly_during_migration(storage):
         "show\\outside.mp3",
     ],
 )
-def test_storage_paths_reject_traversal_and_windows_drives(tmp_path: Path, key):
-    with pytest.raises(ValueError):
+def test_storage_paths_reject_traversal_and_windows_drives(tmp_path: Path, key: str) -> None:
+    with pytest.raises(ValueError, match="Invalid audio storage path"):
         media.safe_path(tmp_path, key)
 
 
@@ -476,7 +488,9 @@ def test_storage_paths_reject_traversal_and_windows_drives(tmp_path: Path, key):
 @pytest.mark.parametrize(
     "guid", ["tag:soundcloud,2010:tracks_1485675907", "urn:bbc:podcast:p0p373lb"]
 )
-def test_legacy_guid_migration_resume_playback_and_cleanup(storage, guid):
+def test_legacy_guid_migration_resume_playback_and_cleanup(
+    storage: Path, guid: str, audio_client: TestClient
+) -> None:
     path = Path(settings.PODCASTS_DIR) / "show" / guid / "processed.mp3"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"legacy published audio")
@@ -496,10 +510,13 @@ def test_legacy_guid_migration_resume_playback_and_cleanup(storage, guid):
     run()
     assert media.state()["status"] == "complete"
     key = media.key_for(path)
-    assert _resolve_audio_file_path(key).read_bytes() == path.read_bytes()
+    assert media.resolve(key).read_bytes() == path.read_bytes()
+    url = "/audio/" + key
+    assert audio_client.get(url).content == path.read_bytes()
     assert path.exists()
     media.start("cleanup")
     run()
     assert media.state()["status"] == "complete"
     assert not path.exists()
-    assert _resolve_audio_file_path(key).read_bytes() == b"legacy published audio"
+    assert media.resolve(key).read_bytes() == b"legacy published audio"
+    assert audio_client.get(url).content == b"legacy published audio"

@@ -9,11 +9,11 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def capture(command):
+def capture(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
 
 
-def descriptor(docker, reference, *, missing_ok=False):
+def descriptor(docker: str, reference: str, *, missing_ok: bool = False) -> str | None:
     result = capture(
         [docker, "buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest}}"]
     )
@@ -32,7 +32,7 @@ def descriptor(docker, reference, *, missing_ok=False):
     return value
 
 
-def validate_ci(gh, revision):
+def validate_ci(gh: str, revision: str) -> None:
     repo = capture([gh, "repo", "view", "--json", "nameWithOwner"])
     if repo.returncode:
         raise SystemExit("Cannot resolve the GitHub repository for release verification.")
@@ -62,7 +62,17 @@ def validate_ci(gh, revision):
         raise SystemExit("The exact release commit needs successful GitHub verify checks.") from exc
 
 
-def promote(source, repository, version, revision, *, docker, git, gh, push=False):
+def promote(
+    source: str,
+    repository: str,
+    version: str,
+    revision: str,
+    *,
+    docker: str,
+    git: str,
+    gh: str,
+    push: bool = False,
+) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*", repository) or not re.fullmatch(
         r"[0-9a-f]{40}", revision
     ):

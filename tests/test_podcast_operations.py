@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -6,33 +7,36 @@ from app.core import podcast_operations as ops
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import EpisodeRepository, JobRepository
 
+Show = tuple[int, list[ops.HistoryEntry]]
+
 
 @pytest.fixture
-def show(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+def show(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Show:
     init_db()
     with get_db_connection() as conn:
         sid = conn.execute(
             "INSERT INTO subscriptions(feed_url,title,slug,is_active) VALUES('https://example.org/feed','Show','show',1)"
         ).lastrowid
         conn.commit()
-    entries = [
-        dict(
-            guid=str(i),
-            title=f"Episode {i}",
-            pub_date=f"2020-01-0{i}",
-            original_url=f"https://example.org/{i}.mp3",
-            duration=60,
-            description="",
-            file_size=0,
-        )
+    assert sid is not None
+    entries: list[ops.HistoryEntry] = [
+        {
+            "guid": str(i),
+            "title": f"Episode {i}",
+            "pub_date": f"2020-01-0{i}",
+            "original_url": f"https://example.org/{i}.mp3",
+            "duration": 60,
+            "description": "",
+            "file_size": 0,
+        }
         for i in (3, 1, 2)
     ]
-    monkeypatch.setattr(ops, "discover_history", lambda url: entries)
+    monkeypatch.setattr(ops, "discover_history", Mock(return_value=entries))
     return sid, entries
 
 
-def test_archive_order_pause_cancel_keep_retention(show):
-    sid, entries = show
+def test_archive_order_pause_cancel_keep_retention(show: Show) -> None:
+    sid, _ = show
     p = ops.preview(sid, "archive")
     batch = ops.confirm(sid, p["preview_id"])["batch_id"]
     assert batch is not None
@@ -52,7 +56,7 @@ def test_archive_order_pause_cancel_keep_retention(show):
         assert conn.execute("SELECT keep_whole_show FROM subscriptions").fetchone()[0] == 1
 
 
-def test_no_eligible_confirmation_with_real_error_handler(show):
+def test_no_eligible_confirmation_with_real_error_handler(show: Show) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -90,8 +94,8 @@ def test_no_eligible_confirmation_with_real_error_handler(show):
 
 @pytest.mark.parametrize("same_url", [True, False])
 def test_feed_preview_rejections_with_real_error_handler(
-    show, monkeypatch: pytest.MonkeyPatch, same_url
-):
+    show: Show, monkeypatch: pytest.MonkeyPatch, same_url: bool
+) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -100,7 +104,7 @@ def test_feed_preview_rejections_with_real_error_handler(
 
     sid, _ = show
 
-    def denied(url):
+    def denied(url: str) -> None:
         raise RuntimeError("Upstream HTTP 403")
 
     monkeypatch.setattr(ops, "discover_history", denied)
@@ -129,7 +133,7 @@ def test_feed_preview_rejections_with_real_error_handler(
             assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
 
 
-def test_operation_javascript_error_responses():
+def test_operation_javascript_error_responses() -> None:
     import shutil
     import subprocess
 
@@ -159,11 +163,13 @@ async function check(response, expected){
  await check({ok:true,status:200,redirected:true,json:async()=>{throw Error('must not parse');}},'Session expired. Reload the page and sign in again.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
-    result = subprocess.run([shutil.which("node"), "-e", script], text=True, capture_output=True)
+    node = shutil.which("node")
+    assert node is not None
+    result = subprocess.run([node, "-e", script], text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
-def test_feed_review_alias_and_preserved_identity(show):
+def test_feed_review_alias_and_preserved_identity(show: Show) -> None:
     sid, entries = show
     with get_db_connection() as conn:
         eid = conn.execute(
@@ -171,6 +177,7 @@ def test_feed_review_alias_and_preserved_identity(show):
             (sid,),
         ).lastrowid
         conn.commit()
+    assert eid is not None
     p = ops.preview(sid, "feed", "https://new.org/feed")
     with pytest.raises(ValueError, match="Review every"):
         ops.confirm(sid, p["preview_id"])
@@ -185,8 +192,8 @@ def test_feed_review_alias_and_preserved_identity(show):
     )
 
 
-def test_stale_preview_and_duplicate_destinations(show):
-    sid, entries = show
+def test_stale_preview_and_duplicate_destinations(show: Show) -> None:
+    sid, _ = show
     p = ops.preview(sid, "archive")
     with get_db_connection() as conn:
         conn.execute("UPDATE subscriptions SET title='Changed' WHERE id=?", (sid,))
@@ -202,14 +209,15 @@ def test_stale_preview_and_duplicate_destinations(show):
         ops.preview(sid, "feed", "https://new.org/feed")
 
 
-def test_no_double_mapping_and_atomic_rollback(show):
-    sid, entries = show
+def test_no_double_mapping_and_atomic_rollback(show: Show) -> None:
+    sid, _ = show
     with get_db_connection() as conn:
         eid = conn.execute(
             "INSERT INTO episodes(subscription_id,guid,title,original_url,status) VALUES(?,'old','Old','https://old.org/audio','completed')",
             (sid,),
         ).lastrowid
         conn.commit()
+    assert eid is not None
     p = ops.preview(sid, "feed", "https://new.org/feed")
     with pytest.raises(ValueError, match="Two incoming"):
         ops.confirm(sid, p["preview_id"], {"1": eid, "2": eid, "3": None})
@@ -221,7 +229,7 @@ def test_no_double_mapping_and_atomic_rollback(show):
         )
 
 
-def test_archive_preserves_window_exclusions_and_normal_priority(show):
+def test_archive_preserves_window_exclusions_and_normal_priority(show: Show) -> None:
     sid, entries = show
     with get_db_connection() as conn:
         conn.execute(
@@ -240,7 +248,7 @@ def test_archive_preserves_window_exclusions_and_normal_priority(show):
         )
         conn.commit()
     p = ops.preview(sid, "archive")
-    assert p["counts"] == dict(completed=1, active=0, excluded=1, eligible=1)
+    assert p["counts"] == {"completed": 1, "active": 0, "excluded": 1, "eligible": 1}
     batch = ops.confirm(sid, p["preview_id"])["batch_id"]
     assert batch is not None
     with get_db_connection() as conn:
@@ -259,16 +267,16 @@ def test_archive_preserves_window_exclusions_and_normal_priority(show):
     assert JobRepository().claim_due(5) == []
 
 
-def test_retry_pause_restart_and_cancelled_failure(show):
-    from datetime import datetime, timedelta
+def test_retry_pause_restart_and_cancelled_failure(show: Show) -> None:
+    from datetime import timedelta
+
+    from app.core.time_utils import now_utc
 
     sid, _ = show
     batch = ops.confirm(sid, ops.preview(sid, "archive")["preview_id"])["batch_id"]
     assert batch is not None
     job = JobRepository().claim_due(1)[0]
-    EpisodeRepository().update_retry(
-        job["id"], 1, datetime.now() + timedelta(hours=1), "Unavailable"
-    )
+    EpisodeRepository().update_retry(job["id"], 1, now_utc() + timedelta(hours=1), "Unavailable")
     assert JobRepository().claim_due(1)[0]["guid"] == "2"
     ops.control(sid, batch, "pause")
     with get_db_connection() as conn:
@@ -281,7 +289,7 @@ def test_retry_pause_restart_and_cancelled_failure(show):
     ops.control(sid, batch, "resume")
     job = JobRepository().claim_due(1)[0]
     ops.control(sid, batch, "cancel")
-    EpisodeRepository().update_retry(job["id"], 2, datetime.now(), "Unavailable")
+    EpisodeRepository().update_retry(job["id"], 2, now_utc(), "Unavailable")
     JobRepository().repair_missing_active_jobs()
     assert JobRepository().claim_due(5) == []
     with get_db_connection() as conn:
@@ -293,7 +301,7 @@ def test_retry_pause_restart_and_cancelled_failure(show):
         )
 
 
-def test_automatic_deletion_rechecks_retention(show):
+def test_automatic_deletion_rechecks_retention(show: Show) -> None:
     sid, _ = show
     batch = ops.confirm(sid, ops.preview(sid, "archive")["preview_id"])["batch_id"]
     assert batch is not None
@@ -322,7 +330,7 @@ def test_old_refresh_cannot_queue_after_replacement(
         assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
 
 
-def test_destination_race_and_expired_preview_are_atomic(show):
+def test_destination_race_and_expired_preview_are_atomic(show: Show) -> None:
     sid, _ = show
     p = ops.preview(sid, "feed", "https://new.org/feed")
     with get_db_connection() as conn:
@@ -340,10 +348,9 @@ def test_destination_race_and_expired_preview_are_atomic(show):
         ops.confirm(sid, p["preview_id"])
 
 
-def test_api_permissions_and_batch_roundtrip(show):
+def test_api_permissions_and_batch_roundtrip(show: Show) -> None:
     from app.infra.repository import ApiTokenRepository
-    from tests.conftest import auth_header, enable_ai_api, make_client
-    from tests.test_ai_api import create_user
+    from tests.conftest import auth_header, create_user, enable_ai_api, make_client
 
     sid, _ = show
     enable_ai_api()
@@ -377,16 +384,15 @@ def test_api_permissions_and_batch_roundtrip(show):
     assert client.get(path + "/archive-batches", headers=headers).json()[0]["status"] == "paused"
 
 
-def test_history_pagination_and_loop(monkeypatch: pytest.MonkeyPatch):
+def test_history_pagination_and_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     def feed(guid: str, next_url: str = "") -> bytes:
         link = f'<atom:link rel="next" href="{next_url}"/>' if next_url else ""
         return f'<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Show</title>{link}<item><title>{guid}</title><guid>{guid}</guid><enclosure url="https://example.org/{guid}.mp3" type="audio/mpeg" length="1"/></item></channel></rss>'.encode()
 
-    monkeypatch.setattr(
-        ops.FeedManager,
-        "fetch_page",
-        lambda url: feed("1", "/two") if url.endswith("/one") else feed("2"),
-    )
+    def page(url: str) -> bytes:
+        return feed("1", "/two") if url.endswith("/one") else feed("2")
+
+    monkeypatch.setattr(ops.FeedManager, "fetch_page", page)
     assert [x["guid"] for x in ops.discover_history("https://example.org/one")] == ["1", "2"]
 
     def first_page(url: str) -> bytes:
@@ -397,7 +403,7 @@ def test_history_pagination_and_loop(monkeypatch: pytest.MonkeyPatch):
         ops.discover_history("https://example.org/one")
 
 
-def test_missing_dates_last_and_repair_cannot_escape_pause(show):
+def test_missing_dates_last_and_repair_cannot_escape_pause(show: Show) -> None:
     sid, entries = show
     entries[1]["pub_date"] = None
     batch = ops.confirm(sid, ops.preview(sid, "archive")["preview_id"])["batch_id"]
@@ -424,8 +430,8 @@ def test_missing_dates_last_and_repair_cannot_escape_pause(show):
         )
 
 
-def test_exact_guid_and_unique_enclosure_match_without_review(show):
-    sid, entries = show
+def test_exact_guid_and_unique_enclosure_match_without_review(show: Show) -> None:
+    sid, _ = show
     with get_db_connection() as conn:
         first = conn.execute(
             "INSERT INTO episodes(subscription_id,guid,title,original_url,status) VALUES(?,'1','One','https://old.org/one','completed')",

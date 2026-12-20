@@ -1,35 +1,39 @@
+import asyncio
 import json
 import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Never
+from unittest.mock import Mock
 
 import pytest
 
-from app.core.ai_services import AdDetector
+from app.core.ai_services import AdDetector, Message
 from app.core.config import settings
-from app.core.models import Episode, Subscription
 from app.core.processing_contracts import validated_transcript
-from app.core.processor import Processor
-from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection, init_db
-from app.infra.repository import EpisodeRepository, JobRepository, SubscriptionRepository
+from app.infra.repository import EpisodeRepository, JobRepository
+from tests.processor_probe import ProcessorProbe, TimelineProbe
 
 SUMMARY = "This episode includes a musical demonstration. It closes with substantive analysis."
 
 
 @pytest.mark.asyncio
 async def test_retry_classifies_cached_nested_transcript_without_changing_source(
-    local_audio_backend, isolated_data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+    local_audio_backend: None,
+    isolated_data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from app.core import timeline
 
     init_db()
-    worker = Processor()
-    worker._attempt_dir = tmp_path / "attempt"
-    worker._attempt_dir.mkdir()
-    monkeypatch.setattr("app.core.episode_pipeline.AudioProcessor.get_duration", lambda _: 20.0)
-    path = worker._attempt_dir / "transcript.json"
+    worker = TimelineProbe(tmp_path)
+    monkeypatch.setattr(
+        "app.core.episode_pipeline.AudioProcessor.get_duration", Mock(return_value=20.0)
+    )
+    path = worker.transcript_path
     path.write_text(
         json.dumps(
             {
@@ -42,9 +46,9 @@ async def test_retry_classifies_cached_nested_transcript_without_changing_source
         encoding="utf-8",
     )
     before = path.read_bytes()
-    calls = []
+    calls: list[dict[str, object]] = []
 
-    def generate(messages, schema, mode):
+    def generate(messages: list[Message], schema: dict[str, object], mode: str) -> str:
         data = json.loads(messages[1]["content"])
         calls.append(data)
         assert data["timeline"][1]["text"] == "Whole sentence.\nShort alternative."
@@ -61,53 +65,37 @@ async def test_retry_classifies_cached_nested_transcript_without_changing_source
     fake = SimpleNamespace(
         generate_structured=generate, last_model="fixture", last_output_mode="json_schema"
     )
-    monkeypatch.setattr(AdDetector, "_get_provider", lambda self: fake)
+    monkeypatch.setattr(AdDetector, "_get_provider", Mock(return_value=fake))
     args = (
-        Episode(
-            id=1,
-            subscription_id=1,
-            guid="fixture",
-            original_url="https://example.org/fixture",
-            title="Episode",
-            status="processing",
-        ),
-        Subscription(
-            id=1,
-            title="Show",
-            feed_url="https://example.org/feed",
-            is_active=True,
-            created_at=now_utc(),
-        ),
-        json.loads(path.read_text(encoding="utf-8")),
+        validated_transcript(json.loads(path.read_text(encoding="utf-8"))),
         "source",
         "fingerprint",
         timeline.make_snapshot({}, {}),
-        tmp_path,
     )
-    analysis = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
+    analysis = await worker.classify(*args)
     assert analysis["segments"][0]["end"] == 20
     assert "normalization_notes" in analysis
     assert "all text retained" in str(analysis["normalization_notes"][0]["reason"])
     assert path.read_bytes() == before
     assert len(calls) == 1
-    await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
+    await worker.classify(*args)
     assert len(calls) == 1  # the corrected classification cache is reusable
 
 
 @pytest.mark.asyncio
 async def test_cached_classification_can_repair_a_previously_failed_summary(
     isolated_data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     from app.core import timeline
 
     init_db()
-    worker = Processor()
-    worker._attempt_dir = tmp_path / "attempt"
-    worker._attempt_dir.mkdir()
-    monkeypatch.setattr("app.core.episode_pipeline.AudioProcessor.get_duration", lambda _: 5.0)
-    calls = []
+    worker = TimelineProbe(tmp_path)
+    monkeypatch.setattr(
+        "app.core.episode_pipeline.AudioProcessor.get_duration", Mock(return_value=5.0)
+    )
+    calls: list[dict[str, object]] = []
 
-    def generate(messages, schema, mode):
+    def generate(messages: list[Message], schema: dict[str, object], mode: str) -> str:
         calls.append(schema)
         if len(calls) == 1:
             return json.dumps(
@@ -123,37 +111,25 @@ async def test_cached_classification_can_repair_a_previously_failed_summary(
         return json.dumps({"summary": SUMMARY})
 
     monkeypatch.setattr(
-        AdDetector, "_get_provider", lambda self: SimpleNamespace(generate_structured=generate)
+        AdDetector,
+        "_get_provider",
+        Mock(return_value=SimpleNamespace(generate_structured=generate)),
     )
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     args = (
-        Episode(
-            id=1,
-            subscription_id=1,
-            guid="fixture",
-            original_url="https://example.org/fixture",
-            title="Episode",
-            status="processing",
-        ),
-        Subscription(
-            id=1,
-            title="Show",
-            feed_url="https://example.org/feed",
-            is_active=True,
-            created_at=now_utc(),
-        ),
         validated_transcript(
             {"segments": [{"start": 0, "end": 5, "text": "Substantive discussion"}]}
         ),
         "synthetic-source",
         "same-fingerprint",
         snapshot,
-        tmp_path,
     )
-    first = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
-    assert first["summary"] is None and first["summary_error"] == "Temporary summary failure"
-    second = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
-    assert second["summary"] == SUMMARY and second["summary_error"] is None
+    first = await worker.classify(*args)
+    assert first["summary"] is None
+    assert first["summary_error"] == "Temporary summary failure"
+    second = await worker.classify(*args)
+    assert second["summary"] == SUMMARY
+    assert second["summary_error"] is None
     assert calls == [timeline.SCHEMA, timeline.SUMMARY_SCHEMA, timeline.SUMMARY_SCHEMA]
     assert first["segments"] == second["segments"]
 
@@ -162,13 +138,13 @@ async def test_cached_classification_can_repair_a_previously_failed_summary(
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 @pytest.mark.parametrize("rewrite,spoken", [(False, False), (True, False), (False, True)])
 async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferences(
-    local_audio_backend,
+    local_audio_backend: None,
     isolated_data_dir: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    rewrite,
-    spoken,
-):
+    rewrite: bool,
+    spoken: bool,
+) -> None:
     init_db()
     with get_db_connection() as conn:
         conn.execute(
@@ -184,7 +160,8 @@ async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferenc
         conn.commit()
     # Retained spans meet the fixed ten-second policy; editorial audio stays intact.
     source = tmp_path / "fixture.mp3"
-    subprocess.run(
+    await asyncio.to_thread(
+        subprocess.run,
         [
             "ffmpeg",
             "-v",
@@ -199,21 +176,22 @@ async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferenc
         timeout=30,
     )
 
-    async def download(url, directory, **kwargs):
+    async def download(url: str, directory: str, **kwargs: object) -> str:
         destination = Path(directory) / "original.mp3"
         shutil.copyfile(source, destination)
         return str(destination)
 
-    async def notify(*args, **kwargs):
+    async def notify(*args: object, **kwargs: object) -> None:
         pass
 
     monkeypatch.setattr(
-        "app.core.episode_pipeline.get_source_adapter", lambda _: SimpleNamespace(download=download)
+        "app.core.episode_pipeline.get_source_adapter",
+        Mock(return_value=SimpleNamespace(download=download)),
     )
     monkeypatch.setattr("app.core.episode_pipeline.send_notification_async", notify)
-    calls = []
+    calls: list[list[Message]] = []
 
-    def generate(messages, schema, mode):
+    def generate(messages: list[Message], schema: dict[str, object], mode: str) -> str:
         calls.append(messages)
         data = json.loads(messages[1]["content"])
         # A synthetic reference classification; the prompt itself receives no cut flags.
@@ -244,17 +222,17 @@ async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferenc
     fake = SimpleNamespace(
         generate_structured=generate, last_model="fixture-model", last_output_mode="json_schema"
     )
-    monkeypatch.setattr(AdDetector, "_get_provider", lambda self: fake)
-    spoken_texts = []
+    monkeypatch.setattr(AdDetector, "_get_provider", Mock(return_value=fake))
+    spoken_texts: list[str] = []
 
-    async def speech(self, text, output_path):
+    async def speech(self: AdDetector, text: str, output_path: str) -> None:
         spoken_texts.append(text)
         shutil.copyfile(source, output_path)
 
     monkeypatch.setattr(AdDetector, "validate_tts", notify)
     monkeypatch.setattr(AdDetector, "generate_audio", speech)
 
-    def unexpected_legacy_call(*args, **kwargs):
+    def unexpected_legacy_call(*args: object, **kwargs: object) -> Never:
         raise AssertionError(
             "Complete Timeline must not invoke legacy classification or summary generation"
         )
@@ -264,34 +242,49 @@ async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferenc
     jobs, repo = JobRepository(), EpisodeRepository()
     jobs.enqueue(1)
     claim = jobs.claim_due(1)[0]
-    worker = Processor()
+    worker = ProcessorProbe()
     worker.ep_repo = EpisodeRepository(attempt=(claim["job_id"], claim["claim_token"]))
-    worker.transcriber = SimpleNamespace(
-        transcribe=lambda *a, **k: {
-            "segments": [
-                {"start": 0, "end": 10, "text": "Welcome to the show."},
-                {"start": 10, "end": 20, "text": "Listen to this sample to understand the rhythm."},
-                {"start": 30, "end": 40, "text": "Buy a pillow at example.com."},
-                {"start": 40, "end": 50, "text": "In conclusion, the rhythm explains the genre."},
-                {
-                    "start": 50,
-                    "end": 60,
-                    "text": "Like and subscribe. Next week we have another episode.",
-                },
-            ]
-        }
+    monkeypatch.setattr(
+        worker.transcriber,
+        "transcribe",
+        Mock(
+            return_value={
+                "segments": [
+                    {"start": 0, "end": 10, "text": "Welcome to the show."},
+                    {
+                        "start": 10,
+                        "end": 20,
+                        "text": "Listen to this sample to understand the rhythm.",
+                    },
+                    {"start": 30, "end": 40, "text": "Buy a pillow at example.com."},
+                    {
+                        "start": 40,
+                        "end": 50,
+                        "text": "In conclusion, the rhythm explains the genre.",
+                    },
+                    {
+                        "start": 50,
+                        "end": 60,
+                        "text": "Like and subscribe. Next week we have another episode.",
+                    },
+                ]
+            }
+        ),
     )
-    await worker._process_episode_inner(
-        repo.get_by_id(1), SubscriptionRepository().get_by_id(1), claim
-    )
-    completed = repo.get_by_id(1)
+    completed = await worker.run_claim(claim)
     assert completed.status == "completed", completed.error_message
     assert len(calls) == 1
     assert completed.ai_summary == (SUMMARY if rewrite else None)
     assert spoken_texts == ([SUMMARY] if spoken else [])
+    assert completed.output_duration is not None
+    assert completed.ad_report_path is not None
+    assert completed.report_path is not None
+    assert completed.local_filename is not None
     expected_duration = 90 if spoken else 30
     assert abs(completed.output_duration - expected_duration) < 0.25
-    report = json.loads(Path(completed.ad_report_path).read_text(encoding="utf-8"))
+    report = json.loads(
+        await asyncio.to_thread(Path(completed.ad_report_path).read_text, encoding="utf-8")
+    )
     assert [(r["start"], r["end"]) for r in report["segments"]] == [(0, 10), (30, 40), (50, 60)]
     assert report["analysis"]["summary"] == SUMMARY
     assert report["analysis"]["timeline"][-1]["end"] == report["analysis"]["duration"]
@@ -300,8 +293,9 @@ async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferenc
         for u in report["analysis"]["timeline"]
     )
     assert report["edit_policy"]["island_seconds"] == 0
-    html = Path(completed.report_path).read_text(encoding="utf-8")
-    assert "Editorial non-speech" in html and "Complete timeline classification" in html
+    html = await asyncio.to_thread(Path(completed.report_path).read_text, encoding="utf-8")
+    assert "Editorial non-speech" in html
+    assert "Complete timeline classification" in html
     rss = (Path(settings.FEEDS_DIR) / "show.xml").read_text(encoding="utf-8")
     assert (SUMMARY in rss) is rewrite
     assert ("Original description" in rss) is (not rewrite)
@@ -314,12 +308,12 @@ async def test_complete_pipeline_preserves_editorial_audio_and_summary_preferenc
     repo.update_status(1, "pending")
     next_claim = jobs.claim_due(1)[0]
     worker.ep_repo = EpisodeRepository(attempt=(next_claim["job_id"], next_claim["claim_token"]))
-    await worker._process_episode_inner(
-        repo.get_by_id(1), SubscriptionRepository().get_by_id(1), next_claim
-    )
-    replacement = repo.get_by_id(1)
+    replacement = await worker.run_claim(next_claim)
     assert replacement.status == "completed", replacement.error_message
     assert len(calls) == 1
-    assert Path(completed.local_filename).is_file()
-    new_report = json.loads(Path(replacement.ad_report_path).read_text(encoding="utf-8"))
+    assert await asyncio.to_thread(Path(completed.local_filename).is_file)
+    assert replacement.ad_report_path is not None
+    new_report = json.loads(
+        await asyncio.to_thread(Path(replacement.ad_report_path).read_text, encoding="utf-8")
+    )
     assert [(r["start"], r["end"]) for r in new_report["segments"]] == [(30, 40), (50, 60)]

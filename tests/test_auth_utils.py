@@ -37,7 +37,7 @@ def make_request(
     )
 
 
-def test_client_ip_ignores_forwarded_headers_by_default(monkeypatch: pytest.MonkeyPatch):
+def test_client_ip_ignores_forwarded_headers_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     request = make_request(
@@ -54,7 +54,7 @@ def test_client_ip_ignores_forwarded_headers_by_default(monkeypatch: pytest.Monk
 
 def test_client_ip_uses_forwarded_headers_when_proxy_headers_are_trusted(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
 
     request = make_request(
@@ -65,7 +65,7 @@ def test_client_ip_uses_forwarded_headers_when_proxy_headers_are_trusted(
     assert get_client_ip(request) == "198.51.100.1"
 
 
-def test_ip_allowlist_uses_effective_client_ip(monkeypatch: pytest.MonkeyPatch):
+def test_ip_allowlist_uses_effective_client_ip(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
     request = make_request(headers={"X-Forwarded-For": "198.51.100.1"}, host="203.0.113.10")
 
@@ -73,17 +73,17 @@ def test_ip_allowlist_uses_effective_client_ip(monkeypatch: pytest.MonkeyPatch):
     assert is_ip_allowed(get_client_ip(request), "203.0.113.10") is True
 
 
-def test_ip_allowlist_supports_cidr_ranges():
+def test_ip_allowlist_supports_cidr_ranges() -> None:
     assert is_ip_allowed("192.168.1.42", "10.0.0.5, 192.168.1.0/24") is True
     assert is_ip_allowed("192.168.2.42", "10.0.0.5, 192.168.1.0/24") is False
 
 
-def test_ip_allowlist_keeps_exact_match_fallback_for_unparseable_values():
+def test_ip_allowlist_keeps_exact_match_fallback_for_unparseable_values() -> None:
     assert is_ip_allowed("unknown", "127.0.0.1, unknown") is True
     assert is_ip_allowed("unknown", "127.0.0.1") is False
 
 
-def test_feed_password_verifier_accepts_bcrypt_and_legacy_plaintext():
+def test_feed_password_verifier_accepts_bcrypt_and_legacy_plaintext() -> None:
     hashed_password = hash_password("feed-secret")
 
     assert is_bcrypt_hash(hashed_password) is True
@@ -94,7 +94,9 @@ def test_feed_password_verifier_accepts_bcrypt_and_legacy_plaintext():
     assert verify_feed_password("anything", None) is False
 
 
-def test_same_origin_allows_safe_and_headerless_unsafe_requests(monkeypatch: pytest.MonkeyPatch):
+def test_same_origin_allows_safe_and_headerless_unsafe_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     assert (
@@ -108,7 +110,7 @@ def test_same_origin_allows_safe_and_headerless_unsafe_requests(monkeypatch: pyt
     )
 
 
-def test_same_origin_blocks_mismatched_origin(monkeypatch: pytest.MonkeyPatch):
+def test_same_origin_blocks_mismatched_origin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     request = make_request(
@@ -120,7 +122,7 @@ def test_same_origin_blocks_mismatched_origin(monkeypatch: pytest.MonkeyPatch):
     assert is_same_origin_request(request) is False
 
 
-def test_same_origin_allows_configured_public_url(monkeypatch: pytest.MonkeyPatch):
+def test_same_origin_allows_configured_public_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
 
     request = make_request(
@@ -131,7 +133,7 @@ def test_same_origin_allows_configured_public_url(monkeypatch: pytest.MonkeyPatc
     assert is_same_origin_request(request, "https://podcasts.example.com") is True
 
 
-def test_same_origin_uses_forwarded_host_only_when_trusted(monkeypatch: pytest.MonkeyPatch):
+def test_same_origin_uses_forwarded_host_only_when_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
     request = make_request(
         method="POST",
         headers={
@@ -151,7 +153,7 @@ def test_same_origin_uses_forwarded_host_only_when_trusted(monkeypatch: pytest.M
     assert is_same_origin_request(request) is True
 
 
-def test_dashboard_password_is_not_stored_in_session():
+def test_dashboard_password_is_not_stored_in_session() -> None:
     router_source = _route_source()
 
     assert 'session["user_pass"] =' not in router_source
@@ -268,7 +270,7 @@ def _check_dependencies(routers: list[APIRouter], handlers: list[str], expected:
             )
 
 
-def test_user_management_delete_uses_post_route():
+def test_user_management_delete_uses_post_route() -> None:
     router_source = _route_source()
     users_template = Path("app/web/templates/admin/users.html").read_text(encoding="utf-8")
 
@@ -320,7 +322,7 @@ def test_login_page_offers_public_subscribe_link_when_enabled(
     assert ("Browse and subscribe here" in page.text) is enabled
 
 
-def test_protected_feed_links_warn_that_tokens_are_bearer_secrets():
+def test_protected_feed_links_warn_that_tokens_are_bearer_secrets() -> None:
     feed_access_template = Path("app/web/templates/admin/feed_access.html").read_text(
         encoding="utf-8"
     )
@@ -335,7 +337,7 @@ def test_protected_feed_links_warn_that_tokens_are_bearer_secrets():
     assert '"settings": global_settings' in router_source
 
 
-def test_manual_download_uses_repository_enqueue_path():
+def test_manual_download_uses_repository_enqueue_path() -> None:
     router_source = _route_source()
 
     assert "ep_repo.queue_manual(episode_id)" in router_source

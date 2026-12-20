@@ -27,11 +27,11 @@ class _CDATA(str):
     """Mark element text that must be serialized as an XML CDATA section."""
 
 
-def _cdata(text: str) -> _CDATA:
+def cdata(text: str) -> _CDATA:
     return _CDATA(text or "")
 
 
-def _serialize_rss(rss: Element) -> str:
+def serialize_rss(rss: Element) -> str:
     replacements: list[tuple[Element, str, str]] = []
     try:
         for element in rss.iter():
@@ -89,7 +89,7 @@ class FeedSnapshot:
     xml: str
 
 
-def _get_feed_base_url(global_settings: dict[str, object]) -> str:
+def get_feed_base_url(global_settings: dict[str, object]) -> str:
     from app.core.utils import get_lan_ip
 
     external = global_settings.get("app_external_url")
@@ -172,14 +172,14 @@ def _append_item(
         artwork = _local_artwork(sub, base_url)
         if artwork:
             SubElement(item, "itunes:image", href=artwork)
-    SubElement(item, "description").text = _cdata(public_text(description))
+    SubElement(item, "description").text = cdata(public_text(description))
 
 
 def _save(name: str, rss: Element) -> FeedSnapshot:
     if not name or name in {".", ".."} or any(c in name for c in "/\\:\x00"):
         raise UnsafeFeed("Invalid feed name")
     path = str(Path(settings.FEEDS_DIR) / f"{name}.xml")
-    xml = _serialize_rss(rss)
+    xml = serialize_rss(rss)
     atomic_write(path, xml)
     return FeedSnapshot(path, xml)
 
@@ -215,7 +215,7 @@ class RSSGenerator:
         if not sub or not sub.slug or sub.deletion_status:
             return None
         values = get_global_settings()
-        base_url = _get_feed_base_url(values)
+        base_url = get_feed_base_url(values)
         episodes = [
             _episode(r) for r in self.ep_repo.get_completed_by_subscription(subscription_id)
         ]
@@ -249,7 +249,7 @@ class RSSGenerator:
             if not user_exists(user_id):
                 raise MissingFeed
         values = get_global_settings()
-        base_url = _get_feed_base_url(values)
+        base_url = get_feed_base_url(values)
         feed = resolve_unified_feed_settings(values, base_url)
         episodes = self.ep_repo.get_completed_with_subscription_info(user_id=user_id)
         subscriptions = {sub.id: sub for sub in self.sub_repo.get_all()}

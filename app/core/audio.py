@@ -269,7 +269,7 @@ class AudioProcessor:
 
     @staticmethod
     def prepare_for_transcription(
-        input_path: str, output_path: str, ffmpeg_threads: int = 0
+        input_path: str, output_path: str, ffmpeg_threads: int | None = 0
     ) -> None:
         """
         Extract a clean, normalized audio stream for transcription.
@@ -293,7 +293,7 @@ class AudioProcessor:
             "-ac",
             "1",
             "-vn",
-            *AudioProcessor._thread_args(ffmpeg_threads),
+            *AudioProcessor._thread_args(0 if ffmpeg_threads is None else ffmpeg_threads),
             output_path,
         ]
 

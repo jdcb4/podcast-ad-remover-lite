@@ -7,15 +7,15 @@ import wave
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.core.audio import AudioProcessor
 from app.core.model_defaults import MODEL_DEFAULTS
 from app.core.warning_tones import tone_path
 from app.infra.database import get_db_connection, init_db
-from tests.test_timeline_http import client
 
 
-def test_model_defaults_upgrade_preserves_custom_settings(isolated_data_dir: Path):
+def test_model_defaults_upgrade_preserves_custom_settings(isolated_data_dir: Path) -> None:
     init_db()
     columns = {
         "gemini": "ai_model_cascade",
@@ -50,7 +50,8 @@ def test_model_defaults_upgrade_preserves_custom_settings(isolated_data_dir: Pat
         assert conn.execute("SELECT openai_model FROM app_settings").fetchone()[0] == "gpt-4o"
 
 
-def test_single_tone_switch_round_trip(client):
+def test_single_tone_switch_round_trip(timeline_client: TestClient) -> None:
+    client = timeline_client
     url = "/admin/global-subscription-settings/update"
     assert (
         client.post(url, data={"cut_tone_enabled": "true"}, follow_redirects=False).status_code
@@ -70,21 +71,21 @@ def test_single_tone_switch_round_trip(client):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 @pytest.mark.parametrize("start,middle,end", list(itertools.product((False, True), repeat=3)))
 def test_actual_audio_marks_only_removed_intervals(
-    local_audio_backend, tmp_path: Path, start, middle, end
-):
+    local_audio_backend: None, tmp_path: Path, start: bool, middle: bool, end: bool
+) -> None:
     source, output = tmp_path / "source.wav", tmp_path / "output.mp3"
     with wave.open(str(source), "wb") as handle:
         handle.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
         handle.writeframes(b"\0\0" * 22050 * 12)
     cuts = [{"start": a, "end": b} for a, b in [(0, 1), (3, 4), (4, 5), (8, 9), (11, 12)]]
-    options = dict(
-        start=start,
-        middle=middle,
-        end=end,
-        start_style="soft",
-        middle_style="soft",
-        end_style="soft",
-    )
+    options: dict[str, bool | str] = {
+        "start": start,
+        "middle": middle,
+        "end": end,
+        "start_style": "soft",
+        "middle_style": "soft",
+        "end_style": "soft",
+    }
     AudioProcessor.remove_segments(str(source), str(output), cuts, warning_tones=options)
     edge, low = [AudioProcessor.get_duration(str(tone_path(kind))) for kind in ("start", "middle")]
     assert AudioProcessor.get_duration(str(output)) == pytest.approx(
@@ -111,7 +112,7 @@ def test_actual_audio_marks_only_removed_intervals(
     samples = struct.unpack(f"<{len(decoded) // 2}h", decoded)
 
     # Verify audible energy at each cue and silence inside retained source intervals.
-    def peak(t):
+    def peak(t: float) -> int:
         return max(abs(x) for x in samples[int(t * 22050) : int((t + 0.04) * 22050)])
 
     cursor = 0

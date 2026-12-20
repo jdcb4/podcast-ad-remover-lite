@@ -1,11 +1,11 @@
 import hashlib
+import sqlite3
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
+from fastapi.responses import RedirectResponse
 
 from app.core.models import SubscriptionCreate, User
 from app.infra.database import get_db_connection, init_db
@@ -17,43 +17,56 @@ from app.web.library import (
 from app.web.static_assets import static_asset_version
 
 
-async def _bulk(user: SimpleNamespace, ids: list[int], **overrides: object):
-    values: dict[str, Any] = {
-        "background_tasks": BackgroundTasks(),
-        "subscription_ids": ids,
-        "content_mode": "unchanged",
-        "remove_ads": False,
-        "remove_promos": False,
-        "remove_intros": False,
-        "remove_outros": False,
-        "retention_mode": "unchanged",
-        "retention_limit": 1,
-        "retention_days": 30,
-        "manual_retention_days": 14,
-        "features_mode": "unchanged",
-        "ai_rewrite_description": False,
-        "ai_audio_summary": False,
-        "append_title_intro": False,
-        "watermark_artwork": False,
-        "instructions_mode": "unchanged",
-        "custom_instructions": "",
-        "owner_mode": "unchanged",
-        "owner_user_id": "",
-        "user": user,
-    }
-    values.update(overrides)
-    return await bulk_update_subscription_settings(**values)
+async def _bulk(
+    user: User,
+    ids: list[int],
+    *,
+    content_mode: str = "unchanged",
+    remove_ads: bool = False,
+    retention_mode: str = "unchanged",
+    features_mode: str = "unchanged",
+    watermark_artwork: bool = False,
+    instructions_mode: str = "unchanged",
+    custom_instructions: str = "",
+    owner_mode: str = "unchanged",
+    owner_user_id: str = "",
+) -> RedirectResponse:
+    return await bulk_update_subscription_settings(
+        background_tasks=BackgroundTasks(),
+        subscription_ids=ids,
+        content_mode=content_mode,
+        remove_ads=remove_ads,
+        remove_promos=False,
+        remove_intros=False,
+        remove_outros=False,
+        retention_mode=retention_mode,
+        retention_limit=1,
+        retention_days=30,
+        manual_retention_days=14,
+        features_mode=features_mode,
+        ai_rewrite_description=False,
+        ai_audio_summary=False,
+        append_title_intro=False,
+        watermark_artwork=watermark_artwork,
+        instructions_mode=instructions_mode,
+        custom_instructions=custom_instructions,
+        owner_mode=owner_mode,
+        owner_user_id=owner_user_id,
+        user=user,
+    )
 
 
-def _create_user(conn, username, is_admin=False):
-    return conn.execute(
+def _create_user(conn: sqlite3.Connection, username: str, is_admin: bool = False) -> int:
+    user_id = conn.execute(
         "INSERT INTO users (username, password_hash, is_admin) VALUES (?, 'hash', ?)",
         (username, int(is_admin)),
     ).lastrowid
+    assert user_id is not None
+    return user_id
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir: Path):
+async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir: Path) -> None:
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -73,7 +86,7 @@ async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir: Pat
     )
 
     response = await _bulk(
-        SimpleNamespace(id=owner_id, is_admin=False),
+        User(username="test", password_hash="unused", id=owner_id, is_admin=False),
         [first.id, second.id],
         content_mode="override",
         remove_ads=True,
@@ -87,6 +100,7 @@ async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir: Pat
     assert response.status_code == 303
     for subscription_id in (first.id, second.id):
         sub = repo.get_by_id(subscription_id)
+        assert sub is not None
         assert sub.inherit_content_removal is False
         assert sub.remove_ads is True
         assert sub.remove_promos is False
@@ -100,7 +114,7 @@ async def test_bulk_update_applies_group_modes_atomically(isolated_data_dir: Pat
 @pytest.mark.asyncio
 async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(
     isolated_data_dir: Path,
-):
+) -> None:
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -122,7 +136,7 @@ async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(
 
     with pytest.raises(HTTPException) as exc:
         await _bulk(
-            SimpleNamespace(id=first_owner, is_admin=False),
+            User(username="test", password_hash="unused", id=first_owner, is_admin=False),
             [first.id, second.id],
             content_mode="override",
             remove_ads=False,
@@ -140,7 +154,9 @@ async def test_bulk_update_rejects_mixed_unauthorized_selection_without_changes(
 
 
 @pytest.mark.asyncio
-async def test_bulk_owner_assignment_is_admin_only_and_adds_membership(isolated_data_dir: Path):
+async def test_bulk_owner_assignment_is_admin_only_and_adds_membership(
+    isolated_data_dir: Path,
+) -> None:
     init_db()
     repo = SubscriptionRepository()
     with get_db_connection() as conn:
@@ -154,20 +170,21 @@ async def test_bulk_owner_assignment_is_admin_only_and_adds_membership(isolated_
     )
 
     await _bulk(
-        SimpleNamespace(id=admin_id, is_admin=True),
+        User(username="test", password_hash="unused", id=admin_id, is_admin=True),
         [sub.id],
         owner_mode="set",
         owner_user_id=str(owner_id),
     )
 
     updated = repo.get_by_id(sub.id)
+    assert updated is not None
     assert updated.owner_user_id == owner_id
     assert repo.is_in_user_library(owner_id, sub.id) is True
 
 
-def test_dashboard_contains_compact_table_and_bulk_editor():
-    template = open("app/web/templates/index.html", encoding="utf-8").read()
-    script = open("app/web/static/js/bulk-subscriptions.js", encoding="utf-8").read()
+def test_dashboard_contains_compact_table_and_bulk_editor() -> None:
+    template = Path("app/web/templates/index.html").read_text(encoding="utf-8")
+    script = Path("app/web/static/js/bulk-subscriptions.js").read_text(encoding="utf-8")
 
     assert 'id="podcast-table-container"' in template
     assert 'id="bulk-settings-form"' in template
@@ -178,7 +195,7 @@ def test_dashboard_contains_compact_table_and_bulk_editor():
 @pytest.mark.asyncio
 async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(
     isolated_data_dir: Path,
-):
+) -> None:
     init_db()
     repo = SubscriptionRepository()
     sub = repo.create(
@@ -202,7 +219,7 @@ async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir: Path):
+async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir: Path) -> None:
     init_db()
     repo = SubscriptionRepository()
     first = repo.create(
@@ -226,8 +243,12 @@ async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir: 
 
     assert response.status_code == 303
     assert len(tasks.tasks) == 1
-    assert repo.get_by_id(first.id).deletion_status == "pending"
-    assert repo.get_by_id(second.id).deletion_status == "pending"
+    pending_first = repo.get_by_id(first.id)
+    assert pending_first is not None
+    assert pending_first.deletion_status == "pending"
+    pending_second = repo.get_by_id(second.id)
+    assert pending_second is not None
+    assert pending_second.deletion_status == "pending"
 
     await tasks()
 
@@ -235,9 +256,9 @@ async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir: 
     assert repo.get_by_id(second.id) is None
 
 
-def test_bulk_delete_control_is_admin_only_and_warns_about_file_removal():
-    template = open("app/web/templates/index.html", encoding="utf-8").read()
-    script = open("app/web/static/js/bulk-subscriptions.js", encoding="utf-8").read()
+def test_bulk_delete_control_is_admin_only_and_warns_about_file_removal() -> None:
+    template = Path("app/web/templates/index.html").read_text(encoding="utf-8")
+    script = Path("app/web/static/js/bulk-subscriptions.js").read_text(encoding="utf-8")
 
     assert "{% if user.is_admin %}" in template
     assert 'formaction="/subscriptions/bulk-delete"' in template
@@ -246,7 +267,7 @@ def test_bulk_delete_control_is_admin_only_and_warns_about_file_removal():
     assert "form.requestSubmit" not in script
 
 
-def test_dashboard_scripts_use_content_derived_cache_busting():
+def test_dashboard_scripts_use_content_derived_cache_busting() -> None:
     template = Path("app/web/templates/index.html").read_text(encoding="utf-8")
     script_path = Path("app/web/static/js/bulk-subscriptions.js")
     expected = hashlib.sha256(script_path.read_bytes()).hexdigest()[:12]

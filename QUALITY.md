@@ -48,4 +48,6 @@ A narrow suppression should identify the exact rule and explain why the normal c
 
 Use the [project verification guide](Documentation/VERIFICATION.md#quality-checks). Maintain browser logic as strict TypeScript under `frontend`. Use the existing Jinja templates and CommonJS test harnesses. Apply ordinary function limits to the TypeScript sources. Rebuild classic scripts with `npm run build:browser`. Verification recompiles browser assets and Tailwind CSS and compares the bytes. Review HTML, inline event attributes and keyboard navigation alongside the rendered DOM tests. The build tools are development dependencies only.
 
+The application and tests share the explicit Python annotation check, strict Pyright and Ruff rules. Keep setup failures visible, type the inputs used by fakes and check failure behaviour through public interfaces where possible. The CommonJS DOM harnesses use strict checkJs and type-aware Oxlint. See [test conventions](Documentation/VERIFICATION.md#test-conventions).
+
 Keep low-level frame editing and transcript validation independent of HTTP handlers. HTTP handlers delegate SQL to repositories and persistence services. Avoid adding direct database access to domain policies. Retain compatibility paths while historical database and media tests require them. See [migration findings and exceptions](Documentation/QUALITY_MIGRATION.md).

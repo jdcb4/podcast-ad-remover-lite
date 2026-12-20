@@ -9,10 +9,11 @@ UNITS: list[TimedText] = [
 VALID = '{"segments":[{"first_id":1,"last_id":1,"label":"Content","reason":"Discussion"}],"summary":null}'
 
 
-def test_complete_json_can_be_fenced_or_surrounded_by_prose():
+def test_complete_json_can_be_fenced_or_surrounded_by_prose() -> None:
     for text in [VALID, "```json\n" + VALID + "\n```", "Here is the result:\n" + VALID + "\nDone."]:
         rows, _ = timeline.parse_response(text, UNITS)
-        assert rows[0]["start"] == 0 and rows[0]["end"] == 5
+        assert rows[0]["start"] == 0
+        assert rows[0]["end"] == 5
 
 
 @pytest.mark.parametrize(
@@ -31,6 +32,6 @@ def test_complete_json_can_be_fenced_or_surrounded_by_prose():
         VALID + VALID,
     ],
 )
-def test_invalid_analysis_is_not_a_clean_episode(text):
+def test_invalid_analysis_is_not_a_clean_episode(text: str) -> None:
     with pytest.raises(timeline.TimelineError):
         timeline.parse_response(text, UNITS)

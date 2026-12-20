@@ -27,7 +27,7 @@ def wait_for(predicate: Callable[[], bool]) -> None:
 
 
 @pytest.fixture
-def cloud_worker(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+def cloud_worker(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "PROCESSOR_ENABLED", True)
     monkeypatch.setattr(settings, "PROCESSOR_IN_PROCESS", True)
     monkeypatch.setattr(settings, "CLOUD_AUDIO", True)
@@ -57,7 +57,7 @@ def test_thread_lifecycle_and_restart(cloud_worker: None) -> None:
 
 def test_shutdown_releases_claim_and_does_not_refill(
     cloud_worker: None, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     with get_db_connection() as db:
         db.execute(
             "INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(10,'https://example.com/rss','Test','test')"
@@ -107,7 +107,9 @@ def test_shutdown_releases_claim_and_does_not_refill(
     assert len(jobs.claim_due(2)) == 2
 
 
-def test_stop_before_thread_initializes(cloud_worker: None, monkeypatch: pytest.MonkeyPatch):
+def test_stop_before_thread_initializes(
+    cloud_worker: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     started = threading.Event()
 
     async def observe_start(_self: Processor) -> None:

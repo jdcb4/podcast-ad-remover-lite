@@ -43,9 +43,9 @@ def git_short_sha() -> str:
 
 
 def validate_tags(tags: list[str]) -> list[str]:
-    cleaned = []
-    for tag in tags:
-        tag = tag.strip()
+    cleaned: list[str] = []
+    for raw_tag in tags:
+        tag = raw_tag.strip()
         if not tag:
             continue
         if tag == "latest" or SEMVER_RE.match(tag):

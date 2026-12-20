@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,7 +11,7 @@ from app.infra.repository import EpisodeRepository
 from tests.conftest import assert_local_clock_skewed
 
 
-def seed_processing_episode():
+def seed_processing_episode() -> None:
     with get_db_connection() as conn:
         conn.execute(
             "INSERT INTO subscriptions (id, feed_url, title, slug) "
@@ -26,7 +26,7 @@ def seed_processing_episode():
         conn.commit()
 
 
-def seed_retry_job(next_run_at: str):
+def seed_retry_job(next_run_at: str) -> None:
     seed_processing_episode()
     with get_db_connection() as conn:
         conn.execute(
@@ -37,7 +37,7 @@ def seed_retry_job(next_run_at: str):
         conn.commit()
 
 
-def seed_running_job(timestamp: str):
+def seed_running_job(timestamp: str) -> None:
     seed_processing_episode()
     with get_db_connection() as conn:
         conn.execute(
@@ -48,7 +48,9 @@ def seed_running_job(timestamp: str):
         conn.commit()
 
 
-def test_update_status_writes_processed_at_in_utc(isolated_data_dir: Path, non_utc_timezone):
+def test_update_status_writes_processed_at_in_utc(
+    isolated_data_dir: Path, non_utc_timezone: None
+) -> None:
     assert_local_clock_skewed()
     init_db()
     seed_processing_episode()
@@ -58,11 +60,11 @@ def test_update_status_writes_processed_at_in_utc(isolated_data_dir: Path, non_u
     with get_db_connection() as conn:
         row = conn.execute("SELECT processed_at FROM episodes WHERE id = 7").fetchone()
     stored = datetime.fromisoformat(str(row["processed_at"]).replace(" ", "T"))
-    utc_now = datetime.now(timezone.utc).replace(tzinfo=None)
+    utc_now = datetime.now(UTC).replace(tzinfo=None)
     assert abs((utc_now - stored).total_seconds()) < 60
 
 
-def test_next_feed_check_is_utc_iso_z(isolated_data_dir: Path, non_utc_timezone):
+def test_next_feed_check_is_utc_iso_z(isolated_data_dir: Path, non_utc_timezone: None) -> None:
     assert_local_clock_skewed()
     init_db()
     # The scheduler now supplies this value; without a heartbeat and a
@@ -75,13 +77,13 @@ def test_next_feed_check_is_utc_iso_z(isolated_data_dir: Path, non_utc_timezone)
     value = status["next_feed_check"]
     assert value.endswith("Z"), f"expected Z-suffixed ISO, got {value!r}"
     parsed = datetime.fromisoformat(value.replace("Z", ""))
-    utc_now = datetime.now(timezone.utc).replace(tzinfo=None)
+    utc_now = datetime.now(UTC).replace(tzinfo=None)
     # The next check is utc_now + check interval (default well under 12h).
     # Computed from the +14h local clock this lands >13h out and fails.
     assert timedelta(0) <= (parsed - utc_now) <= timedelta(hours=12)
 
 
-def test_next_feed_check_keeps_its_label_when_nothing_is_scheduled(isolated_data_dir: Path):
+def test_next_feed_check_keeps_its_label_when_nothing_is_scheduled(isolated_data_dir: Path) -> None:
     """utc_iso() cannot parse these labels and returns None for them.
 
     Normalizing unconditionally would replace the operator-facing status text
@@ -92,7 +94,7 @@ def test_next_feed_check_keeps_its_label_when_nothing_is_scheduled(isolated_data
     assert get_operation_status()["next_feed_check"] == "Not yet scheduled"
 
 
-def test_next_retry_next_run_at_is_utc_iso_z(isolated_data_dir: Path):
+def test_next_retry_next_run_at_is_utc_iso_z(isolated_data_dir: Path) -> None:
     init_db()
     seed_retry_job("2026-03-04 05:06:07")
 
@@ -105,7 +107,7 @@ def test_next_retry_next_run_at_is_utc_iso_z(isolated_data_dir: Path):
     assert status["next_retry"]["status"] == "retry_scheduled"
 
 
-def test_active_job_timestamps_are_utc_iso_z(isolated_data_dir: Path):
+def test_active_job_timestamps_are_utc_iso_z(isolated_data_dir: Path) -> None:
     init_db()
     seed_running_job("2026-03-04 05:06:07")
 
@@ -122,7 +124,7 @@ def test_active_job_timestamps_are_utc_iso_z(isolated_data_dir: Path):
     assert active_job["status"] == "running"
 
 
-def test_next_retry_keeps_uninterpretable_next_run_at(isolated_data_dir: Path):
+def test_next_retry_keeps_uninterpretable_next_run_at(isolated_data_dir: Path) -> None:
     """The `or` fallback: an unparseable stored value passes through unchanged."""
     init_db()
     seed_retry_job("not-a-timestamp")
@@ -134,7 +136,9 @@ def test_next_retry_keeps_uninterpretable_next_run_at(isolated_data_dir: Path):
 
 
 @pytest.mark.asyncio
-async def test_cleanup_old_logs_uses_utc_cutoff(isolated_data_dir: Path, non_utc_timezone):
+async def test_cleanup_old_logs_uses_utc_cutoff(
+    isolated_data_dir: Path, non_utc_timezone: None
+) -> None:
     """Rows inside the 30-day window must survive even on a +14h local clock.
 
     The 30-day window is 720h. Pre-fix the cutoff was `local_now - 720h`,

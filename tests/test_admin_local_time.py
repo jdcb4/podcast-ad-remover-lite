@@ -11,7 +11,9 @@ ADMIN_LOCAL_TIME_SITES = [
 
 
 @pytest.mark.parametrize("template_path, expected_count", ADMIN_LOCAL_TIME_SITES)
-def test_admin_template_uses_local_time_and_not_compact_datetime(template_path, expected_count):
+def test_admin_template_uses_local_time_and_not_compact_datetime(
+    template_path: str, expected_count: int
+) -> None:
     source = Path("app/web/templates", template_path).read_text(encoding="utf-8")
 
     assert "compact_datetime" not in source

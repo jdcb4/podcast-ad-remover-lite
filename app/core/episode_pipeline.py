@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
+from app.core import storage_cleanup
 from app.core.ai_services import (
     AdDetector,
     PermanentProviderError,
@@ -145,14 +146,6 @@ class EpisodePipeline:
         if self._attempt_dir is None:
             raise StaleAttempt("Processing attempt has no active staging directory")
         return self._attempt_dir
-
-    def _remove_file_if_exists(self, path: str, action: str) -> None:
-        """Remove a single file and log failures without masking the original error."""
-        try:
-            if os.path.isfile(path):
-                os.remove(path)
-        except OSError as e:
-            logger.warning(f"Failed to remove {action} file {path}: {e}")
 
     def _extract_text(self, start: float, end: float, segments: list[TimedText]) -> str:
         """Extract text from transcript overlapping with the given time range."""
@@ -458,7 +451,7 @@ class EpisodePipeline:
         except OSError as exc:
             logger.warning("Published revision marker could not be written: %s", exc)
         self._attempt_dir = None  # Published files are never cancellation cleanup.
-        self._remove_file_if_exists(input_path, "source audio")
+        storage_cleanup.remove_file_if_exists(input_path, "source audio")
         if separate_media:
             # A cleanup error must not turn an already committed episode into a failed job.
             try:

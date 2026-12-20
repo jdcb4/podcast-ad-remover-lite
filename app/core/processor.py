@@ -6,10 +6,10 @@ import shutil
 import sqlite3
 from collections.abc import Coroutine
 from pathlib import Path
-from sqlite3 import Connection
 from time import monotonic, time
 from typing import ClassVar
 
+from app.core import storage_cleanup
 from app.core.ai_services import (
     AdDetector,
     Transcriber,
@@ -73,73 +73,6 @@ class Processor(EpisodePipeline):
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def _remove_episode_directory(
-        self, episode_dir: str, action: str, conn: Connection | None = None
-    ) -> bool:
-        """Remove an episode directory only if it is contained by PODCASTS_DIR."""
-        requested = Path(episode_dir).absolute()
-        target = requested.resolve()
-        podcasts_root = Path(settings.PODCASTS_DIR).resolve()
-
-        try:
-            relative = target.relative_to(podcasts_root)
-        except ValueError:
-            logger.error(f"Refusing to {action} outside podcast storage: {target}")
-            return False
-
-        if len(relative.parts) != 2 or requested != target:
-            logger.error("Refusing to %s an aliased or non-episode path: %s", action, requested)
-            return False
-
-        from app.core.media_storage import delete_media
-
-        if conn is None:
-            from app.infra.database import get_db_connection
-
-            with get_db_connection() as db:
-                db.execute("BEGIN IMMEDIATE")
-                delete_media(relative.as_posix(), db)
-                db.commit()
-        else:
-            delete_media(relative.as_posix(), conn)
-        if not target.exists():
-            return True
-        if not target.is_dir():
-            logger.warning(f"Refusing to {action} non-directory episode path: {target}")
-            return False
-
-        shutil.rmtree(target)
-        logger.info(f"{action.capitalize()} episode directory: {target}")
-        return True
-
-    def _remove_subscription_directory(self, subscription_slug: str) -> bool:
-        """Idempotently remove one subscription directory within podcast storage."""
-        podcasts_root = Path(settings.PODCASTS_DIR).resolve()
-        target = (podcasts_root / subscription_slug).resolve()
-        try:
-            relative = target.relative_to(podcasts_root)
-        except ValueError:
-            logger.error(f"Refusing to delete subscription outside podcast storage: {target}")
-            return False
-        if len(relative.parts) != 1 or (podcasts_root / subscription_slug).absolute() != target:
-            logger.error(f"Refusing to delete podcast storage root: {target}")
-            return False
-        from app.core.media_storage import delete_media
-        from app.infra.database import get_db_connection
-
-        with get_db_connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            delete_media(relative.as_posix(), db)
-            db.commit()
-        if not target.exists():
-            return True
-        if not target.is_dir():
-            logger.warning(f"Refusing to delete non-directory subscription path: {target}")
-            return False
-        shutil.rmtree(target)
-        logger.info(f"Deleted subscription directory: {target}")
-        return True
-
     def _remove_subscription_feed(self, subscription_slug: str) -> bool:
         """Idempotently remove one generated feed within the configured feed directory."""
         feeds_root = Path(settings.FEEDS_DIR).resolve()
@@ -160,31 +93,6 @@ class Processor(EpisodePipeline):
         target.unlink()
         logger.info(f"Deleted subscription feed: {target}")
         return True
-
-    def _cleanup_stale_temporary_files(self, max_age_hours: int = 24) -> int:
-        """Remove stale processor temp files that are safe to recreate."""
-        podcasts_root = Path(settings.PODCASTS_DIR).resolve()
-        if not podcasts_root.exists():
-            return 0
-
-        cutoff = time() - (max_age_hours * 60 * 60)
-        removed = 0
-        for path in podcasts_root.rglob("*"):
-            if not path.is_file():
-                continue
-            if not (path.name.endswith(".part") or path.name.endswith(".tmp.mp3")):
-                continue
-            try:
-                path.relative_to(podcasts_root)
-                if path.stat().st_mtime >= cutoff:
-                    continue
-                path.unlink()
-                removed += 1
-            except OSError as e:
-                logger.warning(f"Failed to remove stale temporary file {path}: {e}")
-            except ValueError:
-                logger.warning(f"Refusing to remove temporary file outside podcast storage: {path}")
-        return removed
 
     async def check_feeds(self, subscription_id: int | None = None, limit: int = 5) -> None:
         """Check subscriptions for new episodes."""
@@ -304,7 +212,7 @@ class Processor(EpisodePipeline):
             ).fetchone()
             if not row or running or row["processing_step"] == "skipped/non-episode":
                 return
-            self._remove_episode_directory(
+            storage_cleanup.remove_episode_directory(
                 str(episode_directory(row["slug"], episode_id)), "delete", conn
             )
             legacy = legacy_directory(row["slug"], row["guid"])
@@ -318,7 +226,7 @@ class Processor(EpisodePipeline):
                 if not any(
                     legacy_directory(row["slug"], other["guid"]) == legacy for other in others
                 ):
-                    self._remove_episode_directory(str(legacy), "delete", conn)
+                    storage_cleanup.remove_episode_directory(str(legacy), "delete", conn)
             conn.execute(
                 "UPDATE episodes SET processing_step='deleted', file_size=0, publication_pending=1 WHERE id=?",
                 (episode_id,),
@@ -332,7 +240,7 @@ class Processor(EpisodePipeline):
             return "deletion_pending"
 
         try:
-            if not self._remove_subscription_directory(sub["slug"]):
+            if not storage_cleanup.remove_subscription_directory(sub["slug"]):
                 raise RuntimeError("subscription directory failed path-containment validation")
             if not self._remove_subscription_feed(sub["slug"]):
                 raise RuntimeError("subscription feed failed path-containment validation")
@@ -577,7 +485,7 @@ class Processor(EpisodePipeline):
             logger.warning("Log cleanup failed: %s", e)
 
     def _cleanup_empty_folders(self) -> None:
-        self._cleanup_stale_temporary_files()
+        storage_cleanup.cleanup_stale_temporary_files()
         root = Path(settings.PODCASTS_DIR)
         if not root.is_dir():
             return

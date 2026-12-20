@@ -11,7 +11,7 @@ from app.infra.database import get_db_connection, init_db
 _RAW_DB_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}")
 
 
-def unnormalized_timestamps(row: dict) -> dict:
+def unnormalized_timestamps(row: dict[str, object]) -> dict[str, str]:
     """Timestamp-shaped fields in `row` that are not Z-suffixed UTC."""
     return {
         key: value
@@ -20,7 +20,7 @@ def unnormalized_timestamps(row: dict) -> dict:
     }
 
 
-def seed_queue_and_history():
+def seed_queue_and_history() -> None:
     """One episode in the queue with a live job, one recently completed."""
     with get_db_connection() as conn:
         conn.execute(
@@ -52,7 +52,7 @@ def seed_queue_and_history():
         conn.commit()
 
 
-def test_queue_template_uses_local_time_filter():
+def test_queue_template_uses_local_time_filter() -> None:
     source = Path("app/web/templates/admin/queue.html").read_text(encoding="utf-8")
 
     assert "operation_status.next_feed_check|local_time('datetime')" in source
@@ -62,7 +62,7 @@ def test_queue_template_uses_local_time_filter():
     assert "item.processed_at[:16]" not in source
 
 
-def test_queue_refresh_js_localizes_timestamps():
+def test_queue_refresh_js_localizes_timestamps() -> None:
     source = Path("frontend/queue.ts").read_text(encoding="utf-8")
 
     # Both refreshed timestamps go through the one localizer...
@@ -78,7 +78,7 @@ def test_queue_refresh_js_localizes_timestamps():
     assert "(UTC: ${iso})" in source
 
 
-def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir: Path):
+def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir: Path) -> None:
     import asyncio
 
     from app.web.queue_views import api_queue_status
@@ -107,7 +107,7 @@ def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir: Path):
     assert payload["recently_processed"][0]["processed_at"].endswith("Z")
 
 
-def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir: Path):
+def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir: Path) -> None:
     """Every timestamp-shaped field, not just the ones a template renders.
 
     discovered_at and the job_* aliases from get_queue()'s join were shipping
@@ -129,7 +129,7 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir:
         assert unnormalized_timestamps(row) == {}
 
 
-def test_v2_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir: Path):
+def test_v2_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir: Path) -> None:
     """The two endpoints build one payload, so they cannot drift again."""
     import asyncio
 
@@ -160,7 +160,7 @@ def test_v2_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir: Path
         )
 
 
-def test_queue_tooltips_use_the_attribute_safe_filter():
+def test_queue_tooltips_use_the_attribute_safe_filter() -> None:
     """The two title="" slots must stay on utc_isoformat, not local_time."""
     source = Path("app/web/templates/admin/queue.html").read_text(encoding="utf-8")
 

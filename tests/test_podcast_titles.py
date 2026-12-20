@@ -16,7 +16,7 @@ from app.web import router as web
 
 
 @pytest.fixture
-def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     init_db()
     for module in (web.episode_views, web.feed_settings, web.library):
         monkeypatch.setattr(module, "reconcile_artwork_and_feeds", lambda: None)
@@ -26,7 +26,7 @@ def client(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     return TestClient(app)
 
 
-def test_defaults_roundtrip_and_disabled_text_preserved(client):
+def test_defaults_roundtrip_and_disabled_text_preserved(client: TestClient) -> None:
     page = client.get("/admin/global-subscription-settings")
     assert "The Rest is History (ad free)" in page.text
     values = web.get_global_settings()
@@ -53,14 +53,14 @@ def test_defaults_roundtrip_and_disabled_text_preserved(client):
     assert podcast_feed_title("Show", values) == "Show"
     assert values["podcast_title_prefix"] == "Mine & Yours - "
     assert values["podcast_title_suffix"] == "(clean)"
-    client.post("/admin/global-subscription-settings/update", data={"default_retention_limit": 3})
+    client.post("/admin/global-subscription-settings/update", data={"default_retention_limit": "3"})
     assert web.get_global_settings()["podcast_title_suffix_enabled"] == 0
 
 
 @pytest.mark.parametrize(
     "bad", ["", "   ", "x" * 41, "<b>test</b>", "a\nb", "a\tb", "a\x00b", "a\u2028b", "a\u202eb"]
 )
-def test_invalid_title_rejected_without_partial_save(client, bad):
+def test_invalid_title_rejected_without_partial_save(client: TestClient, bad: str) -> None:
     before = web.get_global_settings()
     result = client.post(
         "/admin/global-subscription-settings/update",
@@ -68,7 +68,7 @@ def test_invalid_title_rejected_without_partial_save(client, bad):
             "podcast_titles_present": "true",
             "podcast_title_prefix_enabled": "true",
             "podcast_title_prefix": bad,
-            "default_retention_limit": 40,
+            "default_retention_limit": "40",
         },
         follow_redirects=False,
     )
@@ -78,7 +78,7 @@ def test_invalid_title_rejected_without_partial_save(client, bad):
     assert after["podcast_title_prefix"] == before["podcast_title_prefix"]
 
 
-def test_plain_text_and_spacing():
+def test_plain_text_and_spacing() -> None:
     assert validate_title_affix("A & B — 🎧", "Prefix", True) == "A & B — 🎧"
     assert validate_title_affix("x" * 40, "Suffix", True) == "x" * 40
     assert (
@@ -97,7 +97,7 @@ def test_plain_text_and_spacing():
     )
 
 
-def test_only_individual_rss_channel_changes(client):
+def test_only_individual_rss_channel_changes(client: TestClient) -> None:
     sub = web.sub_repo.create(
         SubscriptionCreate(feed_url="https://example.com/feed"), "The Rest is History", "history"
     )
@@ -111,13 +111,17 @@ def test_only_individual_rss_channel_changes(client):
             "podcast_title_prefix": "PAR & Friends - ",
         },
     )
-    rss = fromstring(Path(generator.generate_feed(sub.id)).read_text(encoding="utf-8"))
+    feed = generator.generate_feed(sub.id)
+    assert feed is not None
+    rss = fromstring(Path(feed).read_text(encoding="utf-8"))
     assert rss.findtext("channel/title") == "PAR & Friends - The Rest is History"
-    assert web.sub_repo.get_by_id(sub.id).title == "The Rest is History"
+    saved = web.sub_repo.get_by_id(sub.id)
+    assert saved is not None
+    assert saved.title == "The Rest is History"
     assert Path(generator.generate_unified_feed()).read_text(encoding="utf-8") == original_unified
 
 
-def test_upgrade_backup_defaults_and_idempotency(isolated_data_dir: Path):
+def test_upgrade_backup_defaults_and_idempotency(isolated_data_dir: Path) -> None:
     init_db()
     columns = [
         "podcast_title_prefix_enabled",

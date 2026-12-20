@@ -39,7 +39,7 @@ def seed_history(processed_at: str) -> None:
 
 def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     with monkeypatch.context() as patch:
         patch.setattr(
             database,
@@ -85,7 +85,7 @@ def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(
         )
 
 
-def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_dir: Path):
+def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_dir: Path) -> None:
     init_db()
     # A recent value ensures the real queue/history endpoint includes this row.
     with get_db_connection() as conn:
@@ -111,7 +111,7 @@ def test_legacy_history_is_labelled_and_keeps_its_raw_api_value(isolated_data_di
 
 def test_new_login_and_completion_atomically_replace_legacy_provenance(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     init_db()
     seed_history("2026-09-01 12:00:00")
     fixed = datetime(2026, 9, 10, 2, 3, 4, tzinfo=UTC).replace(tzinfo=None)
@@ -152,7 +152,7 @@ def test_new_login_and_completion_atomically_replace_legacy_provenance(
     assert stored.processed_at_is_utc
 
 
-def test_timezone_unknown_values_are_never_guessed_or_hydrated():
+def test_timezone_unknown_values_are_never_guessed_or_hydrated() -> None:
     assert utc_iso(OLD_LOGIN, assume_utc=False) is None
     assert with_utc_timestamps({"processed_at": OLD_LOGIN})["processed_at"] == OLD_LOGIN
     html = str(local_time(OLD_LOGIN, "datetime", False))

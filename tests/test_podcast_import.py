@@ -1,11 +1,12 @@
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core import podcast_import as imports
-from app.core.models import SubscriptionCreate
+from app.core.models import SubscriptionCreate, User
 from app.core.sources import ResolvedSource
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import ApiTokenRepository, SubscriptionRepository
@@ -13,7 +14,7 @@ from tests.conftest import auth_header, enable_ai_api, make_client
 
 
 @pytest.fixture()
-def import_db(isolated_data_dir: Path):
+def import_db(isolated_data_dir: Path) -> tuple[int, int]:
     init_db()
     with get_db_connection() as conn:
         ids = [
@@ -23,10 +24,13 @@ def import_db(isolated_data_dir: Path):
             for name in ("owner", "importer")
         ]
         conn.commit()
-    return ids
+    owner, importer = ids
+    assert owner is not None
+    assert importer is not None
+    return owner, importer
 
 
-def test_nested_opml_and_conservative_duplicates(import_db):
+def test_nested_opml_and_conservative_duplicates(import_db: tuple[int, int]) -> None:
     owner, user = import_db
     repo = SubscriptionRepository()
     sub = repo.create(
@@ -62,8 +66,8 @@ def test_nested_opml_and_conservative_duplicates(import_db):
     ],
     ids=["entity", "malformed", "rss", "empty-opml", "empty", "too-many", "too-large"],
 )
-def test_invalid_documents_rejected(content):
-    with pytest.raises(ValueError):
+def test_invalid_documents_rejected(content: str) -> None:
+    with pytest.raises(ValueError, match=r"OPML|Import up to 100|smaller than 1 MiB"):
         imports.parse_import(content)
 
 
@@ -77,17 +81,23 @@ def test_invalid_documents_rejected(content):
         "http:///x",
     ],
 )
-def test_invalid_urls(url):
-    with pytest.raises(ValueError):
+def test_invalid_urls(url: str) -> None:
+    with pytest.raises(ValueError, match=r"feed URL|embedded usernames|[Pp]ort"):
         imports.feed_key(url)
 
 
-def test_create_join_replay_and_source_identity(import_db, monkeypatch: pytest.MonkeyPatch):
+def test_create_join_replay_and_source_identity(
+    import_db: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
     owner, user = import_db
     source = ResolvedSource(
         "rss", None, "https://example.com/feed", "Show", "show", None, "Description"
     )
-    monkeypatch.setattr(imports, "resolve_source", lambda url: source)
+
+    def resolve(url: str) -> ResolvedSource:
+        return source
+
+    monkeypatch.setattr(imports, "resolve_source", resolve)
     first = imports.import_feed("https://example.com/feed", owner)
     second = imports.import_feed("https://EXAMPLE.com:443/feed#x", user)
     assert (first["status"], second["status"]) == ("added", "joined")
@@ -98,14 +108,17 @@ def test_create_join_replay_and_source_identity(import_db, monkeypatch: pytest.M
     sub = repo.get_by_id(first["subscription_id"])
     assert sub is not None
     assert sub.owner_user_id == owner
-    assert sub.inherit_retention and sub.inherit_default_features
+    assert sub.inherit_retention
+    assert sub.inherit_default_features
     assert len(repo.get_all()) == 1
     # An alias resolving to the canonical URL is reused too.
     assert imports.import_feed("https://example.com/alias", user)["status"] == "existing"
 
 
-def test_failed_resolve_is_sanitized(import_db, monkeypatch: pytest.MonkeyPatch):
-    def fail(url):
+def test_failed_resolve_is_sanitized(
+    import_db: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(url: str) -> Never:
         raise RuntimeError("token=private-secret")
 
     monkeypatch.setattr(imports, "resolve_source", fail)
@@ -115,13 +128,15 @@ def test_failed_resolve_is_sanitized(import_db, monkeypatch: pytest.MonkeyPatch)
 
 
 def test_api_preview_permissions_partial_import_and_retry(
-    import_db, monkeypatch: pytest.MonkeyPatch
-):
+    import_db: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
     enable_ai_api()
     client = make_client()
     token = ApiTokenRepository().create("Importer", scopes=["write"], user_id=import_db[1])
     read_token = ApiTokenRepository().create("Reader", scopes=["read"], user_id=import_db[1])
-    payload = {"content": "https://example.com/ok\nhttps://example.com/bad\nhttps://example.com/ok"}
+    payload: dict[str, str | bool] = {
+        "content": "https://example.com/ok\nhttps://example.com/bad\nhttps://example.com/ok"
+    }
     assert client.post("/api/v2/subscriptions/import", json=payload).status_code == 401
     assert (
         client.post(
@@ -130,14 +145,15 @@ def test_api_preview_permissions_partial_import_and_retry(
         == 403
     )
 
-    def resolve(url):
+    def resolve(url: str) -> ResolvedSource:
         if url.endswith("bad"):
             raise ValueError("Unavailable")
         return ResolvedSource("rss", None, url, "Show", "show", None, "")
 
-    monkeypatch.setattr(
-        imports, "resolve_source", lambda url: pytest.fail("Preview must not fetch feeds")
-    )
+    def reject_preview_fetch(url: str) -> Never:
+        pytest.fail("Preview must not fetch feeds")
+
+    monkeypatch.setattr(imports, "resolve_source", reject_preview_fetch)
     response = client.post("/api/v2/subscriptions/import", json=payload, headers=auth_header(token))
     assert response.status_code == 200
     assert response.json()["dry_run"] is True
@@ -151,16 +167,14 @@ def test_api_preview_permissions_partial_import_and_retry(
     assert len(SubscriptionRepository().get_all()) == 1
 
 
-def test_web_upload_text_and_origin(import_db):
-    from types import SimpleNamespace
-
+def test_web_upload_text_and_origin(import_db: tuple[int, int]) -> None:
     from app.web.auth import require_auth
     from app.web.podcast_import import router
 
     app = FastAPI()
     app.include_router(router)
-    app.dependency_overrides[require_auth] = lambda: SimpleNamespace(
-        id=import_db[1], is_admin=False
+    app.dependency_overrides[require_auth] = lambda: User(
+        id=import_db[1], username="importer", password_hash="unused"
     )
     client = TestClient(app)
     response = client.post(
@@ -172,7 +186,8 @@ def test_web_upload_text_and_origin(import_db):
             )
         },
     )
-    assert response.status_code == 200 and response.json()["items"][0]["status"] == "ready"
+    assert response.status_code == 200
+    assert response.json()["items"][0]["status"] == "ready"
     assert (
         client.post("/import/preview", files={"file": ("feeds.txt", b"\xff\xff")}).status_code
         == 400
@@ -201,9 +216,8 @@ def test_web_upload_text_and_origin(import_db):
     )
 
 
-def test_import_browser_selection_failure_retry_and_safe_text(import_db):
+def test_import_browser_selection_failure_retry_and_safe_text(import_db: tuple[int, int]) -> None:
     import json
-    import shutil
     import subprocess
     from pathlib import Path
 
@@ -255,7 +269,7 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,5));
 })().catch(e=>{console.error(e);process.exit(1)});
 """
     result = subprocess.run(
-        [shutil.which("node"), "-e", script],
+        ["node", "-e", script],
         input=json.dumps(html),
         text=True,
         capture_output=True,
@@ -265,7 +279,9 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,5));
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_repository_identity_matches_historical_urls_without_folding_path_case(import_db):
+def test_repository_identity_matches_historical_urls_without_folding_path_case(
+    import_db: tuple[int, int],
+) -> None:
     repo = SubscriptionRepository()
     sub = repo.create(SubscriptionCreate(feed_url="https://example.com/Feed?key=A"), "One", "one")
     with get_db_connection() as conn:
@@ -274,7 +290,9 @@ def test_repository_identity_matches_historical_urls_without_folding_path_case(i
             ("https://EXAMPLE.com:443/Feed?key=A#old", sub.id),
         )
         conn.commit()
-    assert repo.get_by_url("https://example.com/Feed?key=A").id == sub.id
+    existing = repo.get_by_url("https://example.com/Feed?key=A")
+    assert existing is not None
+    assert existing.id == sub.id
     with pytest.raises(ValueError, match="already exists"):
         repo.create(
             SubscriptionCreate(feed_url="https://example.com/Feed?key=A"), "Duplicate", "duplicate"

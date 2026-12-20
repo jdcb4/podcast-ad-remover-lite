@@ -7,11 +7,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def executable(name):
+def executable(name: str) -> str:
     return shutil.which(name + ".exe") or shutil.which(name) or name
 
 
-def run(command, label):
+def run(command: list[str], label: str) -> None:
     print(label)
     subprocess.run(command, cwd=ROOT, check=True)
 

@@ -3,16 +3,44 @@ const { JSDOM } = require('jsdom');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 
+const { htmlElement } = require('./dom_helpers.cjs');
+
+/**
+ * @param {unknown} value
+ * @returns {value is {
+ *   deleteEpisode(id: number): Promise<void>,
+ *   performServerSearch(term: string): Promise<void>,
+ *   toggleDescription(id: number): void,
+ *   toggleProcessingSettings(button: HTMLElement): void,
+ * }}
+ */
+function hasEpisodeControls(value) {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'deleteEpisode' in value &&
+    typeof value.deleteEpisode === 'function' &&
+    'performServerSearch' in value &&
+    typeof value.performServerSearch === 'function' &&
+    'toggleDescription' in value &&
+    typeof value.toggleDescription === 'function' &&
+    'toggleProcessingSettings' in value &&
+    typeof value.toggleProcessingSettings === 'function'
+  );
+}
+
 async function run() {
   const dom = new JSDOM(fs.readFileSync(0, 'utf8'), {
     url: 'http://localhost/subscriptions/90',
     runScripts: 'outside-only',
   });
   const w = dom.window;
+  /** @type {string[]} */
   const messages = [];
-  const calls = [];
-  w.appConfirm = async () => true;
-  w.appToast = (message) => messages.push(message);
+  /** @type {string[]} */
+  const methods = [];
+  w.appConfirm = () => Promise.resolve(true);
+  w.appToast = /** @param {string} message */ (message) => messages.push(message);
   const episode = {
     id: 90,
     title: 'Result',
@@ -20,23 +48,28 @@ async function run() {
     guid: '..',
     description: 'Description',
   };
-  const originalCard = w.document.getElementById('card-90').cloneNode(true);
+  const originalCard = htmlElement(w.document, '#card-90').cloneNode(true);
+  /** @param {string} title */
   const page = (title) => {
     const card = originalCard.cloneNode(true);
-    card.querySelector('[data-description-toggle]').textContent = title;
+    assert.ok(card instanceof w.HTMLElement);
+    htmlElement(card, '[data-description-toggle]').textContent = title;
     return { episodes: [{ ...episode, title }], html: card.outerHTML, total: 1, has_more: false };
   };
-  w.fetch = async (url, options) => {
-    calls.push({ url, options });
-    return Response.json(options?.method ? { status: 'deleted' } : page('Result'));
+  w.fetch = (_url, options) => {
+    methods.push(options?.method ?? 'GET');
+    return Promise.resolve(Response.json(options?.method ? { status: 'deleted' } : page('Result')));
   };
   w.eval(fs.readFileSync('app/web/static/js/episodes.js', 'utf8'));
+  assert.ok(hasEpisodeControls(w));
   await w.deleteEpisode(90); // There is deliberately no btn-delete-90 element.
-  assert(calls.some((c) => c.options?.method === 'DELETE'));
+  assert(methods.includes('DELETE'));
   assert(messages.some((m) => m.includes('removal requested')));
 
-  let releaseOld;
+  /** @type {(response: Response) => void} */
+  let releaseOld = () => assert.fail('Expected a pending search request');
   w.fetch = (url) => {
+    assert.ok(typeof url === 'string');
     if (url.includes('search=older'))
       return new Promise((resolve) => {
         releaseOld = resolve;
@@ -47,32 +80,33 @@ async function run() {
   await w.performServerSearch('newer');
   releaseOld(Response.json(page('Stale result')));
   await older;
-  assert(w.document.getElementById('episodes-grid').textContent.includes('Latest result'));
-  assert(!w.document.getElementById('episodes-grid').textContent.includes('Stale result'));
+  assert(htmlElement(w.document, '#episodes-grid').textContent.includes('Latest result'));
+  assert(!htmlElement(w.document, '#episodes-grid').textContent.includes('Stale result'));
 
-  w.fetch = async () => Response.json({ html: '<b>incomplete</b>', total: 2 });
+  w.fetch = () => Promise.resolve(Response.json({ html: '<b>incomplete</b>', total: 2 }));
   await w.performServerSearch('broken');
-  assert(w.document.getElementById('episodes-grid').textContent.includes('Latest result'));
-  assert.equal(w.document.getElementById('episodes-grid').getAttribute('aria-busy'), 'false');
+  assert(htmlElement(w.document, '#episodes-grid').textContent.includes('Latest result'));
+  assert.equal(htmlElement(w.document, '#episodes-grid').getAttribute('aria-busy'), 'false');
   assert(messages.includes('Invalid episode response.'));
 
-  w.fetch = async () => Response.json({ detail: 'Forbidden by ownership policy' }, { status: 403 });
+  w.fetch = () =>
+    Promise.resolve(Response.json({ detail: 'Forbidden by ownership policy' }, { status: 403 }));
   messages.length = 0;
   await w.deleteEpisode(90);
   assert.deepEqual(messages, ['Forbidden by ownership policy']);
 
-  const descriptionToggle = w.document.querySelector('[data-description-toggle]');
+  const descriptionToggle = htmlElement(w.document, '[data-description-toggle]');
   w.toggleDescription(90);
   assert.equal(descriptionToggle.getAttribute('aria-expanded'), 'true');
-  assert(w.document.getElementById('episode-description-90').classList.contains('expanded'));
+  assert(htmlElement(w.document, '#episode-description-90').classList.contains('expanded'));
   assert.equal(
-    w.document.getElementById('episode-search').getAttribute('aria-label'),
+    htmlElement(w.document, '#episode-search').getAttribute('aria-label'),
     'Search episodes',
   );
-  const toggle = w.document.querySelector('[aria-controls="settings-form"]');
+  const toggle = htmlElement(w.document, '[aria-controls="settings-form"]');
   w.toggleProcessingSettings(toggle);
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(w.document.getElementById('action-sheet').tagName, 'DIALOG');
+  assert.equal(htmlElement(w.document, '#action-sheet').tagName, 'DIALOG');
   dom.window.close();
 }
 run().catch((error) => {

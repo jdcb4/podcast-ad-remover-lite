@@ -1,6 +1,7 @@
 import json
 import subprocess
 from types import SimpleNamespace
+from typing import Never, TypedDict
 
 import pytest
 
@@ -12,9 +13,22 @@ REPOSITORY = "jdcb4/podcast-ad-remover-lite"
 SOURCE = REPOSITORY + "@" + DIGEST
 
 
+class Registry(TypedDict):
+    calls: list[list[str]]
+    published: bool
+    version: str | None
+    checks: str | None
+    main: str
+    ancestor: int
+    labels: dict[str, str]
+    tag_digest: str
+    registry_error: bool
+    publish_failure: bool
+
+
 @pytest.fixture
-def registry(monkeypatch: pytest.MonkeyPatch):
-    state = {
+def registry(monkeypatch: pytest.MonkeyPatch) -> Registry:
+    state: Registry = {
         "calls": [],
         "published": False,
         "version": None,
@@ -31,7 +45,7 @@ def registry(monkeypatch: pytest.MonkeyPatch):
         "publish_failure": False,
     }
 
-    def execute(command, **kwargs):
+    def execute(command: list[str], **kwargs: object) -> SimpleNamespace:
         state["calls"].append(command)
         output, error, code = "", "", 0
         if command[:2] == ["git", "rev-parse"]:
@@ -88,13 +102,13 @@ def registry(monkeypatch: pytest.MonkeyPatch):
     return state
 
 
-def promote(push=True, source=SOURCE):
+def promote(push: bool = True, source: str = SOURCE) -> str:
     return promotion.promote(
         source, REPOSITORY, "2.0.1", REVISION, docker="docker", git="git", gh="gh", push=push
     )
 
 
-def test_promotion_copies_exact_digest_without_building(registry):
+def test_promotion_copies_exact_digest_without_building(registry: Registry) -> None:
     assert promote() == REPOSITORY + ":2.0.1"
     creates = [c for c in registry["calls"] if "create" in c]
     assert creates == [
@@ -119,7 +133,7 @@ def test_promotion_copies_exact_digest_without_building(registry):
     )
 
 
-def test_promotion_plan_does_not_publish(registry):
+def test_promotion_plan_does_not_publish(registry: Registry) -> None:
     promote(push=False)
     assert not registry["published"]
 
@@ -127,7 +141,7 @@ def test_promotion_plan_does_not_publish(registry):
 @pytest.mark.parametrize(
     "source", [REPOSITORY + ":dev", REPOSITORY + ":latest", "other/repo@" + DIGEST]
 )
-def test_mutable_or_other_repository_source_is_rejected(registry, source):
+def test_mutable_or_other_repository_source_is_rejected(registry: Registry, source: str) -> None:
     with pytest.raises(SystemExit, match="immutable"):
         promote(source=source)
     assert not registry["calls"]
@@ -141,7 +155,9 @@ def test_mutable_or_other_repository_source_is_rejected(registry, source):
         ("io.par.channel", "stable"),
     ],
 )
-def test_image_provenance_mismatch_blocks_publication(registry, field, value):
+def test_image_provenance_mismatch_blocks_publication(
+    registry: Registry, field: str, value: str
+) -> None:
     registry["labels"][field] = value
     with pytest.raises(SystemExit, match="Qualified Dev image"):
         promote()
@@ -159,44 +175,68 @@ def test_image_provenance_mismatch_blocks_publication(registry, field, value):
         ("version", "sha256:" + "c" * 64),
     ],
 )
-def test_unsafe_release_conditions_fail_before_tagging(registry, key, value):
-    registry[key] = value
+def test_unsafe_release_conditions_fail_before_tagging(
+    registry: Registry, key: str, value: str | int | None
+) -> None:
+    match key:
+        case "checks":
+            assert value is None or isinstance(value, str)
+            registry["checks"] = value
+        case "main":
+            assert isinstance(value, str)
+            registry["main"] = value
+        case "ancestor":
+            assert type(value) is int
+            registry["ancestor"] = value
+        case "registry_error":
+            assert isinstance(value, bool)
+            registry["registry_error"] = value
+        case "version":
+            assert isinstance(value, str)
+            registry["version"] = value
+        case _:
+            pytest.fail("Unknown fixture field")
     with pytest.raises(SystemExit):
         promote()
     assert not registry["published"]
 
 
-def test_existing_identical_version_can_be_reconciled(registry):
+def test_existing_identical_version_can_be_reconciled(registry: Registry) -> None:
     registry["version"] = DIGEST
     promote()
     assert registry["published"]
 
 
-def test_published_digest_mismatch_is_failure(registry):
+def test_published_digest_mismatch_is_failure(registry: Registry) -> None:
     registry["tag_digest"] = "sha256:" + "c" * 64
     with pytest.raises(SystemExit, match="digest mismatch"):
         promote()
 
 
-def test_tagging_failure_propagates(registry):
+def test_tagging_failure_propagates(registry: Registry) -> None:
     registry["publish_failure"] = True
     with pytest.raises(subprocess.CalledProcessError):
         promote()
 
 
-def test_release_push_requires_source_and_never_builds(monkeypatch: pytest.MonkeyPatch):
+def test_release_push_requires_source_and_never_builds(monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts import publish_docker as release
 
     monkeypatch.setattr(release.sys, "argv", ["publish_docker.py", "--push", "--skip-verify"])
-    monkeypatch.setattr(release, "git_output", lambda *a: "main" if a[0] == "branch" else "")
-    monkeypatch.setattr(
-        release, "build_image", lambda *a, **k: pytest.fail("Release push rebuilt an image")
-    )
+
+    def git_output(command: str, *args: str) -> str:
+        return "main" if command == "branch" else ""
+
+    def no_build(*args: object, **kwargs: object) -> Never:
+        pytest.fail("Release push rebuilt an image")
+
+    monkeypatch.setattr(release, "git_output", git_output)
+    monkeypatch.setattr(release, "build_image", no_build)
     with pytest.raises(SystemExit, match="requires --source-image"):
         release.main()
 
 
-def test_failed_promotion_propagates(monkeypatch: pytest.MonkeyPatch):
+def test_failed_promotion_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts import publish_docker as release
 
     monkeypatch.setattr(
@@ -204,13 +244,13 @@ def test_failed_promotion_propagates(monkeypatch: pytest.MonkeyPatch):
         "argv",
         ["publish_docker.py", "--push", "--skip-verify", "--source-image", SOURCE],
     )
-    monkeypatch.setattr(
-        release,
-        "git_output",
-        lambda *a: "main" if a[0] == "branch" else "" if a[0] == "status" else REVISION,
-    )
 
-    def fail(*args, **kwargs):
+    def git_output(command: str, *args: str) -> str:
+        return {"branch": "main", "status": ""}.get(command, REVISION)
+
+    monkeypatch.setattr(release, "git_output", git_output)
+
+    def fail(*args: object, **kwargs: object) -> Never:
         raise SystemExit("Mismatch")
 
     monkeypatch.setattr(promotion, "promote", fail)

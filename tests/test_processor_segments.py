@@ -2,14 +2,14 @@ from app.core.processing_contracts import Cut
 from app.core.timeline import apply_preferences, union
 
 
-def test_union_sorts_and_does_not_shrink_contained_intervals():
+def test_union_sorts_and_does_not_shrink_contained_intervals() -> None:
     assert union([{"start": 30, "end": 60}, {"start": 35, "end": 40}, {"start": 5, "end": 10}]) == [
         {"start": 5, "end": 10},
         {"start": 30, "end": 60},
     ]
 
 
-def test_only_selected_categories_are_removed():
+def test_only_selected_categories_are_removed() -> None:
     rows: list[Cut] = [
         {"start": 0, "end": 5, "label": "Ad"},
         {"start": 5, "end": 10, "label": "Content"},
@@ -20,7 +20,7 @@ def test_only_selected_categories_are_removed():
     ] == [(0, 5)]
 
 
-def test_editorial_category_cannot_be_directly_selected():
+def test_editorial_category_cannot_be_directly_selected() -> None:
     assert (
         apply_preferences(
             [{"start": 0, "end": 5, "label": "EditorialNonSpeech"}],
@@ -30,7 +30,7 @@ def test_editorial_category_cannot_be_directly_selected():
     )
 
 
-def test_short_island_policy_is_explicit_and_can_be_disabled():
+def test_short_island_policy_is_explicit_and_can_be_disabled() -> None:
     rows: list[Cut] = [
         {"start": 0, "end": 5, "label": "Ad"},
         {"start": 5, "end": 8, "label": "Content"},

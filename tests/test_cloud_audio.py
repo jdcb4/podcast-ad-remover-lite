@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.core import cloud_stt as stt
@@ -19,32 +19,33 @@ from app.core.provider_budget import (
 from app.infra.database import get_db_connection, init_db
 
 
-def fixture(path, count=2400):
+def fixture(path: Path, count: int = 2400) -> MP3:
     frame = b"\xff\xfb\x90\x64" + bytes(413)
     path.write_bytes(b"ID3\x04" + bytes(6) + frame * count + b"TAG" + bytes(125))
     return MP3(path)
 
 
-def test_frame_ranges_and_limits(tmp_path: Path):
+def test_frame_ranges_and_limits(tmp_path: Path) -> None:
     audio = fixture(tmp_path / "x")
     windows = list(audio.windows(40, 450000, 5))
-    assert len(windows) > 2 and windows[-1][1] == audio.count
+    assert len(windows) > 2
+    assert windows[-1][1] == audio.count
     for i, (a, b) in enumerate(windows):
         out = tmp_path / f"{i}.mp3"
         assert not render(out, [(audio, a, b)])
         assert out.stat().st_size <= 450000
         assert MP3(out).count == b - a
     audio.path.write_bytes(b"not an audio file")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsupported MP3 frame at byte 0"):
         MP3(audio.path)
 
 
-def test_resume_and_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_resume_and_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     audio = fixture(tmp_path / "a.mp3", 6000)
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "test")
-    calls = []
+    calls: list[float] = []
 
-    def send(client, clip, key, meta):
+    def send(client: httpx.Client, clip: Path, key: str, meta: stt.Identity) -> dict[str, object]:
         duration = MP3(clip).duration
         calls.append(duration)
         if duration > 120:
@@ -105,12 +106,12 @@ def test_provider_contract(tmp_path: Path, provider: str, model: str) -> None:
     assert stt.normalize(result, 1) == rows
 
 
-def test_bad_responses():
+def test_bad_responses() -> None:
     with pytest.raises(stt.ShortenWindow):
         stt.normalize({"usage": {"seconds": 30}}, 75)
     with pytest.raises(stt.ShortenWindow):
         stt.normalize({"text": "untimed"}, 75)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError, match="finite number"):
         stt.normalize({"segments": [{"start": 0, "end": float("nan"), "text": "oops"}]}, 75)
     with pytest.raises(stt.RateLimitError):
         stt.checked(httpx.Response(429), "openrouter")
@@ -120,7 +121,7 @@ def test_bad_responses():
 
 def test_cloud_settings_preserve_analysis_and_voice(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     from app.web import router as web
 
     monkeypatch.setattr(settings, "CLOUD_AUDIO", True)
@@ -137,11 +138,9 @@ def test_cloud_settings_preserve_analysis_and_voice(
         assert client.get("/admin/ai/cuda/status").status_code == 404
         assert client.post("/admin/ai/cuda/setup").status_code == 404
         page = client.get("/admin/ai/transcription")
-        assert (
-            page.status_code == 200
-            and "stt_provider" in page.text
-            and "GPU acceleration" not in page.text
-        )
+        assert page.status_code == 200
+        assert "stt_provider" in page.text
+        assert "GPU acceleration" not in page.text
         form = {
             "section": "ai_transcription",
             "stt_provider": "openai",
@@ -160,7 +159,7 @@ def test_cloud_settings_preserve_analysis_and_voice(
         ) == ("openai", "whisper-1", "", "custom", "existing", "gemini")
 
 
-def test_stt_separate_claim_limit(isolated_data_dir: Path):
+def test_stt_separate_claim_limit(isolated_data_dir: Path) -> None:
     from app.infra.repository import JobRepository
 
     init_db()
@@ -196,7 +195,7 @@ def test_stt_separate_claim_limit(isolated_data_dir: Path):
 
 def test_upgrade_from_previous_schema_keeps_data_and_backup(
     isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     import sqlite3
 
     from app.infra import database
@@ -238,11 +237,11 @@ def test_upgrade_from_previous_schema_keeps_data_and_backup(
 
 def test_deepinfra_recovers_gap_and_reuses_paid_slices(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     audio = fixture(tmp_path / "audio.mp3")
-    calls = []
+    calls: list[str] = []
 
-    def send(client, clip, key, meta):
+    def send(client: httpx.Client, clip: Path, key: str, meta: stt.Identity) -> dict[str, object]:
         calls.append(meta["stt_route"])
         if len(calls) == 1:
             return {
@@ -270,7 +269,7 @@ def test_deepinfra_recovers_gap_and_reuses_paid_slices(
     assert calls == ["deepinfra", "deepinfra"]
 
 
-def test_zero_duration_word_kept_with_phrase():
+def test_zero_duration_word_kept_with_phrase() -> None:
     rows = stt.normalize(
         {
             "words": [

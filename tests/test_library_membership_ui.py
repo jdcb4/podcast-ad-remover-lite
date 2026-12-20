@@ -1,45 +1,52 @@
 import json
-from types import SimpleNamespace
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from fastapi import Request
 
-from app.core.models import User
+from app.core.models import Subscription, User
 from app.web import library as web_router
 
 
 class FakeLibraryRepository:
-    def __init__(self, initially_member=False):
+    def __init__(self, initially_member: bool = False) -> None:
         self.member = initially_member
 
-    def get_by_id(self, subscription_id):
+    def get_by_id(self, subscription_id: int) -> Subscription | None:
         if subscription_id != 7:
             return None
-        return SimpleNamespace(id=7)
+        return Subscription(
+            id=7,
+            feed_url="https://example.org/feed",
+            is_active=True,
+            created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
 
-    def is_in_user_library(self, user_id, subscription_id):
+    def is_in_user_library(self, user_id: int, subscription_id: int) -> bool:
         return self.member
 
-    def add_to_user_library(self, user_id, subscription_id):
+    def add_to_user_library(self, user_id: int, subscription_id: int) -> bool:
         changed = not self.member
         self.member = True
         return changed
 
-    def remove_from_user_library(self, user_id, subscription_id):
+    def remove_from_user_library(self, user_id: int, subscription_id: int) -> bool:
         changed = self.member
         self.member = False
         return changed
 
-    def count_user_library_members(self, subscription_id):
+    def count_user_library_members(self, subscription_id: int) -> int:
         return 1 if self.member else 0
 
 
 @pytest.mark.asyncio
 async def test_library_membership_can_return_json_without_navigation(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     repository = FakeLibraryRepository()
     monkeypatch.setattr(web_router, "sub_repo", repository)
-    request = SimpleNamespace(headers={"accept": "application/json"})
+    request = Request({"type": "http", "headers": [(b"accept", b"application/json")]})
     user = User(id=42, username="test", password_hash="unused")
 
     response = await web_router.update_user_library_membership(
@@ -63,10 +70,10 @@ async def test_library_membership_can_return_json_without_navigation(
 
 
 @pytest.mark.asyncio
-async def test_library_membership_keeps_redirect_fallback(monkeypatch: pytest.MonkeyPatch):
+async def test_library_membership_keeps_redirect_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     repository = FakeLibraryRepository(initially_member=True)
     monkeypatch.setattr(web_router, "sub_repo", repository)
-    request = SimpleNamespace(headers={"accept": "text/html"})
+    request = Request({"type": "http", "headers": [(b"accept", b"text/html")]})
     user = User(id=42, username="test", password_hash="unused")
 
     response = await web_router.update_user_library_membership(
@@ -82,9 +89,9 @@ async def test_library_membership_keeps_redirect_fallback(monkeypatch: pytest.Mo
     assert repository.member is False
 
 
-def test_dashboard_membership_script_is_progressively_enhanced():
-    template = open("app/web/templates/index.html", encoding="utf-8").read()
-    script = open("app/web/static/js/dashboard-library.js", encoding="utf-8").read()
+def test_dashboard_membership_script_is_progressively_enhanced() -> None:
+    template = Path("app/web/templates/index.html").read_text(encoding="utf-8")
+    script = Path("app/web/static/js/dashboard-library.js").read_text(encoding="utf-8")
 
     assert 'class="shrink-0 library-membership-form"' in template
     assert 'src="/static/js/dashboard-library.js?v={{' in template
@@ -92,9 +99,9 @@ def test_dashboard_membership_script_is_progressively_enhanced():
     assert "library-membership-changed" in script
 
 
-def test_dashboard_view_switch_and_queue_refresh_preserve_page_state():
-    template = open("app/web/templates/index.html", encoding="utf-8").read()
-    script = open("app/web/static/js/dashboard-refresh.js", encoding="utf-8").read()
+def test_dashboard_view_switch_and_queue_refresh_preserve_page_state() -> None:
+    template = Path("app/web/templates/index.html").read_text(encoding="utf-8")
+    script = Path("app/web/static/js/dashboard-refresh.js").read_text(encoding="utf-8")
 
     assert 'id="dashboard-library-region"' in template
     assert 'id="dashboard-podcast-results"' in template
