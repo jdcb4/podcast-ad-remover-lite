@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep public ART19, PodQuiz and numeric post identifiers stable across upgrades. Preserve playback of legacy Libsyn paths tied to a matching public episode ID.
+
 - Move verification from GitHub Actions to `npm run verify:full`. Require local checks of the exact commit and image before promotion. Validate Docker output, isolate migration rehearsals and enforce zero outstanding quality findings.
 
 - Apply the production annotation checks to Python tests. Share typed fixtures and browser helpers, verify playback through HTTP before and after storage cleanup, and reject malformed dependency audit data.

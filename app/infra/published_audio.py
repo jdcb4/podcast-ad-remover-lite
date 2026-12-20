@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from app.core.config import settings
+from app.core.feed_privacy import is_safe_guid
 from app.core.media_storage import safe_path
 from app.infra.database import get_db_connection
 
@@ -17,7 +18,7 @@ AUDIO_TYPES = {
 }
 
 
-def valid_audio_key(key: str) -> bool:
+def valid_audio_key(key: str, *, published_guid: str | None = None) -> bool:
     """Share path rules between the RSS publisher and the audio reader."""
     path = PurePosixPath(key)
     parts = path.parts
@@ -29,6 +30,16 @@ def valid_audio_key(key: str) -> bool:
         return False
     # Pre-attempt paths could be derived from URLs by converting '/' to '_'.
     # Never publish a query or a source URL as part of an enclosure filename.
+    if (
+        published_guid
+        and re.fullmatch(
+            r"https?://traffic\.libsyn\.com/(?:[A-Za-z0-9_-]+/){1,2}[A-Za-z0-9_-]+\.mp3",
+            published_guid,
+        )
+        and re.fullmatch(r"[a-zA-Z0-9_-]+", parts[0])
+        and parts[1:] == (published_guid.replace("/", "_"), "processed.mp3")
+    ):
+        return True
     if any(
         part == ".." or re.search(r"[?#\\\x00-\x1f]|https?:(?:__|//)", unquote(part), re.I)
         for part in parts
@@ -65,17 +76,27 @@ def _revision_owner(path: Path) -> int | None:
 def published_episode_id(key: str) -> int | None:
     path = safe_path(settings.PODCASTS_DIR, key)
     parts = path.relative_to(Path(settings.PODCASTS_DIR).absolute()).parts
-    if not valid_audio_key(key):
+    ordinary_key = valid_audio_key(key)
+    if not ordinary_key and (len(parts) != 3 or parts[-1] != "processed.mp3"):
         return None
     with get_db_connection() as conn:
         # A previously published output remains current during reprocessing. A crash
         # between commit and marker creation must not interrupt playback.
         row = conn.execute(
-            """SELECT e.id FROM episodes e JOIN subscriptions s ON s.id=e.subscription_id
+            """SELECT e.id,e.guid,e.published_guid,e.original_url,s.feed_url
+               FROM episodes e JOIN subscriptions s ON s.id=e.subscription_id
                WHERE e.local_filename=? AND s.slug=? AND s.deletion_status IS NULL
                  AND e.status!='ignored'""",
             (str(path), parts[0]),
         ).fetchone()
+        if not ordinary_key:
+            if not row:
+                return None
+            guid = row["published_guid"] or row["guid"]
+            if not valid_audio_key(key, published_guid=guid) or not is_safe_guid(
+                guid, source_urls=(row["original_url"], row["feed_url"])
+            ):
+                return None
         if row and (len(parts) != 4 or parts[1] == f"episode-{row['id']}"):
             return int(row["id"])
         if len(parts) == 3 and parts[2] == "processed.mp3":

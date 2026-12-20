@@ -144,7 +144,7 @@ def _append_item(
         raise UnsafeFeed(f"Episode {episode.id} needs review before publishing its historical GUID")
     key = key_for(episode.local_filename)
     suffix = Path(key).suffix.lower()
-    if not valid_audio_key(key):
+    if not valid_audio_key(key, published_guid=guid):
         raise UnsafeFeed(f"Episode {episode.id} has an unsupported publication path")
     item = SubElement(channel, "item")
     title = episode.title

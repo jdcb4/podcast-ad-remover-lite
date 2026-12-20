@@ -25,7 +25,12 @@ older snapshot. A private URL copied into a client or external cache before the 
 can still be present there. Rotate affected upstream credentials if necessary.
 
 Merely reading a feed preserves its slug, episode GUIDs and published audio URLs.
-Stable opaque IDs, URNs and safe public permalinks remain valid. If a new episode's
+Stable opaque IDs, URNs and safe public permalinks remain valid. Recognised public
+IDs include ART19 V0 episode locators, PodQuiz quiz numbers and Lex Fridman numeric
+post links. These exact formats cannot carry extra parameters or match the source
+feed or media URL. A legacy Libsyn audio directory derived from a public episode
+ID is valid only when it matches that ID and the committed processed file.
+If a new episode's
 source ID contains a private URL, Lite assigns an opaque public ID at first publication.
 Historical identities require an explicit decision. For example, when an old GUID
 duplicates the private enclosure URL, Lite withholds each affected feed and logs the

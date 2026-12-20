@@ -7,6 +7,13 @@ from urllib.parse import unquote, urlsplit
 # Source feeds can embed links in HTML attributes, escaped HTML and plain text.
 _LINK = re.compile(r"""(?i)(?:https?:)?//[^\s"'<>]+""")
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+# Match the entire literal publisher ID. Decoding before this check could hide
+# extra fields or turn an encoded path into an apparently public identifier.
+_PUBLISHER_ID = re.compile(
+    r"gid://art19-episode-locator/V0/[A-Za-z0-9_-]{43}"
+    r"|https?://www\.podquiz\.com/quiz\.php\?q=pq/[1-9][0-9]{0,7}"
+    r"|https://lexfridman\.com/\?p=[1-9][0-9]{0,7}"
+)
 
 
 def public_text(value: str) -> str:
@@ -25,7 +32,7 @@ def is_safe_guid(guid: str, *, source_urls: tuple[str, ...] = ()) -> bool:
         source = unquote(html.unescape(url)).strip()
         if source and text.partition("#")[0].casefold() == source.partition("#")[0].casefold():
             return False
-    if not _LINK.search(text):
+    if _PUBLISHER_ID.fullmatch(guid) or not _LINK.search(text):
         return True
     try:
         parts = urlsplit(text)

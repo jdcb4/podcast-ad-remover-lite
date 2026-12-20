@@ -1,5 +1,6 @@
 """Exercise publication policy via the same routers used by clients, without startup jobs."""
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from xml.etree.ElementTree import fromstring
@@ -129,13 +130,74 @@ def test_unsafe_published_identity_fails_closed_without_rewriting(
         )
 
 
-def test_public_permalink_keeps_its_identity(client: TestClient) -> None:
-    guid = "https://blog.example/releases/19"
+@pytest.mark.parametrize(
+    "guid",
+    [
+        "https://blog.example/releases/19",
+        "gid://art19-episode-locator/V0/" + "a_B-123" * 6 + "Z",
+        "http://www.podquiz.com/quiz.php?q=pq/1234",
+        "https://lexfridman.com/?p=1234",
+    ],
+)
+def test_public_permalink_keeps_its_identity(client: TestClient, guid: str) -> None:
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET published_guid=? WHERE id=19", (guid,))
         conn.commit()
     assert public_guid(guid, 19) == guid
-    assert fromstring(client.get(PUBLIC).content).findtext("channel/item/guid") == guid
+    assert public_guid(guid, 19, source_urls=(guid,)) == "urn:podcast-ad-remover-lite:episode:19"
+    for path in (PUBLIC, GLOBAL, PERSONAL):
+        assert fromstring(client.get(path).content).findtext("channel/item/guid") == guid
+
+
+@pytest.mark.parametrize(
+    "guid",
+    [
+        "https://lexfridman.com/?p=1234&token=private",
+        "https://lexfridman.com/?p=1234%26token=private",
+        "https://other.example/?p=1234",
+        "http://www.podquiz.com/quiz.php?q=pq/1234#private",
+        "http://www.podquiz.com/quiz.php?q=secret",
+        "gid://art19-episode-locator/V0/" + "a" * 43 + "?token=secret",
+        "gid://art19-episode-locator/V0/" + "a" * 42,
+    ],
+)
+def test_similar_identifiers_remain_private(guid: str) -> None:
+    assert public_guid(guid, 19) == "urn:podcast-ad-remover-lite:episode:19"
+
+
+def test_libsyn_key_is_bound_to_the_public_identifier() -> None:
+    guid = "https://traffic.libsyn.com/a/b/ep-2.mp3"
+    key = f"show/{guid.replace('/', '_')}/processed.mp3"
+    assert valid_audio_key(key, published_guid=guid)
+    assert not valid_audio_key(key)
+    assert not valid_audio_key(key, published_guid=guid + "?secret")
+    assert not valid_audio_key(key, published_guid=guid.replace("ep-2", "ep-3"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Legacy colon filenames require a POSIX filesystem")
+@pytest.mark.parametrize(
+    "guid",
+    ["http://traffic.libsyn.com/example/show_1.mp3", "https://traffic.libsyn.com/a/b/ep-2.mp3"],
+)
+def test_legacy_libsyn_path_requires_matching_public_guid(client: TestClient, guid: str) -> None:
+    key = f"show/{guid.replace('/', '_')}/processed.mp3"
+    path = write_audio(key)
+    with get_db_connection() as conn:
+        conn.execute("UPDATE episodes SET local_filename=? WHERE id=19", (str(path),))
+        conn.commit()
+    assert client.get(f"/audio/{key}").status_code == 404
+    with get_db_connection() as conn:
+        conn.execute("UPDATE episodes SET published_guid=? WHERE id=19", (guid,))
+        conn.commit()
+    item = fromstring(client.get(GLOBAL).content).find("channel/item")
+    assert item is not None
+    assert item.findtext("guid") == guid
+    assert client.get(f"/audio/{key}", headers={"Range": "bytes=1-3"}).content == b"ell"
+    with get_db_connection() as conn:
+        conn.execute("UPDATE episodes SET original_url=? WHERE id=19", (guid,))
+        conn.commit()
+    assert client.get(GLOBAL).status_code == 503
+    assert client.get(f"/audio/{key}").status_code == 404
 
 
 def test_legacy_enclosure_keys_preserve_urns_but_omit_embedded_source_urls() -> None:
