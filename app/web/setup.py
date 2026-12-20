@@ -2,28 +2,39 @@
 
 import secrets
 import time
+from typing import Annotated, Literal, TypedDict
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from app.core.config import settings as runtime_settings
 from app.core.provider_settings import MODEL_FIELDS, credential
 from app.core.url_utils import validate_http_url
-from app.infra.database import get_db_connection
+from app.core.utils import get_global_settings
+from app.infra.admin_settings import Setup, finish_setup
 from app.web.auth import require_admin
+from app.web.forms import text_form
 
-router = APIRouter()
-_DRAFTS = {}
+router = APIRouter(dependencies=[Depends(require_admin)])
+
+
+class Draft(TypedDict):
+    baseline: dict[str, object]
+    changes: dict[str, str | int | None]
+    expires: float
+
+
+_DRAFTS: dict[str, Draft] = {}
 _TTL = 1800
 
 
-def draft_for(request, values):
+def draft_for(request: Request, values: dict[str, object]) -> Draft:
     now = time.monotonic()
     for token in list(_DRAFTS):
         if _DRAFTS[token]["expires"] < now:
             del _DRAFTS[token]
     token = request.session.get("setup_draft")
-    if token not in _DRAFTS:
+    if not isinstance(token, str) or token not in _DRAFTS:
         token = secrets.token_urlsafe(24)
         request.session["setup_draft"] = token
         _DRAFTS[token] = {"baseline": dict(values), "changes": {}, "expires": now + _TTL}
@@ -32,11 +43,13 @@ def draft_for(request, values):
     return draft
 
 
-def discard(request):
-    _DRAFTS.pop(request.session.pop("setup_draft", None), None)
+def discard(request: Request) -> None:
+    token = request.session.pop("setup_draft", None)
+    if isinstance(token, str):
+        _DRAFTS.pop(token, None)
 
 
-def _label(key):
+def _label(key: str) -> str:
     labels = {
         "app_external_url": "Application URL",
         "active_ai_provider": "Analysis provider",
@@ -49,11 +62,17 @@ def _label(key):
     return labels.get(key, key.replace("default_", "").replace("_", " ").capitalize())
 
 
-def render(request, step, draft, error=None, entered=None):
+def render(
+    request: Request,
+    step: int,
+    draft: Draft,
+    error: str | None = None,
+    entered: dict[str, str] | None = None,
+) -> HTMLResponse:
     from app.web.views import admin_context, templates
 
     context = admin_context(request, "setup")
-    effective = {**context["settings"], **draft["changes"]}
+    effective = {**draft["baseline"], **draft["changes"]}
     context.update(
         step=max(1, min(5, step)),
         settings=effective,
@@ -64,7 +83,7 @@ def render(request, step, draft, error=None, entered=None):
         },
     )
     context["credential_configured"] = bool(
-        credential(effective.get("active_ai_provider", "gemini"), effective)
+        credential(str(effective.get("active_ai_provider", "gemini")), effective)
     )
     return templates.TemplateResponse(
         request=request, name="admin/setup.html", context=context, status_code=400 if error else 200
@@ -72,28 +91,28 @@ def render(request, step, draft, error=None, entered=None):
 
 
 @router.get("/admin/setup")
-async def setup(request: Request, step: int = 1, user=Depends(require_admin)):
-    from app.web.views import get_global_settings
+async def setup(request: Request, step: int = 1) -> HTMLResponse:
 
     return render(request, step, draft_for(request, get_global_settings()))
 
 
 @router.post("/admin/setup")
 async def save_setup(
-    request: Request, step: int = Form(1), action: str = Form("next"), user=Depends(require_admin)
-):
-    from app.web.views import get_global_settings
+    request: Request,
+    step: Annotated[int, Form(ge=1, le=5)] = 1,
+    action: Annotated[Literal["finish", "dismiss", "next", "skip"], Form()] = "next",
+) -> Response:
 
     values = get_global_settings()
     if action == "dismiss":
         discard(request)
-        with get_db_connection() as conn:
-            conn.execute("UPDATE app_settings SET onboarding_status='dismissed' WHERE id=1")
-            conn.commit()
+        finish_setup(Setup(onboarding_status="dismissed"), values)
         return RedirectResponse("/", status_code=303)
     token = request.session.get("setup_draft")
     if action == "finish" and (
-        token not in _DRAFTS or _DRAFTS[token]["expires"] < time.monotonic()
+        not isinstance(token, str)
+        or token not in _DRAFTS
+        or _DRAFTS[token]["expires"] < time.monotonic()
     ):
         discard(request)
         return RedirectResponse(
@@ -101,31 +120,18 @@ async def save_setup(
         )
     draft = draft_for(request, values)
     if action == "finish":
-        changes = draft["changes"]
-        with get_db_connection() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            current = dict(conn.execute("SELECT * FROM app_settings WHERE id=1").fetchone())
-            conflicts = [key for key in changes if current.get(key) != draft["baseline"].get(key)]
-            if conflicts:
-                conn.rollback()
-                return render(
-                    request,
-                    5,
-                    draft,
-                    "Settings changed elsewhere. Cancel and restart setup to review the current values.",
-                )
-            updates = {**changes, "onboarding_status": "completed"}
-            conn.execute(
-                "UPDATE app_settings SET "
-                + ", ".join(f"{key}=?" for key in updates)
-                + " WHERE id=1",
-                tuple(updates.values()),
+        changes = Setup.model_validate({**draft["changes"], "onboarding_status": "completed"})
+        if not finish_setup(changes, draft["baseline"]):
+            return render(
+                request,
+                5,
+                draft,
+                "Settings changed elsewhere. Cancel and restart setup to review the current values.",
             )
-            conn.commit()
         discard(request)
         return RedirectResponse("/#add", status_code=303)
-    form = await request.form()
-    updates = {}
+    form = await text_form(request)
+    updates: dict[str, str | int | None] = {}
     try:
         if step == 1:
             url = str(form.get("app_external_url", "")).strip()
@@ -174,7 +180,7 @@ async def save_setup(
     return RedirectResponse(f"/admin/setup?step={step + 1}", status_code=303)
 
 
-def _analysis_settings(form, current: dict) -> dict[str, str]:
+def _analysis_settings(form: dict[str, str], current: dict[str, object]) -> dict[str, str]:
     from app.core.provider_readiness import provider_configuration_error
 
     updates: dict[str, str] = {}

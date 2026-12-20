@@ -1,24 +1,27 @@
 import asyncio
 import logging
 from pathlib import Path
+from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from app.api.v2.schemas import EpisodeSummary
 from app.core.artwork import effective_artwork_url
+from app.core.models import User
 from app.core.permissions import can_manage_subscription as _can_manage_subscription
 from app.core.processor import Processor
 from app.core.speech import speech_ready
 from app.core.time_utils import with_utc_timestamps
 from app.core.utils import get_global_settings
-from app.infra.database import get_db_connection
+from app.infra.published_audio import AUDIO_TYPES
 from app.web.auth import (
     require_admin,
     require_auth,
 )
 from app.web.template_filters import format_duration
-from app.web.users import _active_users
+from app.web.users import active_users
 from app.web.views import (
     ep_repo,
     generate_rss_links,
@@ -35,23 +38,29 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _retention_values(stored):
-    retention_days = (
-        stored.get("retention_days") if stored.get("retention_days") is not None else 30
+class EpisodeCard(EpisodeSummary):
+    discovered_at: str | None
+    is_manual_download: bool
+
+
+def _retention_values(stored: dict[str, Any]) -> tuple[int, int, int]:
+    def value(key: str, default: int) -> int:
+        raw = stored.get(key)
+        return default if raw is None else int(raw)
+
+    return (
+        value("retention_days", 30),
+        value("manual_retention_days", 14),
+        value("retention_limit", 1),
     )
-    manual_retention_days = (
-        stored.get("manual_retention_days")
-        if stored.get("manual_retention_days") is not None
-        else 14
-    )
-    retention_limit = (
-        stored.get("retention_limit") if stored.get("retention_limit") is not None else 1
-    )
-    return retention_days, manual_retention_days, retention_limit
+
+
+def _basename(path: str | None) -> str:
+    return path.split("/")[-1] if path else ""
 
 
 @router.get("/episodes/{episode_id}/audio")
-async def play_episode(episode_id: int, download: bool = False):
+def play_episode(episode_id: int, download: bool = False) -> RedirectResponse:
     from app.core.config import settings as app_settings
 
     episode = ep_repo.get_by_id(episode_id)
@@ -63,29 +72,32 @@ async def play_episode(episode_id: int, download: bool = False):
 
     try:
         if (
-            not path.is_relative_to(root)
+            path.suffix.lower() not in AUDIO_TYPES
+            or not path.is_relative_to(root)
             or not resolve(path.relative_to(root).as_posix()).is_file()
         ):
             raise HTTPException(404, "Published audio not found")
-    except (OSError, StorageUnavailable):
-        raise HTTPException(503, "Media storage unavailable")
+    except (OSError, StorageUnavailable) as exc:
+        raise HTTPException(503, "Media storage unavailable") from exc
     url = "/audio/" + quote(path.relative_to(root).as_posix(), safe="/")
     return RedirectResponse(url + ("?download=true" if download else ""), status_code=307)
 
 
-@router.get("/subscriptions/{id}", response_class=HTMLResponse)
-async def view_subscription(request: Request, id: int):
-    sub = sub_repo.get_by_id(id)
+@router.get("/subscriptions/{subscription_id}", response_class=HTMLResponse)
+async def view_subscription(request: Request, subscription_id: int) -> Response:
+    sub = sub_repo.get_by_id(subscription_id)
     if not sub:
         return RedirectResponse(url="/")
 
     # Initial page size for lazy loading
-    INITIAL_PAGE_SIZE = 20
+    initial_page_size = 20
 
     # Get first batch of episodes using pagination
-    episodes = ep_repo.get_by_subscription_paginated(id, limit=INITIAL_PAGE_SIZE, offset=0)
-    total_episodes = ep_repo.count_by_subscription(id)
-    has_more = total_episodes > INITIAL_PAGE_SIZE
+    episodes = ep_repo.get_by_subscription_paginated(
+        subscription_id, limit=initial_page_size, offset=0
+    )
+    total_episodes = ep_repo.count_by_subscription(subscription_id)
+    has_more = total_episodes > initial_page_size
 
     # Generate Links
     global_settings = get_global_settings()
@@ -100,12 +112,7 @@ async def view_subscription(request: Request, id: int):
 
     # Get total listen count for this subscription
     total_listens = ep_repo.get_subscription_listen_count(sub.id)
-    with get_db_connection() as conn:
-        user_library_row = conn.execute(
-            "SELECT COUNT(*) as count FROM user_subscriptions WHERE subscription_id = ?",
-            (sub.id,),
-        ).fetchone()
-        user_library_count = user_library_row["count"] if user_library_row else 0
+    user_library_count = sub_repo.count_user_library_members(sub.id)
 
     return templates.TemplateResponse(
         request=request,
@@ -121,50 +128,52 @@ async def view_subscription(request: Request, id: int):
             "can_manage_subscription": _can_manage_subscription(user, sub),
             "owner_username": sub_repo.get_owner_username(sub.id),
             "user_library_count": user_library_count,
-            "active_users": _active_users() if user and user.is_admin else [],
-            "basename": lambda p: p.split("/")[-1] if p else "",
+            "active_users": active_users() if user and user.is_admin else [],
+            "basename": _basename,
             "format_duration": format_duration,
             "total_listens": total_listens,
             "total_episodes": total_episodes,
             "has_more": has_more,
-            "page_size": INITIAL_PAGE_SIZE,
+            "page_size": initial_page_size,
             "settings": global_settings,
             "artwork_url": effective_artwork_url(sub),
         },
     )
 
 
-@router.get("/api/subscriptions/{id}/episodes")
+@router.get("/api/subscriptions/{subscription_id}/episodes")
 async def get_subscription_episodes_api(
     request: Request,
-    id: int,
+    subscription_id: int,
     *,
     limit: int = 20,
     offset: int = 0,
     search: str | None = None,
-    filter: str = "all",
-    user=Depends(require_auth),
-):
+    category: Annotated[str, Query(alias="filter")] = "all",
+    user: Annotated[User, Depends(require_auth)],
+) -> dict[str, Any]:
     """Return episodes for a subscription as JSON for lazy loading. Supports search by title."""
-    sub = sub_repo.get_by_id(id)
+    sub = sub_repo.get_by_id(subscription_id)
     if not sub:
         raise HTTPException(status_code=404, detail="Subscription not found")
 
     if (
         limit < 1
         or limit > 100
-        or offset < 0
-        or filter not in {"all", "completed", "manual", "not-downloaded", "ignored", "played"}
+        or not 0 <= offset <= 2_147_483_647
+        or category not in {"all", "completed", "manual", "not-downloaded", "ignored", "played"}
     ):
         raise HTTPException(422, "Invalid episode pagination or filter")
     # Filter before pagination, with the same predicates for the count.
     episodes = ep_repo.get_by_subscription_paginated(
-        id, limit=limit, offset=offset, search=search, filter=filter
+        subscription_id, limit=limit, offset=offset, search=search, category=category
     )
-    total = ep_repo.count_by_subscription(id, search=search, filter=filter)
+    total = ep_repo.count_by_subscription(subscription_id, search=search, category=category)
 
     # Convert sqlite rows to dicts, every timestamp Z-suffixed for the browser
-    episodes_data = [with_utc_timestamps(ep) for ep in episodes]
+    episodes_data = [
+        EpisodeCard.model_validate(with_utc_timestamps(dict(ep))).model_dump() for ep in episodes
+    ]
 
     return {
         "episodes": episodes_data,
@@ -183,16 +192,16 @@ async def get_subscription_episodes_api(
     }
 
 
-@router.post("/subscriptions/{id}/settings")
+@router.post("/subscriptions/{subscription_id}/settings")
 async def update_settings(
-    id: int,
+    subscription_id: int,
     background_tasks: BackgroundTasks,
     *,
     remove_ads: bool = Form(False),
     remove_promos: bool = Form(False),
     remove_intros: bool = Form(False),
     remove_outros: bool = Form(False),
-    custom_instructions: str = Form(None),
+    custom_instructions: str | None = Form(None, max_length=10000),
     append_summary: bool = Form(False),
     append_title_intro: bool = Form(False),
     ai_rewrite_description: bool = Form(False),
@@ -213,9 +222,9 @@ async def update_settings(
     remove_non_editorial_non_speech: bool | None = Form(None),
     minimum_retained_seconds: float | None = Form(None),
     timeline_settings_present: bool = Form(False),
-    user=Depends(require_auth),
-):
-    sub = sub_repo.get_by_id(id)
+    user: Annotated[User, Depends(require_auth)],
+) -> RedirectResponse:
+    sub = sub_repo.get_by_id(subscription_id)
     if not sub:
         raise HTTPException(status_code=404, detail="Subscription not found")
     if not _can_manage_subscription(user, sub):
@@ -223,6 +232,11 @@ async def update_settings(
             status_code=403, detail="Only admins and the podcast owner can change podcast settings"
         )
 
+    if (
+        min(retention_limit, retention_days, manual_retention_days) < 0
+        or max(retention_limit, retention_days, manual_retention_days) > 2_147_483_647
+    ):
+        raise HTTPException(422, "Invalid retention settings")
     if remove_editorial_non_speech or inherit_custom_instructions or append_summary:
         raise HTTPException(
             422, "Editorial removal and global classification guidance were retired in v2"
@@ -268,7 +282,7 @@ async def update_settings(
     custom_instructions = (custom_instructions or "").strip() or None
 
     sub_repo.update_settings(
-        id,
+        subscription_id,
         remove_ads=remove_ads,
         remove_promos=remove_promos,
         remove_intros=remove_intros,
@@ -297,28 +311,38 @@ async def update_settings(
     # Trigger processing if any ads/promos settings were changed
     proc = Processor()
 
-    async def post_update_tasks(sub_id):
+    async def post_update_tasks(sub_id: int) -> None:
         await asyncio.to_thread(reconcile_artwork_and_feeds, [sub_id])
         await proc.cleanup_old_episodes()
         await proc.check_feeds(sub_id)
         await proc.process_queue()
 
-    background_tasks.add_task(post_update_tasks, id)
-    return RedirectResponse(url=f"/subscriptions/{id}", status_code=303)
+    background_tasks.add_task(post_update_tasks, subscription_id)
+    return RedirectResponse(url=f"/subscriptions/{subscription_id}", status_code=303)
+
+
+@router.post("/subscriptions/{subscription_id}/network", dependencies=[Depends(require_admin)])
+async def set_network_trust(
+    subscription_id: int, trusted: Annotated[bool, Form()] = False
+) -> RedirectResponse:
+    from app.core.config import settings
+
+    if trusted and not settings.ALLOW_PRIVATE_FEEDS:
+        raise HTTPException(409, "Private feed access is disabled on this installation")
+    if not sub_repo.set_network_trust(subscription_id, trusted):
+        raise HTTPException(404, "Podcast not found")
+    return RedirectResponse(url=f"/subscriptions/{subscription_id}", status_code=303)
 
 
 @router.post("/subscriptions/{subscription_id}/pause")
 async def pause_subscription(
-    subscription_id: int, processing_paused: bool = Form(False), user=Depends(require_admin)
-):
-    with get_db_connection() as conn:
-        result = conn.execute(
-            "UPDATE subscriptions SET processing_paused=? WHERE id=? AND deletion_status IS NULL",
-            (int(processing_paused), subscription_id),
-        )
-        if not result.rowcount:
-            raise HTTPException(404, "Podcast not found")
-        conn.commit()
+    subscription_id: int,
+    processing_paused: bool = Form(False),
+    *,
+    _user: Annotated[User, Depends(require_admin)],
+) -> RedirectResponse:
+    if not sub_repo.set_paused(subscription_id, processing_paused):
+        raise HTTPException(404, "Podcast not found")
     return RedirectResponse(
         f"/subscriptions/{subscription_id}#processing-settings", status_code=303
     )

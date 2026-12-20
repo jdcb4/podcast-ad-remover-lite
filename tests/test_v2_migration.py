@@ -78,3 +78,48 @@ def test_v2_refuses_to_rewrite_leased_job(isolated_data_dir: Path, monkeypatch: 
         conn.commit()
     with pytest.raises(RuntimeError, match="drain running jobs"):
         init_db()
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "retry_scheduled", "rate_limited"])
+def test_access_migration_updates_only_compatible_frozen_jobs(
+    isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from app.core.processing_contracts import validate_snapshot
+    from app.core.timeline import make_snapshot
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            database,
+            "FORMAL_MIGRATIONS",
+            [m for m in database.FORMAL_MIGRATIONS if m[0] != database.ACCESS_MIGRATION],
+        )
+        init_db()
+    frozen = make_snapshot(
+        {"remove_ads": False}, {"active_ai_provider": "openai", "openai_model": "chosen"}
+    )
+    frozen["prompt"] = "already frozen"
+    old = {
+        **frozen,
+        "options": {**frozen["options"], "remove_editorial_non_speech": False},
+        "migration": "v2",
+    }
+    changed = json.dumps(old)
+    unknown = json.dumps({**old, "schema_version": 123})
+    with get_db_connection() as conn:
+        conn.executemany(
+            "INSERT INTO jobs(episode_id,status,processing_snapshot) VALUES(?,?,?)",
+            [
+                (1, state, changed),
+                (2, state, unknown),
+                (3, state, "[invalid"),
+                (4, "completed", changed),
+            ],
+        )
+        conn.commit()
+    init_db()
+    with get_db_connection() as conn:
+        snapshots = [
+            r[0] for r in conn.execute("SELECT processing_snapshot FROM jobs ORDER BY episode_id")
+        ]
+    assert validate_snapshot(json.loads(snapshots[0])) == frozen
+    assert snapshots[1:] == [unknown, "[invalid", changed]

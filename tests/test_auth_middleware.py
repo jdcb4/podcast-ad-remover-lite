@@ -15,7 +15,7 @@ from app.web.middleware import feed_auth_middleware
 def make_request(
     path: str,
     headers: dict[str, str] | None = None,
-    session: dict | None = None,
+    session: dict[str, object] | None = None,
     query_string: str = "",
     method: str = "GET",
 ) -> Request:
@@ -53,9 +53,9 @@ async def test_auth_disabled_rejects_cross_origin_management_writes(
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET auth_enabled = 0 WHERE id = 1")
         conn.commit()
-    calls = []
+    calls: list[str] = []
 
-    async def call_next(request):
+    async def call_next(request: Request) -> Response:
         calls.append(request.url.path)
         return Response("ok")
 
@@ -114,9 +114,9 @@ async def test_dashboard_auth_redirects_management_but_allows_public_subscribe(
 ):
     init_db()
     enable_dashboard_auth()
-    calls = []
+    calls: list[str] = []
 
-    async def call_next(request):
+    async def call_next(request: Request) -> Response:
         calls.append(request.url.path)
         return Response("ok")
 
@@ -133,9 +133,9 @@ async def test_dashboard_auth_redirects_management_but_allows_public_subscribe(
 async def test_dashboard_auth_bypasses_feed_paths_for_feed_auth_middleware(isolated_data_dir: Path):
     init_db()
     enable_dashboard_auth()
-    calls = []
+    calls: list[str] = []
 
-    async def call_next(request):
+    async def call_next(request: Request) -> Response:
         calls.append(request.url.path)
         return Response("ok")
 
@@ -149,9 +149,9 @@ async def test_dashboard_auth_bypasses_feed_paths_for_feed_auth_middleware(isola
 async def test_feed_auth_mode_is_independent_from_dashboard_auth(isolated_data_dir: Path):
     init_db()
     set_feed_auth(enabled=False)
-    calls = []
+    calls: list[str] = []
 
-    async def call_next(request):
+    async def call_next(request: Request) -> Response:
         calls.append(request.url.path)
         return Response("ok")
 
@@ -173,9 +173,9 @@ async def test_feed_auth_accepts_valid_feed_token_and_rejects_revoked_token(
     set_feed_auth(enabled=True)
     token_repo = FeedTokenRepository()
     token = token_repo.create(name="pytest")
-    calls = []
+    calls: list[str] = []
 
-    async def call_next(request):
+    async def call_next(request: Request) -> Response:
         calls.append(request.url.path)
         return Response("ok")
 
@@ -200,9 +200,9 @@ async def test_feed_auth_accepts_hashed_standalone_basic_auth(isolated_data_dir:
     init_db()
     set_feed_auth(enabled=True, username="feeduser", password_hash=hash_password("feedpass"))
     credentials = base64.b64encode(b"feeduser:feedpass").decode("ascii")
-    calls = []
+    calls: list[str] = []
 
-    async def call_next(request):
+    async def call_next(request: Request) -> Response:
         calls.append(request.url.path)
         return Response("ok")
 

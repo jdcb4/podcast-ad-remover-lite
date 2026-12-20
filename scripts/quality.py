@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 PY = ["app", "scripts", "tests", "Documentation/cloud_audio_lab.py"]
-JS = ["app/web/static/js", "tests", "scripts", "tailwind.config.js"]
+JS = ["frontend", "tests", "scripts", "tailwind.config.js"]
 BASE = Path("quality-debt.txt")
 HARD = {
     "C901",
@@ -172,8 +172,10 @@ def main() -> int:
     args = parser.parse_args()
     check_roots()
     if not args.measure:
+        print(run("npm", "run", "check:browser"))
         print(run(sys.executable, "scripts/check_lengths.py", *PY))
         print(run("ruff", "format", "--check", *PY))
+        print(run("ruff", "check", "--select", "ANN", "app"))
         print(run("oxfmt", "--check", *js_files()))
     issues = list(diagnostics())
     stats = Counter(i.rule for i in issues)

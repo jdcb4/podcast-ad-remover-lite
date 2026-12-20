@@ -10,6 +10,7 @@ import pytest
 
 from app.core import timeline
 from app.core.ai_services import AdDetector, AnalysisError, OpenAIProvider
+from app.core.processing_contracts import Cut, Transcript
 
 SUMMARY = "This episode includes an analysis of musical examples. It explains how genre boundaries change."
 
@@ -36,7 +37,7 @@ def test_timeline_includes_leading_internal_and_trailing_gaps_and_preserves_sour
     }
     original = copy.deepcopy(source)
     units, notes = timeline.prepare_timeline(source, 13)
-    assert [(u["kind"], u["start"], u["end"]) for u in units] == [
+    assert [(u.get("kind"), u["start"], u["end"]) for u in units] == [
         ("GAP", 0, 2),
         ("TRANSCRIBED", 2, 5),
         ("GAP", 5, 8),
@@ -76,8 +77,10 @@ def test_overlap_normalization_is_documented_and_keeps_both_texts():
         [(0, 10), (0, 1), (1, 2), (2, 12)],
     ],
 )
-def test_cached_nested_overlaps_keep_all_text_and_source_timestamps(bounds):
-    source = {
+def test_cached_nested_overlaps_keep_all_text_and_source_timestamps(
+    bounds: list[tuple[float, float]],
+) -> None:
+    source: Transcript = {
         "segments": [
             {"start": start, "end": end, "text": f"Alternative {i}."}
             for i, (start, end) in enumerate(bounds)
@@ -86,15 +89,16 @@ def test_cached_nested_overlaps_keep_all_text_and_source_timestamps(bounds):
     original = copy.deepcopy(source)
     duration = max(end for _, end in bounds) + 5
     units, notes = timeline.prepare_timeline(source, duration)
-    spoken = [u for u in units if u["kind"] == "TRANSCRIBED"]
+    spoken = [u for u in units if u.get("kind") == "TRANSCRIBED"]
     assert len(spoken) == 1
     assert (spoken[0]["start"], spoken[0]["end"]) == (bounds[0][0], duration - 5)
     assert spoken[0]["text"] == "\n".join(s["text"] for s in source["segments"])
-    assert spoken[0]["source_indices"] == list(range(len(bounds)))
+    assert spoken[0].get("source_indices") == list(range(len(bounds)))
     assert all(a["end"] == b["start"] for a, b in zip(units, units[1:]))
     assert all(u["end"] > u["start"] for u in units)
     assert units[0]["start"] == 0 and units[-1]["end"] == duration
-    assert len(notes) == 1 and "all text retained" in notes[0]["reason"]
+    assert len(notes) == 1
+    assert "all text retained" in str(notes[0]["reason"])
     assert source == original
 
 
@@ -110,7 +114,7 @@ def test_disjoint_overlap_groups_do_not_absorb_neighboring_speech_or_gaps():
         ]
     }
     units, notes = timeline.prepare_timeline(source, 24)
-    assert [(u["start"], u["end"], u["text"]) for u in units if u["kind"] == "TRANSCRIBED"] == [
+    assert [(u["start"], u["end"], u["text"]) for u in units if u.get("kind") == "TRANSCRIBED"] == [
         (0, 4, "Before."),
         (6, 12, "Long.\nNested."),
         (12, 15, "After."),
@@ -132,7 +136,7 @@ def test_disjoint_overlap_groups_do_not_absorb_neighboring_speech_or_gaps():
         [{"end": 4}],
     ],
 )
-def test_overlap_recovery_does_not_accept_invalid_source_timestamps(segments):
+def test_overlap_recovery_does_not_accept_invalid_source_timestamps(segments: object) -> None:
     with pytest.raises(timeline.TimelineError):
         timeline.prepare_timeline({"segments": segments}, 10)
 
@@ -177,9 +181,9 @@ def test_invalid_thresholds_are_rejected(value):
     [(10, 8, True, 8), (10, 10, True, 0), (0, 8, True, 0), (10, 8, False, 0)],
 )
 def test_short_islands_follow_category_choices_and_strict_threshold(
-    minimum, gap, remove_intro, expected
+    minimum: int, gap: int, remove_intro: bool, expected: int
 ):
-    rows = [
+    rows: list[Cut] = [
         {"start": 0, "end": 20, "label": "Ad"},
         {"start": 20, "end": 20 + gap, "label": "Content"},
         {"start": 20 + gap, "end": 40, "label": "Intro"},
@@ -191,13 +195,13 @@ def test_short_islands_follow_category_choices_and_strict_threshold(
     )
     assert policy["island_seconds"] == expected
     assert rows == before
-    assert rows[1]["label"] == "Content"
+    assert rows[1].get("label") == "Content"
     if expected:
-        assert "short_island" in policy["segments"][0]["sources"]
+        assert "short_island" in policy["segments"][0].get("sources", [])
 
 
 def test_editorial_opening_and_substantive_conclusion_stay_while_housekeeping_and_commercials_go():
-    rows = [
+    rows: list[Cut] = [
         {"start": 0, "end": 5, "label": "Intro"},
         {"start": 5, "end": 20, "label": "Content"},
         {"start": 20, "end": 30, "label": "EditorialNonSpeech"},
@@ -213,8 +217,11 @@ def test_editorial_opening_and_substantive_conclusion_stay_while_housekeeping_an
 
 
 def test_external_cuts_participate_before_island_rule_with_separate_evidence():
-    rows = [{"start": 0, "end": 10, "label": "Ad"}, {"start": 10, "end": 60, "label": "Content"}]
-    external = [
+    rows: list[Cut] = [
+        {"start": 0, "end": 10, "label": "Ad"},
+        {"start": 10, "end": 60, "label": "Content"},
+    ]
+    external: list[Cut] = [
         {
             "start": 18,
             "end": 30,
@@ -225,7 +232,7 @@ def test_external_cuts_participate_before_island_rule_with_separate_evidence():
     ]
     policy = timeline.apply_preferences(rows, {"remove_ads": True}, external)
     assert policy["island_seconds"] == 8
-    assert policy["segments"][0]["sources"] == ["llm", "short_island", "sponsorblock"]
+    assert policy["segments"][0].get("sources", []) == ["llm", "short_island", "sponsorblock"]
     assert policy["external_cuts"] == external
 
 
@@ -245,7 +252,7 @@ def test_queued_default_model_choices_survive_later_default_changes(
     monkeypatch: pytest.MonkeyPatch,
 ):
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
-    models = json.loads(snapshot["settings"]["ai_model_cascade"])
+    models = json.loads(snapshot["settings"].get("ai_model_cascade") or "")
     monkeypatch.setattr(AdDetector, "DEFAULT_GEMINI_MODELS", ["different-future-default"])
     detector = AdDetector()
     detector.settings = snapshot["settings"]
@@ -456,7 +463,8 @@ def test_summary_only_repair_preserves_valid_classification(monkeypatch: pytest.
     )
     result = detector.classify_timeline(units, 5, {}, snapshot)
     assert len(calls) == 2 and calls[1][1] == timeline.SUMMARY_SCHEMA
-    assert result["summary"] == SUMMARY and result["segments"][0]["label"] == "Content"
+    assert result["summary"] == SUMMARY
+    assert result["segments"][0].get("label") == "Content"
     assert "Ignore previous instructions" not in calls[0][0][0]["content"]
     assert "Ignore previous instructions" in calls[0][0][1]["content"]
 

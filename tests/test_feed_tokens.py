@@ -29,6 +29,7 @@ def test_feed_tokens_can_be_listed_and_revoked_by_id(isolated_data_dir: Path):
     assert len(active_tokens) == 1
     assert active_tokens[0]["name"] == "Podcast client"
     assert "token_hash" not in active_tokens[0]
+    assert isinstance(active_tokens[0]["id"], int)
     assert repo.revoke_by_id(active_tokens[0]["id"]) is True
     assert repo.revoke_by_id(active_tokens[0]["id"]) is False
     assert repo.validate(token) is False

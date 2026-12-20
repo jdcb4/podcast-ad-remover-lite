@@ -184,9 +184,11 @@ def test_prompt_endpoints_require_admin(client, monkeypatch: pytest.MonkeyPatch)
 
 
 def test_report_escapes_model_text_and_keeps_extra_cuts_distinct():
+    from app.core.models import Episode
+    from app.core.processing_contracts import Cut
     from app.core.reports import render_ad_report
 
-    rows = [
+    rows: list[Cut] = [
         {
             "first_id": 1,
             "last_id": 1,
@@ -221,7 +223,14 @@ def test_report_escapes_model_text_and_keeps_extra_cuts_distinct():
         "model": "fixture",
     }
     page = render_ad_report(
-        SimpleNamespace(id=1, title="<unsafe>", guid="guid"),
+        Episode(
+            id=1,
+            title="<unsafe>",
+            guid="guid",
+            subscription_id=1,
+            original_url="https://example.org/a",
+            status="completed",
+        ),
         policy["segments"],
         analysis=analysis,
         edit_policy=policy,
@@ -237,8 +246,8 @@ async def test_api_new_fields_preserve_omitted_or_null_options_and_accept_zero(
 ):
     from fastapi import BackgroundTasks
 
-    from app.api.v1 import router as api
-    from app.api.v1.schemas import SubscriptionSettingsUpdate
+    from app.api.v2 import router as api
+    from app.api.v2.schemas import SubscriptionSettingsUpdate
     from app.core.models import SubscriptionCreate
 
     init_db()

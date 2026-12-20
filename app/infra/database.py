@@ -1,7 +1,8 @@
 import os
 import sqlite3
+from collections.abc import Generator
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 
 from app.core.config import settings
 from app.infra.backup import backup_database
@@ -506,7 +507,23 @@ FORMAL_MIGRATIONS.append(
 )
 
 
-def _backup_database_if_needed(migration_ids: list[str]):
+ACCESS_MIGRATION = "20261220_0029_access_policy"
+FORMAL_MIGRATIONS.append(
+    (
+        ACCESS_MIGRATION,
+        [
+            "ALTER TABLE app_settings ADD COLUMN allow_access_requests INTEGER NOT NULL DEFAULT 1 CHECK(allow_access_requests IN (0,1))",
+            "ALTER TABLE subscriptions ADD COLUMN network_trusted INTEGER NOT NULL DEFAULT 0 CHECK(network_trusted IN (0,1))",
+            "UPDATE feed_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE revoked_at IS NULL AND user_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM users WHERE id=feed_tokens.user_id)",
+            "UPDATE api_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE revoked_at IS NULL AND user_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM users WHERE id=api_tokens.user_id)",
+            "UPDATE subscriptions SET owner_user_id=NULL WHERE owner_user_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM users WHERE id=subscriptions.owner_user_id)",
+            "DELETE FROM user_subscriptions WHERE NOT EXISTS(SELECT 1 FROM users WHERE id=user_subscriptions.user_id)",
+        ],
+    )
+)
+
+
+def _backup_database_if_needed(migration_ids: list[str]) -> None:
     """Create a timestamped DB backup before applying formal migrations."""
     if not migration_ids or not os.path.exists(settings.DB_PATH):
         return
@@ -514,12 +531,12 @@ def _backup_database_if_needed(migration_ids: list[str]):
     backup_dir = os.path.join(settings.DATA_DIR, "backups")
     os.makedirs(backup_dir, exist_ok=True)
 
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
     backup_path = os.path.join(backup_dir, f"podcasts-before-migration-{timestamp}.db")
     backup_database(settings.DB_PATH, backup_path)
 
 
-def _apply_formal_migrations(conn: sqlite3.Connection):
+def _apply_formal_migrations(conn: sqlite3.Connection) -> None:
     cursor = conn.cursor()
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -533,7 +550,8 @@ def _apply_formal_migrations(conn: sqlite3.Connection):
         (version, statements) for version, statements in FORMAL_MIGRATIONS if version not in applied
     ]
 
-    for version, statements in pending:
+    for version, configured in pending:
+        statements = configured
         # PR #29 installations may already have this column and a chosen value.
         if version == DOWNLOAD_REDIRECT_MIGRATION and any(
             row[1] == "download_max_redirects"
@@ -557,6 +575,10 @@ def _apply_formal_migrations(conn: sqlite3.Connection):
             from app.infra.v2_migration import migrate
 
             migrate(conn)
+        if version == ACCESS_MIGRATION:
+            from app.infra.v2_migration import refresh_pending_snapshots
+
+            refresh_pending_snapshots(conn)
         cursor.execute("INSERT INTO schema_migrations (version) VALUES (?)", (version,))
 
 
@@ -566,6 +588,11 @@ def init_db() -> None:
     if db_existed:
         # Snapshot BEFORE any legacy DDL or migration bookkeeping touches the DB.
         with closing(sqlite3.connect(settings.DB_PATH)) as before:
+            # A health check or an installer can leave an empty SQLite file behind.
+            db_existed = (
+                before.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
+                is not None
+            )
             try:
                 applied = {
                     row[0] for row in before.execute("SELECT version FROM schema_migrations")
@@ -573,7 +600,7 @@ def init_db() -> None:
             except sqlite3.OperationalError as exc:
                 if "no such table: schema_migrations" not in str(exc):
                     raise
-                applied = set()
+                applied: set[str] = set()
         _backup_database_if_needed(
             [version for version, _ in FORMAL_MIGRATIONS if version not in applied]
         )
@@ -587,6 +614,8 @@ def _initialize_schema(conn: sqlite3.Connection, db_existed: bool) -> None:
     _apply_formal_migrations(conn)
     if not db_existed:
         cursor.execute("UPDATE app_settings SET whisper_cpu_threads=3 WHERE id=1")
+    if not db_existed and any(version == ACCESS_MIGRATION for version, _ in FORMAL_MIGRATIONS):
+        cursor.execute("UPDATE app_settings SET allow_access_requests=0 WHERE id=1")
     if not db_existed and any(version == V2_MIGRATION for version, _ in FORMAL_MIGRATIONS):
         cursor.execute(
             "UPDATE app_settings SET onboarding_status='not_started', default_watermark_artwork=1, cut_tone_enabled=1, default_ai_rewrite_description=0, default_ai_audio_summary=0, default_append_title_intro=0 WHERE id=1"
@@ -607,15 +636,10 @@ def _initialize_schema(conn: sqlite3.Connection, db_existed: bool) -> None:
 
 
 @contextmanager
-def get_db_connection():
+def get_db_connection() -> Generator[sqlite3.Connection]:
     """Get a database connection."""
     conn = _connect_db()
     try:
         yield conn
     finally:
         conn.close()
-
-
-def load_preferences() -> dict[str, object]:
-    with get_db_connection() as conn:
-        return dict(conn.execute("SELECT * FROM app_settings WHERE id=1").fetchone())

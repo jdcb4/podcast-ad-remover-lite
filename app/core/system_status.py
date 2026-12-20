@@ -1,13 +1,13 @@
 import os
 import shutil
 import time
-from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Any, TypedDict
 
 from app.core.config import settings
 from app.core.time_utils import utc_iso, with_utc_timestamps
-from app.core.worker_health import worker_status
+from app.core.worker_health import WorkerStatus, worker_status
 from app.infra.database import get_db_connection
 
 
@@ -23,7 +23,7 @@ def _format_bytes(value: int | None) -> str:
     return f"{size:.1f} TB"
 
 
-def _read_load_average():
+def _read_load_average() -> dict[str, float] | None:
     if hasattr(os, "getloadavg"):
         try:
             one, five, fifteen = os.getloadavg()
@@ -37,7 +37,7 @@ def _read_load_average():
     return None
 
 
-def _read_memory():
+def _read_memory() -> dict[str, int | float | str] | None:
     for usage_path, limit_path in [
         ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
         (
@@ -69,8 +69,8 @@ def _read_memory():
     if not os.path.exists(meminfo_path):
         return None
 
-    values = {}
-    with open(meminfo_path, "r", encoding="utf-8") as handle:
+    values: dict[str, int] = {}
+    with open(meminfo_path, encoding="utf-8") as handle:
         for line in handle:
             parts = line.split()
             if len(parts) >= 2:
@@ -114,7 +114,7 @@ def _directory_size(path: str) -> int:
     return total
 
 
-def _storage_breakdown() -> list[dict]:
+def _storage_breakdown() -> list[dict[str, object]]:
     data_dir = settings.DATA_DIR
     categories = [
         ("podcasts", "Podcast Files", settings.PODCASTS_DIR),
@@ -138,16 +138,29 @@ def _storage_breakdown() -> list[dict]:
 
 
 @lru_cache(maxsize=8)
-def _cached_storage(data_dir: str, time_bucket: int):
+def _cached_storage(_data_dir: str, _time_bucket: int) -> list[dict[str, object]]:
     return _storage_breakdown()
 
 
-def get_operation_status() -> dict:
+class OperationStatus(TypedDict):
+    next_feed_check: str
+    active_job: dict[str, Any] | None
+    next_retry: dict[str, Any] | None
+    worker: WorkerStatus
+    pending_publications: int
+    provider_usage: dict[str, int]
+    queue_counts: dict[str, int]
+    load_average: dict[str, float] | None
+    memory: dict[str, int | float | str] | None
+    disk: dict[str, object]
+
+
+def get_operation_status() -> OperationStatus:
     disk = shutil.disk_usage(settings.DATA_DIR)
 
     with get_db_connection() as conn:
         active_job = conn.execute("""
-            SELECT j.*, e.title AS episode_title, s.title AS podcast_title, e.progress, e.processing_step
+            SELECT j.status,j.locked_at,j.next_run_at,j.created_at,j.updated_at,e.title AS episode_title, s.title AS podcast_title, e.progress, e.processing_step
             FROM jobs j
             JOIN episodes e ON e.id = j.episode_id
             JOIN subscriptions s ON s.id = e.subscription_id
@@ -157,7 +170,7 @@ def get_operation_status() -> dict:
         """).fetchone()
 
         next_retry = conn.execute("""
-            SELECT j.next_run_at, j.status, e.title AS episode_title, s.title AS podcast_title, j.error
+            SELECT j.next_run_at, j.status, e.title AS episode_title, s.title AS podcast_title
             FROM jobs j
             JOIN episodes e ON e.id = j.episode_id
             JOIN subscriptions s ON s.id = e.subscription_id
@@ -166,10 +179,6 @@ def get_operation_status() -> dict:
             ORDER BY j.next_run_at ASC
             LIMIT 1
         """).fetchone()
-
-        settings_row = conn.execute(
-            "SELECT check_interval_minutes FROM app_settings WHERE id = 1"
-        ).fetchone()
 
         pending_publications = conn.execute(
             "SELECT COUNT(*) FROM episodes WHERE publication_pending=1"
@@ -184,17 +193,14 @@ def get_operation_status() -> dict:
             ).fetchall()
         }
 
-    interval_minutes = (
-        settings_row["check_interval_minutes"] if settings_row else settings.CHECK_INTERVAL_MINUTES
-    )
     worker = worker_status()
     next_feed_check = worker.get("next_feed_check") or (
         "Disabled" if worker["state"] == "disabled" else "Not yet scheduled"
     )
 
     return {
-        "active_job": with_utc_timestamps(active_job) if active_job else None,
-        "next_retry": with_utc_timestamps(next_retry) if next_retry else None,
+        "active_job": with_utc_timestamps(dict(active_job)) if active_job else None,
+        "next_retry": with_utc_timestamps(dict(next_retry)) if next_retry else None,
         # utc_iso() returns None for the "Disabled"/"Not yet scheduled"
         # labels, so fall back to the raw value to keep them intact.
         "next_feed_check": utc_iso(next_feed_check) or next_feed_check,

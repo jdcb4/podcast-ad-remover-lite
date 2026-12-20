@@ -8,7 +8,10 @@ import pytest
 
 from app.core.ai_services import AdDetector
 from app.core.config import settings
+from app.core.models import Episode, Subscription
+from app.core.processing_contracts import validated_transcript
 from app.core.processor import Processor
+from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import EpisodeRepository, JobRepository, SubscriptionRepository
 
@@ -60,8 +63,21 @@ async def test_retry_classifies_cached_nested_transcript_without_changing_source
     )
     monkeypatch.setattr(AdDetector, "_get_provider", lambda self: fake)
     args = (
-        SimpleNamespace(title="Episode", pub_date=None, ad_report_path=None),
-        SimpleNamespace(title="Show"),
+        Episode(
+            id=1,
+            subscription_id=1,
+            guid="fixture",
+            original_url="https://example.org/fixture",
+            title="Episode",
+            status="processing",
+        ),
+        Subscription(
+            id=1,
+            title="Show",
+            feed_url="https://example.org/feed",
+            is_active=True,
+            created_at=now_utc(),
+        ),
         json.loads(path.read_text(encoding="utf-8")),
         "source",
         "fingerprint",
@@ -70,7 +86,8 @@ async def test_retry_classifies_cached_nested_transcript_without_changing_source
     )
     analysis = await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
     assert analysis["segments"][0]["end"] == 20
-    assert "all text retained" in analysis["normalization_notes"][0]["reason"]
+    assert "normalization_notes" in analysis
+    assert "all text retained" in str(analysis["normalization_notes"][0]["reason"])
     assert path.read_bytes() == before
     assert len(calls) == 1
     await worker._classify_complete_timeline(*args[:-1], episode_root=args[-1])
@@ -110,9 +127,24 @@ async def test_cached_classification_can_repair_a_previously_failed_summary(
     )
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     args = (
-        SimpleNamespace(title="Episode", pub_date=None, ad_report_path=None),
-        SimpleNamespace(title="Show"),
-        {"segments": [{"start": 0, "end": 5, "text": "Substantive discussion"}]},
+        Episode(
+            id=1,
+            subscription_id=1,
+            guid="fixture",
+            original_url="https://example.org/fixture",
+            title="Episode",
+            status="processing",
+        ),
+        Subscription(
+            id=1,
+            title="Show",
+            feed_url="https://example.org/feed",
+            is_active=True,
+            created_at=now_utc(),
+        ),
+        validated_transcript(
+            {"segments": [{"start": 0, "end": 5, "text": "Substantive discussion"}]}
+        ),
         "synthetic-source",
         "same-fingerprint",
         snapshot,

@@ -21,7 +21,12 @@
 <input id="ingestion-url" class="input" type="url" value="{{ subscription.feed_url }}" readonly spellcheck="false" aria-describedby="ingestion-url-help">
 <p id="ingestion-url-help" class="settings-help">The source PAR reads for this podcast. Select and copy this URL when needed.</p>
 {% if subscription.source_type == 'rss' %}<label for="replacement-feed" class="sr-only">Replacement feed URL</label><input id="replacement-feed" class="input" type="url" autocomplete="off" placeholder="Replacement feed URL" aria-describedby="replacement-feed-help"><p id="replacement-feed-help" class="settings-help">Replace this podcast’s source RSS feed while keeping its processed episodes and subscription links. Preview changes before confirming.</p><button type="button" class="btn-secondary" data-preview-operation="feed">Preview replacement</button>{% else %}<p class="settings-help">Feed replacement is available for RSS podcasts.</p>{% endif %}
-</section><section><h3>Process whole show</h3>{% if subscription.source_type == 'rss' %}<button type="button" class="btn-secondary" data-preview-operation="archive">Preview available history</button><div id="archive-batches" aria-live="polite"></div>{% else %}<p class="settings-help">Archive processing is available for RSS podcasts.</p>{% endif %}{% if user and user.is_admin %}<form action="/subscriptions/{{ subscription.id }}/pause" method="post" class="feed-pause-form">
+</section><section><h3>Process whole show</h3>{% if subscription.source_type == 'rss' %}<button type="button" class="btn-secondary" data-preview-operation="archive">Preview available history</button><div id="archive-batches" aria-live="polite"></div>{% else %}<p class="settings-help">Archive processing is available for RSS podcasts.</p>{% endif %}{% if user and user.is_admin %}<form action="/subscriptions/{{ subscription.id }}/network" method="post">
+<label class="setting-row"><span>Allow private network downloads for this podcast</span>
+<input type="checkbox" class="setting-switch" name="trusted" {% if subscription.network_trusted %}checked{% endif %}></label>
+<p class="settings-help">Only enable this for a trusted feed. A replacement source requires new approval.</p>
+<button class="btn-secondary" type="submit">Save network access</button></form>
+<form action="/subscriptions/{{ subscription.id }}/pause" method="post" class="feed-pause-form">
 <input type="hidden" name="processing_paused" value="false">
 <label class="setting-row"><span>Pause feed</span><input class="setting-switch" type="checkbox" name="processing_paused" value="true" {% if subscription.processing_paused %}checked{% endif %}></label>
 <p class="settings-help">Stop new processing and automatic cleanup. Running episodes finish; queued episodes wait until resumed.</p>

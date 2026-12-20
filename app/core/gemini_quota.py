@@ -5,12 +5,19 @@ key rotation: this installation uses one shared pool per model. Reservations and
 job budgets are committed in the same SQLite write transaction before sending.
 """
 
+import contextlib
 import json
+import math
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from sqlite3 import Connection
+from typing import NotRequired, TypedDict
 from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from app.infra.database import get_db_connection
 
@@ -26,26 +33,64 @@ LIMITS = {
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 
+class Usage(TypedDict):
+    model: str
+    day_requests: int
+    minute_requests: int
+    minute_tokens: int
+    limits: tuple[int, int, int] | None
+    until: float
+    reason: str
+    retry_at: NotRequired[datetime | None]
+
+
+class RetryDelay(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    seconds: float = 0
+    nanos: float = 0
+
+
+def _retry_delays(value: object, depth: int = 0) -> Iterable[float]:
+    if depth > 16:
+        return
+    if isinstance(value, dict):
+        for key, item in TypeAdapter(dict[str, object]).validate_python(value).items():
+            if key != "retryDelay":
+                yield from _retry_delays(item, depth + 1)
+                continue
+            try:
+                if isinstance(item, str):
+                    yield float(item.removesuffix("s"))
+                else:
+                    delay = RetryDelay.model_validate(item)
+                    yield delay.seconds + delay.nanos / 1e9
+            except ValueError:
+                continue
+    elif isinstance(value, list):
+        for entry in TypeAdapter(list[object]).validate_python(value):
+            yield from _retry_delays(entry, depth + 1)
+
+
 class GeminiCooldown(RuntimeError):
-    def __init__(self, model, until, reason):
+    def __init__(self, model: str, until: float, reason: str) -> None:
         self.until = until
         self.reason = reason
         super().__init__(f"{model}: {reason}")
 
 
-def day_window(now):
+def day_window(now: float) -> tuple[str, float]:
     local = datetime.fromtimestamp(now, PACIFIC)
     midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return local.date().isoformat(), midnight.timestamp()
 
 
-def estimate_input_tokens(payload):
+def estimate_input_tokens(payload: object) -> int:
     # UTF-8 bytes provide a conservative bound for text tokenization, including
     # schema/system-message overhead. Reconcile to provider input usage afterwards.
     return len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) + 256
 
 
-def _availability(conn, model, tokens, now):
+def _availability(conn: Connection, model: str, tokens: int, now: float) -> Usage:
     day, midnight = day_window(now)
     state = conn.execute("SELECT * FROM gemini_quota_state WHERE model=?", (model,)).fetchone()
     requests = state["requests"] if state and state["day"] == day else 0
@@ -53,7 +98,7 @@ def _availability(conn, model, tokens, now):
         "SELECT started,input_tokens FROM gemini_quota_requests WHERE model=? AND started>? ORDER BY started",
         (model, now - 60),
     ).fetchall()
-    blockers = []
+    blockers: list[tuple[float, str]] = []
     if state and state["cooldown_until"] > now:
         blockers.append((state["cooldown_until"], state["reason"]))
     limits = LIMITS.get(model)
@@ -84,7 +129,7 @@ def _availability(conn, model, tokens, now):
     }
 
 
-def reserve(conn, model, tokens):
+def reserve(conn: Connection, model: str, tokens: int) -> int | None:
     """Caller must hold BEGIN IMMEDIATE; denied reservations consume no budget."""
     now = time.time()
     if model in LIMITS and tokens > LIMITS[model][1]:
@@ -106,7 +151,7 @@ def reserve(conn, model, tokens):
     ).lastrowid
 
 
-def reconcile(request_id, input_tokens):
+def reconcile(request_id: int, input_tokens: int | None) -> None:
     if input_tokens is not None:
         with get_db_connection() as conn:
             conn.execute(
@@ -116,53 +161,33 @@ def reconcile(request_id, input_tokens):
             conn.commit()
 
 
-def error_cooldown(error, now=None):
+def error_cooldown(error: object, now: float | None = None) -> tuple[float, str] | None:
     """QuotaFailure identifiers beat generic messages; overload is not daily quota."""
     now = time.time() if now is None else now
     response = getattr(error, "response", None)
     status = getattr(error, "status_code", None) or getattr(response, "status_code", None)
     body = getattr(error, "body", None)
     if body is None and response is not None:
-        try:
+        with contextlib.suppress(ValueError, AttributeError):
             body = response.json()
-        except (ValueError, AttributeError):
-            pass
     text = (str(error) + " " + json.dumps(body, default=str)).lower()
-    timing = []
+    timing: list[float] = []
     headers = getattr(response, "headers", {}) or {}
     value = headers.get("retry-after")
     if value:
         try:
             timing.append(float(value))
         except (ValueError, TypeError):
-            try:
+            with contextlib.suppress(ValueError, TypeError, OverflowError):
                 timing.append(parsedate_to_datetime(value).timestamp() - now)
-            except (ValueError, TypeError, OverflowError):
-                pass
 
-    def retry_delays(value):
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if key == "retryDelay":
-                    try:
-                        timing.append(
-                            float(item.rstrip("s"))
-                            if isinstance(item, str)
-                            else float(item.get("seconds", 0)) + float(item.get("nanos", 0)) / 1e9
-                        )
-                    except (ValueError, TypeError, AttributeError):
-                        pass
-                else:
-                    retry_delays(item)
-        elif isinstance(value, list):
-            for item in value:
-                retry_delays(item)
-
-    retry_delays(body)
-    match = re.search(r"retry in\s+([\d.]+)s", text)
+    timing.extend(_retry_delays(body))
+    match = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", text)
     if match:
         timing.append(float(match.group(1)))
-    provider_until = now + max([0, *timing])
+    provider_until = now + min(
+        31 * 86400, max((t for t in timing if t > 0 and math.isfinite(t)), default=0)
+    )
     daily = any(marker in text for marker in ("perday", "per_day", "per day", "daily"))
     minute = any(marker in text for marker in ("perminute", "per_minute", "per minute"))
     quota = any(
@@ -197,7 +222,7 @@ def error_cooldown(error, now=None):
     return None
 
 
-def record_error(model, error):
+def record_error(model: str, error: object) -> GeminiCooldown | None:
     cooldown = error_cooldown(error)
     if cooldown is None:
         return None
@@ -219,12 +244,10 @@ def record_error(model, error):
     return GeminiCooldown(model, state["cooldown_until"], state["reason"])
 
 
-def usage(models):
+def usage(models: Iterable[str]) -> list[Usage]:
     now = time.time()
     with get_db_connection() as conn:
         rows = [_availability(conn, model, 1, now) for model in dict.fromkeys(models)]
     for row in rows:
-        row["retry_at"] = (
-            datetime.fromtimestamp(row["until"], timezone.utc) if row["until"] else None
-        )
+        row["retry_at"] = datetime.fromtimestamp(row["until"], UTC) if row["until"] else None
     return rows

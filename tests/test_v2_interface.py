@@ -328,7 +328,7 @@ const {JSDOM}=require('jsdom'),fs=require('node:fs'),assert=require('node:assert
 const html=JSON.parse(fs.readFileSync(0,'utf8'));
 const dom=new JSDOM(html,{url:'http://testserver/admin/ai/voice',runScripts:'outside-only'}),w=dom.window;
 w.matchMedia=()=>({addEventListener(){}});
-w.fetch=async()=>({ok:true,json:async()=>({models:['discovered-model'],voices:['discovered-voice'],note:'Fixture'})});
+w.fetch=async()=>Response.json({models:['discovered-model'],voices:['discovered-voice'],note:'Fixture'});
 w.eval(fs.readFileSync('app/web/static/js/v2.js','utf8'));
 (async()=>{
  for(const type of ['models','voices']){
@@ -339,7 +339,7 @@ w.eval(fs.readFileSync('app/web/static/js/v2.js','utf8'));
  assert.equal(w.document.getElementById('speech-voice').value,'manual-voice');
  assert.equal(w.document.getElementById('speech-model-picker').value,'__manual__');
  assert.equal(w.document.getElementById('preview-speech').disabled,false);
- w.fetch=async()=>({ok:false,json:async()=>({detail:'Discovery unavailable'})});
+ w.fetch=async()=>Response.json({detail:'Discovery unavailable'},{status:503});
  w.document.querySelector('[data-refresh-speech=models]').click();
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(w.document.getElementById('speech-catalog-status').textContent,'Discovery unavailable');

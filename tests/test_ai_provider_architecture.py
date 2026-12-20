@@ -14,6 +14,7 @@ def test_environment_credential_and_one_model(monkeypatch: pytest.MonkeyPatch):
     detector = AdDetector()
     detector.settings = {"gemini_api_keys": '["saved"]'}
     provider = detector.create_provider("gemini", model='["first", "second"]')
+    assert isinstance(provider, OpenAIProvider)
     assert provider.api_keys == ["env-first"]
     assert provider.models == ["first"]
 
@@ -62,7 +63,7 @@ def test_custom_speech_never_uses_cloud_key(monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["gemini", "openai", "openrouter", "custom"])
 async def test_speech_adapter_uses_one_request_and_preserves_failure_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
 ):
     import base64
 

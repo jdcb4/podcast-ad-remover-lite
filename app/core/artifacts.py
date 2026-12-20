@@ -1,6 +1,7 @@
 """Stable episode storage with bounded, read-compatible legacy lookup."""
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 
 from app.core.config import settings
@@ -20,15 +21,18 @@ def legacy_directory(subscription_slug: str, guid: str) -> Path | None:
         return None
 
 
-def artifact_path(row: dict, column: str, filename: str) -> str | None:
+def artifact_path(row: Mapping[str, object], column: str, filename: str) -> str | None:
     root = Path(settings.DATA_DIR).resolve()
     recorded = row.get(column)
-    if recorded:
+    if isinstance(recorded, str) and recorded:
         path = Path(recorded).resolve()
         if path.is_relative_to(root) and path.is_file():
             return str(path)
     slug = row.get("subscription_slug") or row.get("slug")
-    legacy = legacy_directory(slug, row["guid"]) if slug else None
+    guid = row.get("guid")
+    legacy = (
+        legacy_directory(slug, guid) if isinstance(slug, str) and isinstance(guid, str) else None
+    )
     if legacy:
         candidate = legacy / filename
         if candidate.is_file() and candidate.resolve().is_relative_to(root):

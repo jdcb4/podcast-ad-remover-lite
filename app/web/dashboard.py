@@ -1,22 +1,26 @@
 import logging
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.core.artwork import effective_artwork_url
+from app.core.models import User
 from app.core.permissions import can_manage_subscription as _can_manage_subscription
+from app.core.queue_status import ActiveStatus, PositiveId, Progress, QueueUnavailable
 from app.core.time_utils import utc_iso
 from app.core.utils import get_global_settings
-from app.infra.database import get_db_connection
+from app.infra.library_queries import dashboard_card, library_statistics, published_totals
 from app.infra.repository import SubscriptionRepository
 from app.web.auth import (
     SESSION_USER_KEY,
     get_current_user,
     require_auth,
 )
-from app.web.users import _active_users
+from app.web.users import active_users
 from app.web.views import (
-    _build_rss_links,
+    build_rss_links,
     ep_repo,
     generate_rss_links,
     get_csp_nonce,
@@ -31,23 +35,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _library_statistics(total_podcasts: int) -> dict[str, int | float]:
-    with get_db_connection() as conn:
-        totals = conn.execute("""
-            SELECT COUNT(*) AS episodes, COALESCE(SUM(COALESCE(output_duration, duration)),0) AS seconds,
-                   COALESCE(SUM(file_size),0) AS bytes
-            FROM episodes WHERE local_filename IS NOT NULL AND status != 'ignored'
-        """).fetchone()
-    return {
-        "podcasts": total_podcasts,
-        "episodes": totals["episodes"],
-        "hours": round(totals["seconds"] / 3600, 1),
-        "size_gb": round(totals["bytes"] / 1024**3, 2),
-    }
-
-
 # Helper to render index with consistent data
-def _render_index(request: Request, error: str | None = None):
+def render_index(request: Request, error: str | None = None) -> HTMLResponse:
     sub_repo = SubscriptionRepository()
     user = get_current_user(request)
     user_id = real_user_id(user)
@@ -60,54 +49,14 @@ def _render_index(request: Request, error: str | None = None):
     subs = sub_repo.get_all(user_id=user_id, only_user=library_view == "mine")
     all_subs = sub_repo.get_all()
 
-    stats = _library_statistics(len(all_subs))
-    subs_with_links = []
+    stats = library_statistics(len(all_subs))
+    subs_with_links: list[dict[str, object]] = []
     global_settings = get_global_settings()
     for sub in subs:
-        # Get completed episodes for this subscription
-        with get_db_connection() as conn:
-            episodes = conn.execute(
-                """SELECT title, pub_date as published_date, status FROM episodes
-                   WHERE subscription_id = ? AND local_filename IS NOT NULL AND status != 'ignored'
-                   ORDER BY pub_date DESC LIMIT 10""",
-                (sub.id,),
-            ).fetchall()
-
-            # Get latest episode with AI summary
-            latest_ep = conn.execute(
-                """SELECT id, title, description, ai_summary, pub_date FROM episodes
-                   WHERE subscription_id = ? AND local_filename IS NOT NULL AND status != 'ignored'
-                   ORDER BY pub_date DESC LIMIT 1""",
-                (sub.id,),
-            ).fetchone()
-
-            # Get the latest episode date (any status) for filtering/sorting
-            latest_any_ep = conn.execute(
-                """SELECT pub_date FROM episodes
-                   WHERE subscription_id = ?
-                   ORDER BY pub_date DESC LIMIT 1""",
-                (sub.id,),
-            ).fetchone()
-
-            # Count processing/pending episodes for this subscription
-            processing_row = conn.execute(
-                """SELECT COUNT(*) as count FROM episodes
-                   WHERE subscription_id = ? AND status IN ('processing', 'pending')""",
-                (sub.id,),
-            ).fetchone()
-            processing_count = processing_row["count"] if processing_row else 0
-            user_library_row = conn.execute(
-                "SELECT COUNT(*) as count FROM user_subscriptions WHERE subscription_id = ?",
-                (sub.id,),
-            ).fetchone()
-            user_library_count = user_library_row["count"] if user_library_row else 0
-
-        latest_summary = None
-        latest_description = None
+        card = dashboard_card(sub.id)
+        latest = card.published[0] if card.published else None
+        latest_any_ep = {"pub_date": card.pub_date}
         latest_episode_date = ""
-        if latest_ep:
-            latest_summary = latest_ep["ai_summary"]
-            latest_description = latest_ep["description"]
         if latest_any_ep and latest_any_ep["pub_date"]:
             # Z-suffixed UTC ISO so browser-side new Date() parses it correctly
             latest_episode_date = utc_iso(latest_any_ep["pub_date"]) or str(
@@ -118,19 +67,22 @@ def _render_index(request: Request, error: str | None = None):
             {
                 "sub": sub,
                 "links": generate_rss_links(request, sub, global_settings, user),
-                "episodes": [dict(ep) for ep in episodes],
+                "episodes": [
+                    ep.model_dump(include={"title", "published_date", "status"})
+                    for ep in card.published
+                ],
                 "episode_count": ep_repo.count_by_subscription(sub.id),
-                "processing_count": processing_count,
+                "processing_count": card.processing_count,
                 "total_listens": ep_repo.get_subscription_listen_count(sub.id),
-                "latest_ai_summary": latest_summary,
-                "latest_description": latest_description,
+                "latest_ai_summary": latest.ai_summary if latest else None,
+                "latest_description": latest.description if latest else None,
                 "latest_episode_date": latest_episode_date,
                 "in_user_library": sub_repo.is_in_user_library(user_id, sub.id)
                 if user_id
                 else True,
                 "can_manage": _can_manage_subscription(user, sub),
                 "owner_username": sub_repo.get_owner_username(sub.id),
-                "user_library_count": user_library_count,
+                "user_library_count": card.user_library_count,
                 "artwork_url": effective_artwork_url(sub),
             }
         )
@@ -145,7 +97,7 @@ def _render_index(request: Request, error: str | None = None):
     # Generate Unified Links if subscriptions exist
     unified_links = None
     if all_subs:
-        unified_links = _build_rss_links(
+        unified_links = build_rss_links(
             request,
             f"/feed/users/{user_id}/unified.xml"
             if library_view == "mine" and user_id
@@ -176,45 +128,33 @@ def _render_index(request: Request, error: str | None = None):
             "queue": queue,
             "unified_links": unified_links,
             "settings": global_settings,
-            "active_users": _active_users() if user and user.is_admin else [],
+            "active_users": active_users() if user and user.is_admin else [],
         },
     )
 
 
-def _build_public_subscribe_context(request: Request, global_settings: dict):
+def _build_public_subscribe_context(
+    request: Request, global_settings: dict[str, Any]
+) -> dict[str, Any]:
     subs = sub_repo.get_all()
-    public_links = []
+    public_links: list[dict[str, object]] = []
     for sub in subs:
-        with get_db_connection() as conn:
-            row = conn.execute(
-                """SELECT COUNT(*) as count
-                   FROM episodes
-                   WHERE subscription_id = ? AND local_filename IS NOT NULL AND status != 'ignored'""",
-                (sub.id,),
-            ).fetchone()
-            latest = conn.execute(
-                """SELECT title, pub_date
-                   FROM episodes
-                   WHERE subscription_id = ? AND local_filename IS NOT NULL AND status != 'ignored'
-                   ORDER BY pub_date DESC LIMIT 1""",
-                (sub.id,),
-            ).fetchone()
-
+        totals = published_totals(sub.id)
         public_links.append(
             {
                 "sub": sub,
                 "links": generate_rss_links(
                     request, sub, global_settings, include_auth_token=False
                 ),
-                "episode_count": row["count"] if row else 0,
-                "latest_episode": dict(latest) if latest else None,
+                "episode_count": totals.count,
+                "latest_episode": totals.model_dump(exclude={"count"}) if totals.count else None,
                 "artwork_url": effective_artwork_url(sub),
             }
         )
 
     unified_links = None
     if subs:
-        unified_links = _build_rss_links(
+        unified_links = build_rss_links(
             request,
             "/feed/unified.xml",
             global_settings,
@@ -240,30 +180,48 @@ def _build_public_subscribe_context(request: Request, global_settings: dict):
 
 
 @router.get("/", response_class=HTMLResponse)
-async def index(request: Request):
-    return _render_index(request)
+async def index(request: Request) -> HTMLResponse:
+    return render_index(request)
 
 
-@router.get("/api/dashboard/queue")
-async def dashboard_queue():
+class QueueItem(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore", hide_input_in_errors=True)
+    id: PositiveId
+    title: str
+    podcast_title: str
+    status: ActiveStatus
+    processing_step: str | None
+    progress: Progress
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def episode_title(cls, value: object) -> object:
+        return "Untitled episode" if value is None or value == "" else value
+
+    @field_validator("podcast_title", mode="before")
+    @classmethod
+    def show_title(cls, value: object) -> object:
+        return "Unknown podcast" if value is None or value == "" else value
+
+
+class DashboardQueue(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    items: list[QueueItem]
+    total: int = Field(ge=0)
+
+
+@router.get("/api/dashboard/queue", response_model=DashboardQueue)
+async def dashboard_queue() -> dict[str, Any]:
     """Return the small, user-facing processing queue payload for partial refreshes."""
-    items = []
-    for episode in ep_repo.get_queue():
-        items.append(
-            {
-                "id": episode.get("id"),
-                "title": episode.get("title") or "Untitled episode",
-                "podcast_title": episode.get("podcast_title") or "Unknown podcast",
-                "status": episode.get("status") or "pending",
-                "processing_step": episode.get("processing_step"),
-                "progress": max(0, min(100, int(episode.get("progress") or 0))),
-            }
-        )
-    return {"items": items, "total": len(items)}
+    try:
+        items = [QueueItem.model_validate(row) for row in ep_repo.get_queue()]
+        return DashboardQueue(items=items, total=len(items)).model_dump()
+    except ValidationError as exc:
+        raise QueueUnavailable("Invalid dashboard queue") from exc
 
 
 @router.get("/subscribe", response_class=HTMLResponse)
-async def public_subscribe(request: Request):
+async def public_subscribe(request: Request) -> HTMLResponse:
     global_settings = get_global_settings()
     if not global_settings.get("public_subscribe_page_enabled"):
         raise HTTPException(status_code=404, detail="Subscribe page is disabled")
@@ -276,7 +234,9 @@ async def public_subscribe(request: Request):
 
 
 @router.get("/stats", response_class=HTMLResponse)
-async def statistics_page(request: Request, period: str = "all", user=Depends(require_auth)):
+async def statistics_page(
+    request: Request, period: str = "all", *, user: Annotated[User, Depends(require_auth)]
+) -> HTMLResponse:
     from app.core.statistics import get_statistics, statistics_periods
 
     if period not in {"all", "week", "month", "year"}:

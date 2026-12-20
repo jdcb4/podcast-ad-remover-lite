@@ -21,11 +21,11 @@ def test_cpu_precision_capabilities_and_fallback(monkeypatch: pytest.MonkeyPatch
 
 def test_precision_change_reloads_model(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(ts, "supported_compute_types", lambda: ["float32", "int8"])
-    calls = []
+    calls: list[tuple[str, dict[str, object]]] = []
 
-    def model(name, **kwargs):
+    def model(name: str, **kwargs: object) -> SimpleNamespace:
         calls.append((name, kwargs))
-        return object()
+        return SimpleNamespace(transcribe=lambda: pytest.fail("Loading should not transcribe"))
 
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=model))
     transcriber = Transcriber()

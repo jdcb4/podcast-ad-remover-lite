@@ -1,26 +1,30 @@
 """Authenticated import page and sequential per-feed operations."""
 
 import asyncio
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse
 
-from app.core.podcast_import import MAX_BYTES, import_feed, preview_import
+from app.core.models import User
+from app.core.podcast_import import MAX_BYTES, ImportItem, import_feed, preview_import
+from app.core.utils import get_global_settings
 from app.web.auth import require_auth
 
 router = APIRouter()
+CurrentUser = Annotated[User, Depends(require_auth)]
 
 
-def require_import_origin(request: Request):
+def require_import_origin(request: Request) -> None:
     from app.web.auth_utils import is_same_origin_request
-    from app.web.views import get_global_settings
 
     if not is_same_origin_request(request, get_global_settings().get("app_external_url")):
         raise HTTPException(403, "Cross-origin management requests are not allowed")
 
 
 @router.get("/import")
-async def import_page(request: Request, user=Depends(require_auth)):
-    from app.web.views import get_csp_nonce, get_global_settings, templates
+async def import_page(request: Request, user: CurrentUser) -> HTMLResponse:
+    from app.web.views import get_csp_nonce, templates
 
     return templates.TemplateResponse(
         request=request,
@@ -33,10 +37,12 @@ async def import_page(request: Request, user=Depends(require_auth)):
     )
 
 
-@router.post("/import/preview", dependencies=[Depends(require_import_origin)])
+@router.post("/import/preview", response_model=None, dependencies=[Depends(require_import_origin)])
 async def preview(
-    text: str = Form(""), file: UploadFile | None = File(None), user=Depends(require_auth)
-):
+    user: CurrentUser,
+    text: Annotated[str, Form()] = "",
+    file: Annotated[UploadFile | None, File()] = None,
+) -> dict[str, list[ImportItem]]:
     from app.web.views import real_user_id
 
     try:
@@ -55,8 +61,8 @@ async def preview(
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.post("/import/add", dependencies=[Depends(require_import_origin)])
-async def add(feed_url: str = Form(...), user=Depends(require_auth)):
+@router.post("/import/add", response_model=None, dependencies=[Depends(require_import_origin)])
+async def add(user: CurrentUser, feed_url: Annotated[str, Form()]) -> ImportItem:
     from app.web.views import real_user_id
 
     try:

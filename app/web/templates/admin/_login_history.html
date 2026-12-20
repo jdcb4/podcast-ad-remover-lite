@@ -11,10 +11,10 @@
         <table class="table-dark w-full table-fixed" id="login-table">
             <thead class="sticky top-0 bg-surface-elevated z-10">
                 <tr>
-                    <th class="w-[18%] cursor-pointer hover:text-link" onclick="sortTable(0)">Status</th>
-                    <th class="w-[26%] cursor-pointer hover:text-link" onclick="sortTable(1)">Username</th>
-                    <th class="w-[26%] cursor-pointer hover:text-link" onclick="sortTable(2)">IP</th>
-                    <th class="w-[30%] cursor-pointer hover:text-link" onclick="sortTable(3)">Time</th>
+                    <th class="w-[18%] cursor-pointer hover:text-link"><button type="button" data-sort-logins="0">Status</button></th>
+                    <th class="w-[26%] cursor-pointer hover:text-link"><button type="button" data-sort-logins="1">Username</button></th>
+                    <th class="w-[26%] cursor-pointer hover:text-link"><button type="button" data-sort-logins="2">IP</button></th>
+                    <th class="w-[30%] cursor-pointer hover:text-link"><button type="button" data-sort-logins="3">Time</button></th>
                 </tr>
             </thead>
             <tbody id="login-tbody">

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Replace the public API with [v2](API.md). Update clients before upgrading. Existing valid credentials and scopes carry forward.
+- Protect feed metadata and published audio, revoke deleted accounts' credentials and restrict private-network requests. Add per-podcast network grants and an access-request switch. Read the [upgrade and rollback notes](Deployment.md) for migration 0029.
+- Validate processing snapshots, timed transcription results and retry caches. Make manual scheduling atomic and preserve cooldowns. Keep the last good queue visible if a refresh fails validation.
+- Maintain browser scripts as strict TypeScript and check the generated assets in CI. Move database access out of HTTP handlers and enforce the reviewed quality ledger.
+
 - Rank dated audio entries newest first before applying the automatic episode limit. Preserve publisher order for ties and keep undated items in their original positions. Existing unprocessed items may now enter the queue.
 - Identify Lite on media requests through redirects and serve a public robots.txt discouraging Meta-WebIndexer audio downloads.
 

@@ -1,5 +1,9 @@
 """Common provider response and retry policy for analysis and speech."""
 
+import contextlib
+import math
+from datetime import UTC, datetime, timedelta
+
 from app.core.provider_budget import ProviderBudgetExceeded
 from app.core.time_utils import now_utc
 
@@ -17,8 +21,8 @@ class RateLimitError(Exception):
         is_daily_limit: bool = False,
         provider: str = "gemini",
         retry_after: float | None = None,
-        retry_at=None,
-    ):
+        retry_at: datetime | None = None,
+    ) -> None:
         super().__init__(message)
         self.is_daily_limit = is_daily_limit  # True = wait until midnight PT, False = short retry
         self.provider = provider
@@ -26,9 +30,9 @@ class RateLimitError(Exception):
         self.retry_after = retry_after
         self.retry_at = retry_at
 
-    def get_next_retry_time(self):
+    def get_next_retry_time(self) -> datetime:
         """Calculate appropriate retry time based on limit type."""
-        from datetime import datetime, timedelta
+
         from zoneinfo import ZoneInfo
 
         if self.retry_at is not None:
@@ -46,14 +50,12 @@ class RateLimitError(Exception):
                 midnight_pt += timedelta(days=1)
             # Convert to naive UTC for database storage
             return midnight_pt.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-        else:
-            # Per-minute limit: short 2-minute retry
+        # Per-minute limit: short 2-minute retry
 
-            return now_utc() + timedelta(minutes=2)
+        return now_utc() + timedelta(minutes=2)
 
 
-def rate_limit_error(error, provider):
-    from datetime import datetime, timezone
+def rate_limit_error(error: Exception, provider: str) -> RateLimitError:
     from email.utils import parsedate_to_datetime
 
     headers = getattr(getattr(error, "response", None), "headers", {})
@@ -63,19 +65,17 @@ def rate_limit_error(error, provider):
         try:
             seconds = float(value)
         except ValueError:
-            try:
-                seconds = (
-                    parsedate_to_datetime(value) - datetime.now(timezone.utc)
-                ).total_seconds()
-            except (ValueError, TypeError):
-                pass
+            with contextlib.suppress(ValueError, TypeError):
+                seconds = (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+    if seconds is not None and not math.isfinite(seconds):
+        seconds = None
     daily = provider == "gemini" and any(
         word in str(error).lower() for word in ("per_day", "perday", "daily")
     )
     return RateLimitError(str(error), is_daily_limit=daily, provider=provider, retry_after=seconds)
 
 
-def raise_permanent_provider_error(error):
+def raise_permanent_provider_error(error: Exception) -> None:
     if isinstance(error, (ProviderBudgetExceeded, PermanentProviderError)):
         raise error
     status = getattr(error, "status_code", None) or getattr(

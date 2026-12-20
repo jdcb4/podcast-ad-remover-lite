@@ -35,7 +35,7 @@ If an old Gemini environment variable contains comma-separated keys, only its fi
 | `MAX_FEED_BYTES` | Maximum RSS feed fetch size in bytes. | `10485760` |
 | `MAX_DOWNLOAD_BYTES` | Maximum episode download size in bytes. | `1572864000` |
 | `MIN_FREE_SPACE_BYTES` | Minimum free disk space to preserve before/during downloads. | `1073741824` |
-| `ALLOW_PRIVATE_FEEDS` | Allow feeds/enclosures resolving to private or loopback IP ranges. Keep `true` for LAN/self-hosted feeds; set `false` for hardened public deployments. | `true` |
+| `ALLOW_PRIVATE_FEEDS` | Permit administrators to use private feeds. Scheduled downloads, archive previews and artwork also need explicit approval on each podcast. Non-admin requests stay restricted. Set `false` to prohibit private addresses globally. | `true` |
 | `MAX_PROVIDER_CALLS_PER_JOB` | Shared analysis/speech request budget per processing job, retained across retries | `12` |
 | `PROVIDER_TIMEOUT_SECONDS` | Per-provider request timeout for LLM analysis, summary repair and remote speech, seconds (5–600) | `300` |
 | `LOG_MAX_BYTES` | Rotating log size | `10485760` |

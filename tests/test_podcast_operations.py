@@ -35,6 +35,7 @@ def test_archive_order_pause_cancel_keep_retention(show):
     sid, entries = show
     p = ops.preview(sid, "archive")
     batch = ops.confirm(sid, p["preview_id"])["batch_id"]
+    assert batch is not None
     with get_db_connection() as conn:
         assert conn.execute(
             "SELECT keep_whole_show,inherit_retention FROM subscriptions WHERE id=?", (sid,)
@@ -241,6 +242,7 @@ def test_archive_preserves_window_exclusions_and_normal_priority(show):
     p = ops.preview(sid, "archive")
     assert p["counts"] == dict(completed=1, active=0, excluded=1, eligible=1)
     batch = ops.confirm(sid, p["preview_id"])["batch_id"]
+    assert batch is not None
     with get_db_connection() as conn:
         assert conn.execute("SELECT retention_limit,retention_days FROM subscriptions").fetchone()[
             :
@@ -262,6 +264,7 @@ def test_retry_pause_restart_and_cancelled_failure(show):
 
     sid, _ = show
     batch = ops.confirm(sid, ops.preview(sid, "archive")["preview_id"])["batch_id"]
+    assert batch is not None
     job = JobRepository().claim_due(1)[0]
     EpisodeRepository().update_retry(
         job["id"], 1, datetime.now() + timedelta(hours=1), "Unavailable"
@@ -293,14 +296,17 @@ def test_retry_pause_restart_and_cancelled_failure(show):
 def test_automatic_deletion_rechecks_retention(show):
     sid, _ = show
     batch = ops.confirm(sid, ops.preview(sid, "archive")["preview_id"])["batch_id"]
+    assert batch is not None
     job = JobRepository().claim_due(1)[0]
     assert not EpisodeRepository().request_deletion(job["id"], automatic=True)
     assert EpisodeRepository().request_deletion(job["id"])
 
 
-def test_old_refresh_cannot_queue_after_replacement(show):
+def test_old_refresh_cannot_queue_after_replacement(
+    show: tuple[int, list[ops.HistoryEntry]],
+) -> None:
     sid, entries = show
-    old = dict(
+    old: dict[str, object] = dict(
         entries[0],
         subscription_id=sid,
         status="pending",
@@ -310,7 +316,7 @@ def test_old_refresh_cannot_queue_after_replacement(show):
     ops.confirm(sid, preview["preview_id"], {str(i): None for i in (1, 2, 3)})
     assert not EpisodeRepository().create_or_ignore(old)
     EpisodeRepository().update_status_by_guid(
-        sid, "3", "pending", "unprocessed", expected_feed_url=old["_source_feed_url"]
+        sid, "3", "pending", "unprocessed", expected_feed_url=str(old["_source_feed_url"])
     )
     with get_db_connection() as conn:
         assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
@@ -347,7 +353,7 @@ def test_api_permissions_and_batch_roundtrip(show):
         conn.execute("UPDATE subscriptions SET owner_user_id=? WHERE id=?", (owner, sid))
         conn.commit()
     client = make_client()
-    path = f"/api/v1/subscriptions/{sid}"
+    path = f"/api/v2/subscriptions/{sid}"
     for user, scope, code in [(other, "write", 403), (owner, "read", 403), (owner, "write", 200)]:
         token = ApiTokenRepository().create("test", scopes=[scope], user_id=user)
         result = client.post(
@@ -372,17 +378,21 @@ def test_api_permissions_and_batch_roundtrip(show):
 
 
 def test_history_pagination_and_loop(monkeypatch: pytest.MonkeyPatch):
-    def feed(guid, next_url=""):
+    def feed(guid: str, next_url: str = "") -> bytes:
         link = f'<atom:link rel="next" href="{next_url}"/>' if next_url else ""
         return f'<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Show</title>{link}<item><title>{guid}</title><guid>{guid}</guid><enclosure url="https://example.org/{guid}.mp3" type="audio/mpeg" length="1"/></item></channel></rss>'.encode()
 
     monkeypatch.setattr(
         ops.FeedManager,
-        "_fetch_feed",
+        "fetch_page",
         lambda url: feed("1", "/two") if url.endswith("/one") else feed("2"),
     )
     assert [x["guid"] for x in ops.discover_history("https://example.org/one")] == ["1", "2"]
-    monkeypatch.setattr(ops.FeedManager, "_fetch_feed", lambda url: feed("1", "/one"))
+
+    def first_page(url: str) -> bytes:
+        return feed("1", "/one")
+
+    monkeypatch.setattr(ops.FeedManager, "fetch_page", first_page)
     with pytest.raises(ValueError, match="loops"):
         ops.discover_history("https://example.org/one")
 
@@ -391,6 +401,7 @@ def test_missing_dates_last_and_repair_cannot_escape_pause(show):
     sid, entries = show
     entries[1]["pub_date"] = None
     batch = ops.confirm(sid, ops.preview(sid, "archive")["preview_id"])["batch_id"]
+    assert batch is not None
     with get_db_connection() as conn:
         order = conn.execute(
             "SELECT e.guid FROM jobs j JOIN episodes e ON e.id=j.episode_id ORDER BY j.archive_position"

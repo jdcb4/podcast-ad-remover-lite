@@ -1,23 +1,22 @@
-import base64
+import asyncio
 import logging
-import os
+import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
 from app.core.artifacts import artifact_path
+from app.core.attempt_cache import read_transcript
 from app.core.config import settings as runtime_settings
-from app.core.utils import get_global_settings
-from app.infra.database import get_db_connection
-from app.infra.repository import SubscriptionRepository
-from app.web.auth_utils import (
-    verify_feed_password,
-)
+from app.core.provider_errors import PermanentProviderError
+from app.core.rss_gen import FeedSnapshot, MissingFeed, RSSGenerator, UnsafeFeed
+from app.infra.accounts import user_exists
+from app.infra.api_queries import episode_detail
+from app.web.middleware import PodcastAccess, authenticate_feed, feed_challenge
 from app.web.template_filters import format_duration
 from app.web.views import (
     append_feed_access_to_enclosures,
-    feed_token_repo,
     get_csp_nonce,
     sub_repo,
     templates,
@@ -33,7 +32,11 @@ router = APIRouter()
 # Feed XML cached by a client can still reference the pre-JPEG .png URL. Serving
 # the current file under both paths keeps those clients from getting a 404.
 @router.get("/artwork/{subscription_id}.png")
-async def serve_watermarked_artwork(subscription_id: int):
+async def serve_watermarked_artwork(subscription_id: int) -> FileResponse:
+    return await asyncio.to_thread(_artwork, subscription_id)
+
+
+def _artwork(subscription_id: int) -> FileResponse:
     sub = sub_repo.get_by_id(subscription_id)
     if not sub or not sub.watermark_artwork or not sub.watermarked_image_path:
         raise HTTPException(status_code=404, detail="Artwork not found")
@@ -50,33 +53,18 @@ async def serve_watermarked_artwork(subscription_id: int):
     )
 
 
-@router.get("/episodes/{id}/transcript")
-async def view_transcript(id: int, request: Request):
-    import json
-
-    from app.infra.database import get_db_connection
-
-    with get_db_connection() as conn:
-        row = conn.execute(
-            """SELECT e.id, e.title, e.pub_date, e.duration, e.guid, s.slug as subscription_slug, e.transcript_path
-               FROM episodes e
-               JOIN subscriptions s ON e.subscription_id = s.id
-               WHERE e.id = ?""",
-            (id,),
-        ).fetchone()
-
-        if not row:
-            raise HTTPException(status_code=404, detail="Episode not found")
-
-        transcript_path = artifact_path(dict(row), "transcript_path", "transcript.json")
-        if not transcript_path or not os.path.exists(transcript_path):
-            raise HTTPException(status_code=404, detail="Transcript file not found")
-
-        try:
-            with open(transcript_path, "r") as f:
-                data = json.load(f)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Error reading transcript: {str(e)}")
+@router.get("/episodes/{episode_id}/transcript")
+def view_transcript(episode_id: int, request: Request) -> Response:
+    row = episode_detail(episode_id)
+    if row is None:
+        raise HTTPException(404, "Episode not found")
+    transcript_path = artifact_path(row, "transcript_path", "transcript.json")
+    if not transcript_path:
+        raise HTTPException(404, "Transcript file not found")
+    try:
+        data = read_transcript(Path(transcript_path))
+    except PermanentProviderError:
+        raise HTTPException(500, "Transcript unavailable") from None
 
     return templates.TemplateResponse(
         request=request,
@@ -90,240 +78,86 @@ async def view_transcript(id: int, request: Request):
     )
 
 
-@router.get("/artifacts/transcript/{id}")
-async def get_transcript_json(id: int):
-    from app.infra.database import get_db_connection
+@router.get("/artifacts/transcript/{episode_id}")
+def get_transcript_json(episode_id: int) -> FileResponse:
 
-    with get_db_connection() as conn:
-        row = conn.execute(
-            """SELECT e.guid, s.slug, e.transcript_path
-               FROM episodes e
-               JOIN subscriptions s ON e.subscription_id = s.id
-               WHERE e.id = ?""",
-            (id,),
-        ).fetchone()
+    row = episode_detail(episode_id)
+    if row:
+        path = artifact_path(row, "transcript_path", "transcript.json")
+        if path:
+            return FileResponse(path, media_type="application/json")
 
-        if row:
-            path = artifact_path(dict(row), "transcript_path", "transcript.json")
+    raise HTTPException(404, "Transcript not found")
+
+
+@router.get("/artifacts/report/{episode_id}")
+def get_report(episode_id: int) -> FileResponse:
+
+    row = episode_detail(episode_id)
+    if row:
+        for column, name in [("report_path", "report.html"), ("ad_report_path", "report.json")]:
+            path = artifact_path(row, column, name)
             if path:
-                return FileResponse(path, media_type="application/json")
+                return FileResponse(path)
 
-    raise HTTPException(status_code=404, detail="Transcript not found")
-
-
-@router.get("/artifacts/report/{id}")
-async def get_report(id: int):
-    from app.infra.database import get_db_connection
-
-    with get_db_connection() as conn:
-        row = conn.execute(
-            """SELECT e.guid, s.slug, e.report_path, e.ad_report_path
-               FROM episodes e
-               JOIN subscriptions s ON e.subscription_id = s.id
-               WHERE e.id = ?""",
-            (id,),
-        ).fetchone()
-
-        if row:
-            for column, name in [("report_path", "report.html"), ("ad_report_path", "report.json")]:
-                path = artifact_path(dict(row), column, name)
-                if path:
-                    return FileResponse(path)
-
-    raise HTTPException(status_code=404, detail="Report not found")
+    raise HTTPException(404, "Report not found")
 
 
-def _basic_credentials(request: Request) -> tuple[str | None, str | None]:
-    header = request.headers.get("Authorization", "")
-    encoded = (
-        header.split(" ")[1] if header.startswith("Basic ") else request.query_params.get("auth")
+def _render(snapshot: FeedSnapshot, access: PodcastAccess) -> Response:
+    xml = snapshot.xml
+    if access.parameter:
+        xml = append_feed_access_to_enclosures(xml, access.parameter, access.credential)
+    return Response(
+        content=xml,
+        media_type="application/xml",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
     )
-    if not encoded:
-        return None, None
-    try:
-        username, password = base64.b64decode(encoded).decode("utf-8").split(":", 1)
-        return username, password
-    except ValueError:
-        logger.debug("Malformed feed credentials")
-        return None, None
 
 
-def _authenticated_user(username: str, password: str) -> int | None:
-    from app.web.auth_utils import verify_password
-
-    with get_db_connection() as conn:
-        user = conn.execute(
-            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
-        ).fetchone()
-    return user["id"] if user and verify_password(password, user["password_hash"]) else None
+def _unavailable(exc: Exception) -> HTTPException:
+    # Never log raw metadata, credentials, SQL values or upstream URLs.
+    reason = str(exc) if isinstance(exc, UnsafeFeed) else type(exc).__name__
+    logger.error("RSS unavailable (%s)", reason)
+    return HTTPException(503, "RSS publication unavailable")
 
 
 @router.get("/feeds/{slug}.xml")
-async def get_individual_feed(slug: str, request: Request):
-    """Serve individual podcast RSS feed with optional token injection for audio URLs."""
-
-    from fastapi.responses import FileResponse, Response
-
-    from app.core.config import settings as app_settings
-    from app.core.rss_gen import RSSGenerator
-
-    sub_repo = SubscriptionRepository()
-    sub = sub_repo.get_by_slug(slug)
-    if not sub:
-        raise HTTPException(status_code=404, detail="Feed not found")
-
-    file_path = os.path.join(app_settings.FEEDS_DIR, f"{slug}.xml")
-    if not os.path.exists(file_path):
-        gen = RSSGenerator()
-        gen.generate_feed(sub.id)
-
-    if not os.path.exists(file_path):
-        raise HTTPException(status_code=404, detail="Feed generation failed")
-
-    # Check if we should inject auth tokens
-    settings = get_global_settings()
-    auth_enabled_val = settings.get("enable_feed_auth")
-    is_auth_enabled = (
-        str(auth_enabled_val).lower() in ("1", "true", "yes", "on")
-        if auth_enabled_val is not None
-        else False
-    )
-
-    # Extract credentials from request (header or legacy query param), or preferred bearer token.
-    username = None
-    password = None
-    audio_token = None
-    request_token = request.query_params.get("token")
-    if request_token and feed_token_repo.validate(request_token):
-        audio_token = request_token
-
-    if not audio_token:
-        username, password = _basic_credentials(request)
-
-    # Set no-cache headers
-    cache_headers = {
-        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
-        "Pragma": "no-cache",
-        "Expires": "0",
-    }
-
-    # If auth is enabled and we have token/credentials, inject access into audio URLs.
-    if is_auth_enabled and (audio_token or (username and password)):
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                xml_content = f.read()
-
-            if not audio_token:
-                audio_token = base64.b64encode(f"{username}:{password}".encode()).decode()
-                param_name = "auth"
-            else:
-                param_name = "token"
-
-            xml_content = append_feed_access_to_enclosures(xml_content, param_name, audio_token)
-
-            return Response(
-                content=xml_content, media_type="application/xml", headers=cache_headers
-            )
-        except Exception as e:
-            logger.error(f"Error injecting auth into feed {slug}: {e}")
-
-    return FileResponse(file_path, media_type="application/xml", headers=cache_headers)
+def get_individual_feed(slug: str, request: Request) -> Response:
+    """Read a fresh snapshot, never cached XML from a previous publication policy."""
+    access = getattr(request.state, "podcast_access", None)
+    if not isinstance(access, PodcastAccess):
+        access = authenticate_feed(request)
+    if access is None:
+        return feed_challenge()
+    try:
+        sub = sub_repo.get_by_slug(slug)
+        if sub is None:
+            raise HTTPException(404, "Feed not found")
+        snapshot = RSSGenerator().individual_snapshot(sub.id)
+        if snapshot is None:
+            raise HTTPException(404, "Feed not found")
+        return _render(snapshot, access)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise _unavailable(exc) from None
 
 
 @router.get("/feed/users/{user_id}/unified.xml")
 @router.get("/feed/unified")
 @router.get("/feed/unified.xml")
-async def get_unified_feed(request: Request, user_id: int | None = None):
-    """Serve the unified RSS feed with optional authentication."""
-    # Check Auth if enabled
-    settings = get_global_settings()
-    auth_enabled_val = settings.get("enable_feed_auth")
-    is_auth_enabled = (
-        str(auth_enabled_val).lower() in ("1", "true", "yes", "on")
-        if auth_enabled_val is not None
-        else False
-    )
-
-    if user_id is not None:
-        with get_db_connection() as conn:
-            if not conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
-                raise HTTPException(404, "Feed not found")
-    authorized = False
-    username = password = audio_token = None
-    if is_auth_enabled:
-        feed_token = request.query_params.get("token")
-        authenticated_user_id = None
-        if feed_token and feed_token_repo.validate(feed_token):
-            authorized = True
-            audio_token = feed_token
-            with get_db_connection() as conn:
-                authenticated_user_id = conn.execute(
-                    "SELECT user_id FROM feed_tokens WHERE token_hash=? AND revoked_at IS NULL",
-                    (feed_token_repo.hash_token(feed_token),),
-                ).fetchone()[0]
-
-        else:
-            username, password = _basic_credentials(request)
-            if username is not None and password is not None:
-                if settings.get("auth_enabled"):
-                    authenticated_user_id = _authenticated_user(username, password)
-                    authorized = authenticated_user_id is not None
-                else:
-                    authorized = username == settings.get(
-                        "feed_auth_username"
-                    ) and verify_feed_password(password, settings.get("feed_auth_password"))
-
-        if user_id is not None and authenticated_user_id != user_id:
-            authorized = False
-        if not authorized:
-            headers = {"WWW-Authenticate": 'Basic realm="Podcast Ad Remover"'}
-            raise HTTPException(status_code=401, detail="Unauthorized", headers=headers)
-
-    from fastapi.responses import FileResponse
-
-    from app.core.config import settings as app_settings
-
-    file_path = os.path.join(
-        app_settings.FEEDS_DIR, "unified.xml" if user_id is None else f"unified-user-{user_id}.xml"
-    )
-    if user_id is not None or not os.path.exists(file_path):
-        # Generate on demand if missing
-        from app.core.rss_gen import RSSGenerator
-
-        gen = RSSGenerator()
-        gen.generate_unified_feed(user_id=user_id)
-
-    # Set no-cache headers
-    cache_headers = {
-        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
-        "Pragma": "no-cache",
-        "Expires": "0",
-    }
-
-    # If auth is enabled, inject credentials into the XML on the fly
-    if is_auth_enabled and authorized:
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                xml_content = f.read()
-
-            # Inject feed access into enclosure URLs so podcast clients can download audio.
-            if audio_token or (username and password):
-                if audio_token:
-                    token_param = "token"
-                    token_value = audio_token
-                else:
-                    token_param = "auth"
-                    token_value = base64.b64encode(f"{username}:{password}".encode()).decode()
-
-                xml_content = append_feed_access_to_enclosures(
-                    xml_content, token_param, token_value
-                )
-
-            return Response(
-                content=xml_content, media_type="application/xml", headers=cache_headers
-            )
-        except Exception as e:
-            logger.error(f"Error injecting credentials into unified feed: {e}")
-            # Fallback to static file if injection fails
-
-    return FileResponse(file_path, media_type="application/xml", headers=cache_headers)
+def get_unified_feed(request: Request, user_id: int | None = None) -> Response:
+    if user_id is not None and not user_exists(user_id):
+        raise HTTPException(404, "Feed not found")
+    access = authenticate_feed(request)
+    if access is None or (user_id is not None and access.parameter and access.user_id != user_id):
+        return feed_challenge()
+    try:
+        snapshot = RSSGenerator().unified_snapshot(user_id)
+        return _render(snapshot, access)
+    except MissingFeed:
+        raise HTTPException(404, "Feed not found") from None
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise _unavailable(exc) from None

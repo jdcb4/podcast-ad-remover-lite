@@ -109,7 +109,7 @@
     },
     {
       "files": [
-        "app/web/static/js/**/*.js"
+        "frontend/**/*.ts"
       ],
       "rules": {
         "no-restricted-imports": [

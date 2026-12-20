@@ -8,15 +8,18 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.v1.router import router as ai_api_router
+from app.api.v2.router import router as ai_api_router
 from app.core.config import settings
 from app.infra.database import get_db_connection
 
 
 def make_client() -> TestClient:
-    """A bare FastAPI app mounting only the v1 API router, for v1 endpoint tests."""
+    """A bare FastAPI app mounting only the v2 API router, for v2 endpoint tests."""
+    from app.web.error_handlers import configure_error_handlers
+
     app = FastAPI()
-    app.include_router(ai_api_router, prefix="/api/v1")
+    configure_error_handlers(app)
+    app.include_router(ai_api_router, prefix="/api/v2")
     return TestClient(app)
 
 

@@ -8,7 +8,7 @@
     <p class="text-sm text-text-muted mt-1">Control public subscription pages, RSS feed access, and feed tokens.</p>
 </div>
 
-<form method="post" action="/admin/system/update" onsubmit="return validateFeedAuth(this)">
+<form method="post" action="/admin/system/update" id="feed-access-form" data-auth-enabled="{{ 'true' if settings.auth_enabled else 'false' }}">
     <div class="space-y-6">
         <label class="flex items-center cursor-pointer">
             <input type="checkbox" name="public_subscribe_page_enabled" id="public_subscribe_page_enabled"
@@ -44,7 +44,7 @@
                 </div>
                 <div>
                     <label class="block text-sm font-medium text-text-secondary mb-2">Feed Password</label>
-                    <input type="password" name="feed_auth_password" id="feed_password"
+                    <input type="password" name="feed_auth_password" id="feed_password" data-password-configured="{{ 'true' if settings.feed_auth_password else 'false' }}"
                         placeholder="{% if settings.feed_auth_password %}Leave blank to keep current{% else %}Enter password{% endif %}"
                         class="input">
                 </div>
@@ -149,35 +149,5 @@
     </div>
 </section>
 
-<script nonce="{{ csp_nonce }}">
-    const authEnabled = {{ 'true' if settings.auth_enabled else 'false' }};
-    const feedAuthCheckbox = document.getElementById('enable_feed_auth');
-    const feedAuthContainer = document.getElementById('feed_auth_container');
-    const feedAuthIntegrated = document.getElementById('feed_auth_integrated');
-    const feedAuthStandalone = document.getElementById('feed_auth_standalone');
-
-    function updateFeedAuthVisibility() {
-        if (!feedAuthCheckbox || !feedAuthContainer) return;
-        feedAuthContainer.style.display = feedAuthCheckbox.checked ? 'block' : 'none';
-        if (!feedAuthCheckbox.checked) return;
-        if (feedAuthIntegrated) feedAuthIntegrated.style.display = authEnabled ? 'flex' : 'none';
-        if (feedAuthStandalone) feedAuthStandalone.style.display = authEnabled ? 'none' : 'grid';
-    }
-
-    function validateFeedAuth(form) {
-        if (!feedAuthCheckbox || !feedAuthCheckbox.checked || authEnabled) return true;
-        const user = document.getElementById('feed_username').value.trim();
-        const pass = document.getElementById('feed_password').value;
-        const hasExistingPass = document.getElementById('feed_password').placeholder.includes("Leave blank");
-        if (!user || (!pass && !hasExistingPass)) {
-            appToast("Standalone feed protection requires both a username and password. Protection has been disabled.", { type: 'warning', timeout: 7000 });
-            feedAuthCheckbox.checked = false;
-            updateFeedAuthVisibility();
-        }
-        return true;
-    }
-
-    if (feedAuthCheckbox) feedAuthCheckbox.addEventListener('change', updateFeedAuthVisibility);
-    updateFeedAuthVisibility();
-</script>
+<script src="/static/js/feed-access.js?v={{ static_asset_version('js/feed-access.js') }}" defer></script>
 {% endblock %}

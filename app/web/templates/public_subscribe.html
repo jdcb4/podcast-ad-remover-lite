@@ -95,23 +95,5 @@
     {% endfor %}
 </section>
 
-<script nonce="{{ csp_nonce }}">
-    (function () {
-        const search = document.getElementById('public-podcast-search');
-        const cards = Array.from(document.querySelectorAll('.public-podcast-card'));
-        const count = document.getElementById('public-podcast-count');
-        if (!search || !count) return;
-
-        search.addEventListener('input', function () {
-            const term = this.value.trim().toLowerCase();
-            let visible = 0;
-            cards.forEach(card => {
-                const match = !term || (card.dataset.title || '').includes(term);
-                card.style.display = match ? '' : 'none';
-                if (match) visible++;
-            });
-            count.textContent = visible + ' podcast' + (visible === 1 ? '' : 's');
-        });
-    })();
-</script>
+<script src="/static/js/public-subscribe.js?v={{ static_asset_version('js/public-subscribe.js') }}" defer></script>
 {% endblock %}

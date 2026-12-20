@@ -1,10 +1,14 @@
 import asyncio
+import contextlib
 import copy
 import logging
-import os
 import shutil
-from datetime import datetime
+import sqlite3
+from collections.abc import Coroutine
 from pathlib import Path
+from sqlite3 import Connection
+from time import monotonic, time
+from typing import ClassVar
 
 from app.core.ai_services import (
     AdDetector,
@@ -13,6 +17,7 @@ from app.core.ai_services import (
 from app.core.artifacts import episode_directory, legacy_directory
 from app.core.config import settings
 from app.core.episode_pipeline import EpisodePipeline
+from app.core.log_privacy import redact
 from app.core.models import Episode
 from app.core.notifications import (
     EVENT_BREAKING_ERROR,
@@ -22,6 +27,7 @@ from app.core.provider_budget import current_claim
 from app.core.rss_gen import RSSGenerator
 from app.core.sources import get_source_adapter
 from app.core.time_utils import now_utc
+from app.infra.jobs import Claim
 from app.infra.repository import (
     EpisodeRepository,
     JobRepository,
@@ -31,16 +37,24 @@ from app.infra.repository import (
 logger = logging.getLogger(__name__)
 
 
+def _remove_empty(directory: Path) -> None:
+    try:
+        if not any(directory.iterdir()):
+            directory.rmdir()
+    except OSError as exc:
+        logger.warning("Cannot remove empty podcast directory (%s)", type(exc).__name__)
+
+
 class Processor(EpisodePipeline):
-    _manual_processor = None
+    _manual_processor: ClassVar["Processor|None"] = None
     DELETION_ACK_TIMEOUT_SECONDS = 10.0
     DELETION_POLL_INTERVAL_SECONDS = 0.1
 
-    def __init__(self):
+    def __init__(self) -> None:
         # Web handlers construct their own Processor even in a single interpreter.
         self._is_background_worker = False
         self._stopping = False
-        self._active_task_ids = set()
+        self._active_task_ids: set[int] = set()
         self._queue_lock = asyncio.Lock()
         self.sub_repo = SubscriptionRepository()
         super().__init__(
@@ -48,12 +62,20 @@ class Processor(EpisodePipeline):
         )
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def _schedule(self, coroutine) -> None:
+    def start_background_worker(self) -> None:
+        self._is_background_worker = True
+
+    def request_stop(self) -> None:
+        self._stopping = True
+
+    def _schedule(self, coroutine: Coroutine[object, object, None]) -> None:
         task = asyncio.create_task(coroutine)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def _remove_episode_directory(self, episode_dir: str, action: str, conn=None) -> bool:
+    def _remove_episode_directory(
+        self, episode_dir: str, action: str, conn: Connection | None = None
+    ) -> bool:
         """Remove an episode directory only if it is contained by PODCASTS_DIR."""
         requested = Path(episode_dir).absolute()
         target = requested.resolve()
@@ -145,7 +167,7 @@ class Processor(EpisodePipeline):
         if not podcasts_root.exists():
             return 0
 
-        cutoff = datetime.now().timestamp() - (max_age_hours * 60 * 60)
+        cutoff = time() - (max_age_hours * 60 * 60)
         removed = 0
         for path in podcasts_root.rglob("*"):
             if not path.is_file():
@@ -164,7 +186,7 @@ class Processor(EpisodePipeline):
                 logger.warning(f"Refusing to remove temporary file outside podcast storage: {path}")
         return removed
 
-    async def check_feeds(self, subscription_id: int = None, limit: int = 5):
+    async def check_feeds(self, subscription_id: int | None = None, limit: int = 5) -> None:
         """Check subscriptions for new episodes."""
         from app.core.utils import get_global_settings
 
@@ -192,44 +214,39 @@ class Processor(EpisodePipeline):
                 )
 
                 # Fetch ALL episodes
-                discovery = await source_adapter.discover(source_type, sub.feed_url)
+                from app.core.network_policy import subscription_access
+
+                with subscription_access(sub.network_trusted):
+                    discovery = await source_adapter.discover(source_type, sub.feed_url)
                 episodes = discovery.entries
 
                 for i, ep_data in enumerate(episodes):
                     ep_data["subscription_id"] = sub.id
                     ep_data["_source_feed_url"] = sub.feed_url
 
-                    # Determine status based on limit
-                    should_be_pending = i < actual_limit
-
-                    if should_be_pending:
-                        ep_data["status"] = "pending"
-                    else:
-                        ep_data["status"] = "unprocessed"
-
-                    # Try to create. If exists, it returns False.
-                    if self.ep_repo.create_or_ignore(ep_data):
-                        if should_be_pending:
-                            logger.info(f"New episode queued: {ep_data['title']}")
-                    else:
-                        # Episode exists. Backfill if needed.
-                        # If we want it pending, and it's currently unprocessed (or failed), retry it.
-                        if should_be_pending:
-                            self.ep_repo.update_status_by_guid(
-                                sub.id,
-                                ep_data["guid"],
-                                "pending",
-                                condition_status="unprocessed",
-                                expected_feed_url=sub.feed_url,
-                            )
+                    guid = ep_data.get("guid")
+                    if not isinstance(guid, str) or not guid:
+                        raise ValueError("Missing episode identity")
+                    ep_data["status"] = "pending" if i < actual_limit else "unprocessed"
+                    created = self.ep_repo.create_or_ignore(ep_data)
+                    if i < actual_limit and not created:
+                        self.ep_repo.update_status_by_guid(
+                            sub.id,
+                            guid,
+                            "pending",
+                            condition_status="unprocessed",
+                            expected_feed_url=sub.feed_url,
+                        )
                 self.sub_repo.record_check_success(sub.id)
             except Exception as e:
-                logger.error("Error checking feed for podcast %s (%s)", sub.id, type(e).__name__)
+                logger.exception(
+                    "Error checking feed for podcast %s (%s)", sub.id, type(e).__name__
+                )
                 self.sub_repo.record_check_error(
                     sub.id, "Feed check failed; check the source URL and availability."
                 )
 
-    async def delete_episode(self, episode_id: int, *, automatic: bool = False):
+    async def delete_episode(self, episode_id: int, *, automatic: bool = False) -> bool:
         """Ignore an episode, wait for its worker, then remove artifacts safely."""
         ep = await asyncio.to_thread(self.ep_repo.get_by_id, episode_id)
         if not ep:
@@ -262,7 +279,7 @@ class Processor(EpisodePipeline):
         await asyncio.to_thread(self.rss_gen.generate_unified_feed)
         return True
 
-    def _finalize_episode_deletion(self, episode_id: int):
+    def _finalize_episode_deletion(self, episode_id: int) -> bool | None:
         from app.core.media_storage import StorageUnavailable
 
         try:
@@ -273,7 +290,7 @@ class Processor(EpisodePipeline):
             )
             return False
 
-    def _finalize_episode_deletion_when_available(self, episode_id: int):
+    def _finalize_episode_deletion_when_available(self, episode_id: int) -> None:
         from app.infra.database import get_db_connection
 
         with get_db_connection() as conn:
@@ -326,9 +343,9 @@ class Processor(EpisodePipeline):
             self.sub_repo.delete(subscription_id)
             logger.info(f"Completed deletion of subscription {subscription_id} ({sub['title']})")
             return "deleted"
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as e:
             logger.error(f"Subscription {subscription_id} cleanup failed and will be retried: {e}")
-            self.sub_repo.mark_deletion_failed(subscription_id, str(e))
+            self.sub_repo.mark_deletion_failed(subscription_id, redact(str(e)))
             return "deletion_pending"
 
     async def delete_subscription(self, subscription_id: int) -> str:
@@ -361,30 +378,33 @@ class Processor(EpisodePipeline):
                 completed += 1
         return completed
 
-    async def version_episode(self, episode_id: int):
+    async def version_episode(self, episode_id: int) -> bool:
         """Reprocessing keeps the published GUID and paths until successful replacement."""
         return self.ep_repo.get_by_id(episode_id) is not None
 
-    async def regenerate_all_feeds(self):
+    async def regenerate_all_feeds(self) -> None:
         """Regenerate all RSS feeds to ensure they use current base URL."""
-        logger.info("Regenerating all RSS feeds...")
+        subscriptions = await asyncio.to_thread(self.sub_repo.get_all)
+        for subscription in subscriptions:
+            try:
+                await asyncio.to_thread(self.rss_gen.generate_feed, subscription.id)
+            except (sqlite3.Error, RuntimeError, ValueError, OSError) as error:
+                logger.error("Feed %s unavailable (%s)", subscription.id, redact(str(error)))
         try:
-            subs = self.sub_repo.get_all()
-            for sub in subs:
-                self.rss_gen.generate_feed(sub.id)
-            self.rss_gen.generate_unified_feed()
-            logger.info(f"Successfully regenerated {len(subs) + 1} feeds.")
-        except Exception as e:
-            logger.error(f"Failed to regenerate feeds: {e}")
+            await asyncio.to_thread(self.rss_gen.generate_unified_feed)
+        except (sqlite3.Error, RuntimeError, ValueError, OSError) as error:
+            logger.error("Unified feed unavailable (%s)", redact(str(error)))
 
-    async def process_queue(self):
+    async def process_queue(self) -> None:
         """Process pending episodes concurrently up to the configured limit."""
         if self._stopping or (settings.PROCESSOR_ENABLED and not self._is_background_worker):
             return
         if not settings.PROCESSOR_ENABLED and Processor._manual_processor is None:
             Processor._manual_processor = self
-        if not settings.PROCESSOR_ENABLED and Processor._manual_processor is not self:
-            return await Processor._manual_processor.process_queue()
+        manual = Processor._manual_processor
+        if not settings.PROCESSOR_ENABLED and manual is not None and manual is not self:
+            await manual.process_queue()
+            return
         # Use lock to prevent race conditions from multiple callers WITHIN this process
         async with self._queue_lock:
             # 1. Fetch limit from settings
@@ -435,7 +455,7 @@ class Processor(EpisodePipeline):
                 # Start background task
                 self._schedule(self._process_single_episode_task(ep_dict))
 
-    async def _process_single_episode_task(self, ep_dict: dict):
+    async def _process_single_episode_task(self, ep_dict: Claim) -> None:
         """Wrapper to manage active task state and call the actual processor."""
         ep_id = ep_dict["id"]
         try:
@@ -468,17 +488,15 @@ class Processor(EpisodePipeline):
             finally:
                 current_claim.reset(budget_token)
                 heartbeat.cancel()
-                try:
+                with contextlib.suppress(asyncio.CancelledError):
                     await heartbeat
-                except asyncio.CancelledError:
-                    pass
 
         except Exception as e:
-            logger.error(f"Fatal error in episode task {ep_id}: {e}")
+            logger.exception("Fatal error in episode task %s", ep_id)
             await send_notification_async(
                 EVENT_BREAKING_ERROR,
                 "Episode task crashed",
-                f"Episode task {ep_id} crashed before it could finish: {e}",
+                f"Episode task {ep_id} crashed before it could finish: {redact(str(e))}",
                 severity="error",
             )
         finally:
@@ -496,18 +514,18 @@ class Processor(EpisodePipeline):
                     and self.job_repo.count_claimable() == 0
                 ):
                     self.transcriber.unload_model()
-            except Exception as e:
+            except (RuntimeError, OSError, sqlite3.Error) as e:
                 logger.warning(f"Failed to unload Whisper model after job: {e}")
             # Proactively check queue again after finishing to keep pipeline full
             if not self._stopping:
                 self._schedule(self.process_queue())
 
-    async def _heartbeat_claim(self, claim):
+    async def _heartbeat_claim(self, claim: Claim) -> None:
         while True:
             await asyncio.to_thread(self.job_repo.heartbeat, claim["job_id"], claim["claim_token"])
             await asyncio.sleep(20)
 
-    def _cleanup_abandoned_attempts(self, max_age_hours=48):
+    def _cleanup_abandoned_attempts(self, max_age_hours: int = 48) -> None:
         from app.infra.database import get_db_connection
 
         with get_db_connection() as conn:
@@ -524,7 +542,7 @@ class Processor(EpisodePipeline):
                 )
             )
         root = Path(settings.PODCASTS_DIR).resolve()
-        cutoff = datetime.now().timestamp() - max_age_hours * 3600
+        cutoff = time() - max_age_hours * 3600
         for directory in root.glob("*/episode-*/attempt-*"):
             if (
                 directory.resolve() != directory
@@ -536,7 +554,7 @@ class Processor(EpisodePipeline):
             if directory.stat().st_mtime < cutoff:
                 shutil.rmtree(directory)
 
-    async def cleanup_old_logs(self):
+    async def cleanup_old_logs(self) -> None:
         """Clean up old login-attempt rows; log files are handled by rotation."""
         from datetime import timedelta
 
@@ -554,59 +572,29 @@ class Processor(EpisodePipeline):
                     logger.info(f"Cleaned up {result.rowcount} old login attempts")
                 conn.commit()
 
-            # Clean up empty episode folders
-            try:
-                removed_temp_files = self._cleanup_stale_temporary_files()
-                if removed_temp_files > 0:
-                    logger.info(f"Cleaned up {removed_temp_files} stale temporary processor files")
+            await asyncio.to_thread(self._cleanup_empty_folders)
+        except (OSError, sqlite3.Error) as e:
+            logger.warning("Log cleanup failed: %s", e)
 
-                podcasts_dir = os.path.join(settings.DATA_DIR, "podcasts")
-                if os.path.exists(podcasts_dir):
-                    deleted_folders = 0
-                    for subscription_folder in os.listdir(podcasts_dir):
-                        sub_path = os.path.join(podcasts_dir, subscription_folder)
-                        if not os.path.isdir(sub_path):
-                            continue
+    def _cleanup_empty_folders(self) -> None:
+        self._cleanup_stale_temporary_files()
+        root = Path(settings.PODCASTS_DIR)
+        if not root.is_dir():
+            return
+        for podcast in root.iterdir():
+            if podcast.is_symlink() or not podcast.is_dir():
+                continue
+            for episode in podcast.iterdir():
+                if not episode.is_symlink() and episode.is_dir():
+                    _remove_empty(episode)
+            _remove_empty(podcast)
 
-                        for episode_folder in os.listdir(sub_path):
-                            ep_path = os.path.join(sub_path, episode_folder)
-                            if not os.path.isdir(ep_path):
-                                continue
-
-                            # Check if folder is empty
-                            if not os.listdir(ep_path):
-                                try:
-                                    os.rmdir(ep_path)
-                                    deleted_folders += 1
-                                except Exception as e:
-                                    logger.warning(f"Failed to delete empty folder {ep_path}: {e}")
-
-                        # Check if subscription folder is empty (inside the loop where sub_path is defined)
-                        if os.path.exists(sub_path) and not os.listdir(sub_path):
-                            try:
-                                os.rmdir(sub_path)
-                                logger.info(
-                                    f"Deleted empty subscription folder: {subscription_folder}"
-                                )
-                            except Exception as e:
-                                logger.warning(
-                                    f"Failed to delete empty subscription folder {sub_path}: {e}"
-                                )
-
-                    if deleted_folders > 0:
-                        logger.info(f"Cleaned up {deleted_folders} empty episode folders")
-            except Exception as e:
-                logger.warning(f"Folder cleanup failed: {e}")
-
-        except Exception as e:
-            logger.warning(f"Log cleanup failed: {e}")
-
-    async def cleanup_old_episodes(self):
+    async def cleanup_old_episodes(self) -> None:
         """Clean up episodes per retention policies: Manual (Time) + Auto (Count)."""
         from app.infra.database import get_db_connection
 
         try:
-            ids_to_delete = []
+            ids_to_delete: list[int] = []
             with get_db_connection() as conn:
                 from app.core.media_storage import processing_blocked
 
@@ -665,43 +653,39 @@ class Processor(EpisodePipeline):
                     for row in cursor.fetchall():
                         logger.info(f"Cleanup: Auto Download Exceeds Limit: {row['title']}")
                         ids_to_delete.append(row["id"])
-                except Exception as e:
+                except sqlite3.Error as e:
                     logger.error(f"Cleanup Auto Error (Window Function?): {e}")
 
             for ep_id in set(ids_to_delete):
                 await self.delete_episode(ep_id, automatic=True)
 
-        except Exception as e:
-            logger.error(f"Episode cleanup failed: {e}")
+        except Exception:
+            logger.exception("Episode cleanup failed")
 
-    async def run_loop(self):
+    async def run_loop(self) -> None:
         """Main loop."""
         # Requeue entries that were interrupted
         logger.info("Resuming interrupted processes...")
         try:
             self.ep_repo.requeue_stuck()
-        except Exception as e:
+        except sqlite3.Error as e:
             logger.error(f"Failed to requeue stuck episodes: {e}")
 
         # 1. Initial Feed Sync/Regen on startup to clear stale URLs
         await self.regenerate_all_feeds()
 
         # Track last feed check
-        from datetime import datetime
-
-        last_feed_check = datetime.min
+        last_feed_check = float("-inf")
 
         while True:
-            # Get latest interval from DB
-            from app.core.utils import get_global_settings
-
-            db_settings = get_global_settings()
-            interval_minutes = db_settings.get(
-                "check_interval_minutes", settings.CHECK_INTERVAL_MINUTES
-            )
-            interval_seconds = interval_minutes * 60
-
             try:
+                from app.core.utils import get_global_settings
+
+                db_settings = get_global_settings()
+                interval_minutes = db_settings.get(
+                    "check_interval_minutes", settings.CHECK_INTERVAL_MINUTES
+                )
+                interval_seconds = interval_minutes * 60
                 await self.publish_pending_feeds()
                 from app.infra.database import get_db_connection
 
@@ -718,23 +702,23 @@ class Processor(EpisodePipeline):
                 await self.process_queue()
 
                 # 3. Check Feeds (low frequency)
-                now = datetime.now()
-                if (now - last_feed_check).total_seconds() > interval_seconds:
+                now = monotonic()
+                if (now - last_feed_check) > interval_seconds:
                     logger.info("Interval reached. Checking feeds/maintenance...")
                     await self.cleanup_old_logs()
                     await self.cleanup_old_episodes()
                     await self.check_feeds()
-                    last_feed_check = datetime.now()
+                    last_feed_check = monotonic()
                     from app.core.worker_health import record_feed_check
 
                     await asyncio.to_thread(record_feed_check, interval_minutes)
 
             except Exception as e:
-                logger.error(f"Error in background processor loop: {e}")
+                logger.exception("Error in background processor loop")
                 await send_notification_async(
                     EVENT_BREAKING_ERROR,
                     "Background processor error",
-                    f"The background processor loop hit an unrecovered error: {e}",
+                    f"The background processor loop hit an unrecovered error: {redact(str(e))}",
                     severity="error",
                 )
 

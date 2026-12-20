@@ -21,7 +21,7 @@ def validate_http_url(url: str, allow_private: bool = True) -> str:
 
     for address in addresses:
         ip = ipaddress.ip_address(address[4][0])
-        if not ip.is_global:
+        if not ip.is_global or ip.is_multicast:
             raise ValueError("Private, loopback, link-local, and multicast URLs are not allowed")
 
     return url
@@ -30,9 +30,10 @@ def validate_http_url(url: str, allow_private: bool = True) -> str:
 def validate_redirect_target(original_url: str, final_url: str, allow_private: bool = True) -> str:
     """Validate a final response URL after redirects."""
     try:
+        validate_http_url(original_url, allow_private=True)
         validate_http_url(final_url, allow_private=allow_private)
     except ValueError as exc:
-        raise ValueError(f"Redirect target for {original_url} is not allowed: {final_url}") from exc
+        raise ValueError("Redirect target is not allowed") from exc
     return final_url
 
 

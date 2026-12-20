@@ -1,6 +1,10 @@
 import asyncio
 import logging
-from dataclasses import dataclass
+import sqlite3
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.infra.database import get_db_connection
 
@@ -30,8 +34,22 @@ SEVERITY_TO_NOTIFY_TYPE = {
 @dataclass(frozen=True)
 class NotificationSettings:
     enabled: bool
-    urls: list[str]
+    urls: list[str] = field(repr=False)
     events: dict[str, bool]
+
+
+class NotificationPreferences(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+    notifications_enabled: int = Field(ge=0, le=1)
+    notification_urls: str | None = Field(repr=False)
+    notify_access_requests: int = Field(ge=0, le=1)
+    notify_new_podcasts: int = Field(ge=0, le=1)
+    notify_episode_downloads: int = Field(ge=0, le=1)
+    notify_breaking_errors: int = Field(ge=0, le=1)
+
+
+class _NotificationTargets(Protocol):
+    def add(self, url: str, /) -> bool: ...
 
 
 def _parse_urls(raw_urls: str | None) -> list[str]:
@@ -62,16 +80,30 @@ def get_notification_settings() -> NotificationSettings:
     if not row:
         return NotificationSettings(enabled=False, urls=[], events={})
 
+    preferences = NotificationPreferences.model_validate(dict(row))
+    values = preferences.model_dump()
     return NotificationSettings(
-        enabled=bool(row["notifications_enabled"]),
-        urls=_parse_urls(row["notification_urls"]),
-        events={event: bool(row[column]) for event, column in EVENT_COLUMNS.items()},
+        enabled=bool(preferences.notifications_enabled),
+        urls=_parse_urls(preferences.notification_urls),
+        events={event: bool(values[column]) for event, column in EVENT_COLUMNS.items()},
     )
 
 
 def event_enabled(event: str, settings: NotificationSettings | None = None) -> bool:
     settings = settings or get_notification_settings()
     return settings.enabled and bool(settings.urls) and settings.events.get(event, False)
+
+
+def _register_targets(notifier: _NotificationTargets, urls: list[str]) -> int:
+    valid_targets = 0
+    for url in urls:
+        try:
+            if notifier.add(url):
+                valid_targets += 1
+        except (ValueError, OSError, TypeError, RuntimeError):
+            logger.warning("Ignoring invalid Apprise notification URL")
+
+    return valid_targets
 
 
 def _send_with_apprise(urls: list[str], title: str, body: str, severity: str) -> bool:
@@ -82,14 +114,7 @@ def _send_with_apprise(urls: list[str], title: str, body: str, severity: str) ->
         return False
 
     notifier = apprise.Apprise()
-    valid_targets = 0
-    for url in urls:
-        try:
-            if notifier.add(url):
-                valid_targets += 1
-        except Exception:
-            logger.warning("Ignoring invalid Apprise notification URL")
-
+    valid_targets = _register_targets(notifier, urls)
     if valid_targets == 0:
         logger.warning("Notifications are enabled but no valid Apprise URLs are configured")
         return False
@@ -108,8 +133,8 @@ def send_notification(event: str, title: str, body: str, severity: str = "info")
         if not event_enabled(event, settings):
             return False
         return _send_with_apprise(settings.urls, title, body, severity)
-    except Exception as exc:
-        logger.warning("Failed to send notification for %s: %s", event, exc)
+    except (ValueError, TypeError, RuntimeError, OSError, sqlite3.Error) as exc:
+        logger.warning("Failed to send notification for %s (%s)", event, type(exc).__name__)
         return False
 
 
@@ -130,6 +155,6 @@ def send_test_notification() -> bool:
             "Notifications are configured and reachable.",
             "success",
         )
-    except Exception as exc:
-        logger.warning("Failed to send test notification: %s", exc)
+    except (ValueError, TypeError, RuntimeError, OSError, sqlite3.Error) as exc:
+        logger.warning("Failed to send test notification (%s)", type(exc).__name__)
         return False

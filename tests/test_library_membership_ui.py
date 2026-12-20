@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.core.models import User
 from app.web import library as web_router
 
 
@@ -39,17 +40,17 @@ async def test_library_membership_can_return_json_without_navigation(
     repository = FakeLibraryRepository()
     monkeypatch.setattr(web_router, "sub_repo", repository)
     request = SimpleNamespace(headers={"accept": "application/json"})
-    user = SimpleNamespace(id=42)
+    user = User(id=42, username="test", password_hash="unused")
 
     response = await web_router.update_user_library_membership(
         request=request,
-        id=7,
+        subscription_id=7,
         action="add",
         redirect_to="/?view=library",
         user=user,
     )
 
-    payload = json.loads(response.body)
+    payload = json.loads(bytes(response.body))
     assert response.status_code == 200
     assert payload == {
         "status": "updated",
@@ -66,11 +67,11 @@ async def test_library_membership_keeps_redirect_fallback(monkeypatch: pytest.Mo
     repository = FakeLibraryRepository(initially_member=True)
     monkeypatch.setattr(web_router, "sub_repo", repository)
     request = SimpleNamespace(headers={"accept": "text/html"})
-    user = SimpleNamespace(id=42)
+    user = User(id=42, username="test", password_hash="unused")
 
     response = await web_router.update_user_library_membership(
         request=request,
-        id=7,
+        subscription_id=7,
         action="remove",
         redirect_to="/?view=mine",
         user=user,
@@ -103,7 +104,7 @@ def test_dashboard_view_switch_and_queue_refresh_preserve_page_state():
     assert 'id="bulk-settings-form"' in template
     assert "max-h-[18rem]" in template
     assert "window.location.reload()" not in template
-    assert "fetch('/api/dashboard/queue'" in script
+    assert "/api/dashboard/queue" in script
     assert "replaceChildren" in script
     assert "history.pushState" in script
     assert "window.location.assign" in script

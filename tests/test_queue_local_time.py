@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 
+from app.core.models import User
 from app.core.worker_health import record_feed_check, record_heartbeat
 from app.infra.database import get_db_connection, init_db
 
@@ -62,7 +63,7 @@ def test_queue_template_uses_local_time_filter():
 
 
 def test_queue_refresh_js_localizes_timestamps():
-    source = Path("app/web/templates/admin/queue.html").read_text(encoding="utf-8")
+    source = Path("frontend/queue.ts").read_text(encoding="utf-8")
 
     # Both refreshed timestamps go through the one localizer...
     assert "setLocalTime(feedCheck, status.next_feed_check, '')" in source
@@ -100,7 +101,7 @@ def test_api_queue_status_serializes_timestamps_with_z(isolated_data_dir: Path):
         )
         conn.commit()
 
-    payload = asyncio.run(api_queue_status(user=None))
+    payload = asyncio.run(api_queue_status(_user=User(username="test", password_hash="unused")))
 
     assert payload["operation_status"]["next_feed_check"].endswith("Z")
     assert payload["recently_processed"][0]["processed_at"].endswith("Z")
@@ -120,7 +121,7 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir:
     init_db()
     seed_queue_and_history()
 
-    payload = asyncio.run(api_queue_status(user=None))
+    payload = asyncio.run(api_queue_status(_user=User(username="test", password_hash="unused")))
 
     assert payload["queue"], "seed did not produce a queue row"
     assert payload["recently_processed"], "seed did not produce a history row"
@@ -128,7 +129,7 @@ def test_api_queue_status_leaves_no_raw_timestamps_in_any_row(isolated_data_dir:
         assert unnormalized_timestamps(row) == {}
 
 
-def test_v1_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir: Path):
+def test_v2_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir: Path):
     """The two endpoints build one payload, so they cannot drift again."""
     import asyncio
 
@@ -141,18 +142,22 @@ def test_v1_queue_endpoint_matches_the_web_queue_payload(isolated_data_dir: Path
     seed_queue_and_history()
     token = ApiTokenRepository().create("Reader", scopes=["read"])
 
-    response = make_client().get("/api/v1/queue", headers=auth_header(token))
+    response = make_client().get("/api/v2/queue", headers=auth_header(token))
     assert response.status_code == 200
-    v1_payload = response.json()
+    v2_payload = response.json()
 
-    assert v1_payload["queue"], "seed did not produce a queue row"
-    assert v1_payload["recently_processed"], "seed did not produce a history row"
-    for row in v1_payload["queue"] + v1_payload["recently_processed"]:
+    assert v2_payload["queue"], "seed did not produce a queue row"
+    assert v2_payload["recently_processed"], "seed did not produce a history row"
+    for row in v2_payload["queue"] + v2_payload["recently_processed"]:
         assert unnormalized_timestamps(row) == {}
 
-    web_payload = asyncio.run(api_queue_status(user=None))
-    assert v1_payload["queue"] == web_payload["queue"]
-    assert v1_payload["recently_processed"] == web_payload["recently_processed"]
+    web_payload = asyncio.run(api_queue_status(_user=User(username="test", password_hash="unused")))
+
+    for key in ("queue", "recently_processed"):
+        assert v2_payload[key] == web_payload[key]
+        assert all(
+            "original_url" not in row and "local_filename" not in row for row in v2_payload[key]
+        )
 
 
 def test_queue_tooltips_use_the_attribute_safe_filter():

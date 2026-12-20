@@ -1,7 +1,8 @@
 import logging
+import math
 import os
 import subprocess
-from typing import Dict, List
+from collections.abc import Mapping, Sequence
 
 from app.core.audio_edits import EmptyAudioResult as EmptyAudioResult
 from app.core.audio_edits import calculate_keep_segments
@@ -20,7 +21,9 @@ class AudioProcessor:
         return max(30, timeout)
 
     @staticmethod
-    def _run_ffmpeg(cmd: List[str], action: str, *, check: bool = True):
+    def _run_ffmpeg(
+        cmd: list[str], action: str, *, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         timeout = AudioProcessor._timeout_seconds()
         try:
             return subprocess.run(
@@ -40,7 +43,9 @@ class AudioProcessor:
             raise TimeoutError(f"{action} timed out after {timeout}s") from e
 
     @staticmethod
-    def _bounded_int(value, default: int = 0, minimum: int = 0, maximum: int = 64) -> int:
+    def _bounded_int(
+        value: int | str, default: int = 0, minimum: int = 0, maximum: int = 64
+    ) -> int:
         try:
             parsed = int(value)
         except (TypeError, ValueError):
@@ -48,7 +53,7 @@ class AudioProcessor:
         return max(minimum, min(maximum, parsed))
 
     @staticmethod
-    def _thread_args(ffmpeg_threads: int = 0) -> List[str]:
+    def _thread_args(ffmpeg_threads: int = 0) -> list[str]:
         threads = AudioProcessor._bounded_int(ffmpeg_threads, 0, 0, 64)
         return ["-threads", str(threads)] if threads > 0 else []
 
@@ -70,19 +75,20 @@ class AudioProcessor:
         ]
         try:
             result = AudioProcessor._run_ffmpeg(cmd, "FFprobe duration check")
-            return float(result.stdout.strip())
-        except Exception as e:
-            logger.error(f"Failed to get duration: {e}")
+            duration = float(result.stdout.strip())
+            return duration if math.isfinite(duration) and duration > 0 else 0.0
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            logger.error("Failed to get duration (%s)", type(e).__name__)
             return 0.0
 
     @staticmethod
     def remove_segments(
         input_path: str,
         output_path: str,
-        remove_segments: List[Dict[str, float]],
+        remove_segments: Sequence[Mapping[str, object]],
         ffmpeg_threads: int = 0,
-        warning_tones: dict | None = None,
-    ):
+        warning_tones: Mapping[str, bool | str] | None = None,
+    ) -> None:
         """
         Remove specified segments from audio.
         Logic: Calculate 'keep' segments and concatenate them.
@@ -126,7 +132,7 @@ class AudioProcessor:
                 output_path,
             ]
             AudioProcessor._run_ffmpeg(cmd, "FFmpeg copy")
-            return
+            return None
 
         total_duration = AudioProcessor.get_duration(input_path)
         if total_duration <= 0:
@@ -142,9 +148,9 @@ class AudioProcessor:
 
         # [a0][a1]concat=n=2:v=0:a=1[out_concat];[out_concat]aformat=...[out]
 
-        filter_parts = []
-        concat_inputs = []
-        tone_inputs = []
+        filter_parts: list[str] = []
+        concat_inputs: list[str] = []
+        tone_inputs: list[str] = []
         cues = warning_tones or {}
         if keep_segments and any(cues.get(position) for position in ("start", "middle", "end")):
             from app.core.warning_tones import tone_path
@@ -152,7 +158,7 @@ class AudioProcessor:
             for position in ("start", "middle", "end"):
                 tone_inputs.extend(["-i", str(tone_path(position))])
 
-        def add_tone(kind):
+        def add_tone(kind: str) -> None:
             label = f"tone{len(concat_inputs)}"
             source = {"start": 1, "middle": 2, "end": 3}[kind]
             filter_parts.append(
@@ -180,7 +186,7 @@ class AudioProcessor:
         # asetnsamples=n=1152 ensures standard MP3 frame boundaries
         # sample_fmts=s16p ensures we use signed 16-bit planar integers (avoiding float padding issues)
         concat_str = "".join(concat_inputs) + f"concat=n={len(concat_inputs)}:v=0:a=1[out_concat]"
-        format_str = f"[out_concat]asetnsamples=n=1152,aformat=sample_rates=44100:channel_layouts=stereo:sample_fmts=s16p[out]"
+        format_str = "[out_concat]asetnsamples=n=1152,aformat=sample_rates=44100:channel_layouts=stereo:sample_fmts=s16p[out]"
         full_filter = f"{filter_str};{concat_str};{format_str}"
 
         cmd = [
@@ -208,17 +214,17 @@ class AudioProcessor:
         except subprocess.CalledProcessError as e:
             logger.error(f"FFmpeg failed with exit code {e.returncode}")
             logger.error(f"FFmpeg stderr: {e.stderr}")
-            raise Exception(f"FFmpeg failed: {e.stderr}") from e
+            raise RuntimeError(f"FFmpeg failed: {e.stderr}") from e
 
     @staticmethod
     def concat_files(
         output_path: str,
-        input_paths: List[str],
+        input_paths: list[str],
         ffmpeg_threads: int = 0,
-    ):
+    ) -> None:
         """Concatenate multiple audio files."""
         if not input_paths:
-            return
+            return None
 
         if settings.CLOUD_AUDIO:
             from app.core.mp3_frames import prepend
@@ -229,8 +235,8 @@ class AudioProcessor:
         # Build filter complex
         # [0:a]aformat=...[a0];[1:a]aformat=...[a1];[a0][a1]concat=n=2:v=0:a=1[out]
 
-        filter_parts = []
-        concat_inputs = []
+        filter_parts: list[str] = []
+        concat_inputs: list[str] = []
         cmd = ["ffmpeg", "-y"]
 
         for i, path in enumerate(input_paths):
@@ -259,10 +265,12 @@ class AudioProcessor:
         except subprocess.CalledProcessError as e:
             logger.error(f"Failed to concatenate files: {e.returncode}")
             logger.error(f"FFmpeg stderr: {e.stderr}")
-            raise Exception(f"FFmpeg concatenation failed: {e.stderr}") from e
+            raise RuntimeError(f"FFmpeg concatenation failed: {e.stderr}") from e
 
     @staticmethod
-    def prepare_for_transcription(input_path: str, output_path: str, ffmpeg_threads: int = 0):
+    def prepare_for_transcription(
+        input_path: str, output_path: str, ffmpeg_threads: int = 0
+    ) -> None:
         """
         Extract a clean, normalized audio stream for transcription.
         Uses 16kHz mono as preferred by Whisper. Removes all other streams (video, cover art).
@@ -294,12 +302,12 @@ class AudioProcessor:
             logger.info("Normalized audio prepared.")
         except subprocess.CalledProcessError as e:
             logger.error(f"Failed to prepare audio for transcription: {e.stderr}")
-            raise Exception(f"Audio preparation failed: {e.stderr}") from e
+            raise RuntimeError(f"Audio preparation failed: {e.stderr}") from e
 
     @staticmethod
     def create_audio_chunks(
         input_path: str, chunk_duration: float, overlap: float, ffmpeg_threads: int = 0
-    ) -> List[str]:
+    ) -> list[str]:
         """
         Split audio into overlapping chunks.
         Returns list of paths to chunk files.
@@ -309,7 +317,9 @@ class AudioProcessor:
             f"Splitting {input_path} (Total: {total_duration:.2f}s) into {chunk_duration}s chunks with {overlap}s overlap"
         )
 
-        chunks = []
+        if not math.isfinite(chunk_duration) or not 0 <= overlap < chunk_duration:
+            raise ValueError("Chunk duration must exceed the non-negative overlap")
+        chunks: list[str] = []
         start = 0.0
         chunk_idx = 0
 
@@ -342,7 +352,7 @@ class AudioProcessor:
                 for c in chunks:
                     if os.path.exists(c):
                         os.remove(c)
-                raise Exception(f"Audio chunking failed: {e.stderr}") from e
+                raise RuntimeError(f"Audio chunking failed: {e.stderr}") from e
 
             start += chunk_duration - overlap
             chunk_idx += 1

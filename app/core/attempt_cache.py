@@ -6,9 +6,18 @@ import logging
 import shutil
 from pathlib import Path
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from app.core.artifacts import source_fingerprint
+from app.core.processing_contracts import Transcript, validated_transcript
 
 logger = logging.getLogger(__name__)
+
+
+class SourceManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    source_file: str = Field(min_length=1)
+    sha256: str = Field(pattern="^[a-f0-9]{64}$")
 
 
 def restore_source(previous: Path, destination: Path) -> Path | None:
@@ -16,13 +25,13 @@ def restore_source(previous: Path, destination: Path) -> Path | None:
     if previous.resolve() != previous or not previous.is_relative_to(destination.parent):
         return None
     try:
-        manifest = json.loads((previous / "cache.json").read_text(encoding="utf-8"))
-        source = previous / manifest["source_file"]
+        manifest = SourceManifest.model_validate_json((previous / "cache.json").read_bytes())
+        source = previous / manifest.source_file
         if source.parent != previous or not source.is_file() or source.is_symlink():
             return None
         staging = destination / ".source.part"
         shutil.copyfile(source, staging)
-        if source_fingerprint(str(staging)) != manifest["sha256"]:
+        if source_fingerprint(str(staging)) != manifest.sha256:
             logger.warning("Discarding retry source with a mismatched fingerprint")
             return None
         target = destination / source.name
@@ -39,14 +48,17 @@ def restore_source(previous: Path, destination: Path) -> Path | None:
     return target
 
 
-def read_transcript(path: Path) -> object:
+def read_transcript(path: Path) -> Transcript:
     """Some pre-JSON transcripts were saved as Python literals."""
     try:
         text = path.read_text(encoding="utf-8")
         try:
-            return json.loads(text)
+            return validated_transcript(json.loads(text))
         except json.JSONDecodeError:
-            return ast.literal_eval(text)
+            return validated_transcript(ast.literal_eval(text))
     except (OSError, SyntaxError, ValueError) as exc:
-        logger.warning("Transcript unreadable, transcribing again (%s)", type(exc).__name__)
-        return None
+        from app.core.provider_errors import PermanentProviderError
+
+        raise PermanentProviderError(
+            "Saved transcript is unreadable. Request fresh transcription explicitly."
+        ) from exc

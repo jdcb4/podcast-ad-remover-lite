@@ -20,13 +20,20 @@ def redirect_database(isolated_data_dir: Path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limit", [0, 1, 12, 50])
 @pytest.mark.parametrize("excess", [0, 1])
-async def test_configurable_boundary_for_both_transports(limit, excess):
+async def test_configurable_boundary_for_both_transports(
+    limit: int, excess: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", Mock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
+    )
     with get_db_connection() as conn:
         conn.execute("UPDATE app_settings SET download_max_redirects=?", (limit,))
         conn.commit()
-    seen = []
+    seen: list[int] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         hop = int(request.url.path.strip("/"))
         seen.append(hop)
         return (

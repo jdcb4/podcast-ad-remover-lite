@@ -38,8 +38,8 @@ def test_default_session_secret_is_allowed_when_auth_is_off(
 def test_default_session_secret_fails_closed_when_auth_is_enabled(
     isolated_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    dashboard,
-    feed,
+    dashboard: bool,
+    feed: bool,
 ):
     init_db()
     from app.main import validate_startup_security_settings
@@ -71,11 +71,9 @@ async def test_system_settings_refuse_auth_with_default_session_secret(
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", DEFAULT_SESSION_SECRET_KEY)
 
     response = await web_router.update_system_settings(
-        request=object(),
         auth_enabled=True,
         enable_feed_auth=False,
         redirect_to=None,
-        admin_user=object(),
     )
 
     assert response.status_code == 303
@@ -104,7 +102,6 @@ async def test_setup_admin_refuses_auth_with_default_session_secret(
         username="admin",
         password="long-enough",
         confirm_password="long-enough",
-        user=object(),
     )
 
     assert response.status_code == 303
@@ -128,13 +125,11 @@ async def test_system_settings_refuse_standalone_feed_auth_without_credentials(
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", "test-secret-that-is-not-the-default")
 
     response = await web_router.update_system_settings(
-        request=object(),
         auth_enabled=False,
         enable_feed_auth=True,
         feed_auth_username=None,
         feed_auth_password=None,
         redirect_to=None,
-        admin_user=object(),
     )
 
     assert response.status_code == 303
@@ -157,7 +152,7 @@ async def test_system_settings_refuse_standalone_feed_auth_without_credentials(
 @pytest.mark.parametrize(
     "secret", ["", " ", "replace-with-a-long-random-secret", "change-me", "changeme"]
 )
-def test_documented_placeholders_are_rejected(monkeypatch: pytest.MonkeyPatch, secret):
+def test_documented_placeholders_are_rejected(monkeypatch: pytest.MonkeyPatch, secret: str):
     from app.core.config import is_default_session_secret, settings
 
     monkeypatch.setattr(settings, "SESSION_SECRET_KEY", secret)

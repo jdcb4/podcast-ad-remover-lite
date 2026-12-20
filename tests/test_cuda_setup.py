@@ -152,7 +152,7 @@ def test_gpu_failure_retries_cpu_once_and_quarantines(
 
     assert setup.start_setup()
     configured.pop()()
-    calls = []
+    calls: list[object] = []
 
     class Worker:
         def request(self, *args):
@@ -165,12 +165,14 @@ def test_gpu_failure_retries_cpu_once_and_quarantines(
     monkeypatch.setattr(cuda_client, "GpuWorker", Worker)
     t = Transcriber()
 
-    def cpu(audio, callback, runtime):
+    def cpu(_audio: str, _callback: object, runtime: dict[str, object]) -> dict[str, object]:
         calls.append(runtime["whisper_compute_type"])
         return {"segments": [], "text": ""}
 
-    monkeypatch.setattr(t, "_transcribe_local", cpu)
-    assert t.transcribe("fixture")["_execution"]["device"] == "cpu"
+    monkeypatch.setattr(t, "transcribe_local", cpu)
+    first = t.transcribe("fixture")
+    assert "_execution" in first
+    assert first["_execution"]["device"] == "cpu"
     t.transcribe("fixture")
     assert calls == ["gpu", "float32", "float32"]
     assert cuda.state()["disabled"]
@@ -192,8 +194,10 @@ def test_cancellation_does_not_trigger_cpu_retry(configured, monkeypatch: pytest
 
     monkeypatch.setattr(cuda_client, "GpuWorker", Worker)
     t = Transcriber()
-    monkeypatch.setattr(
-        t, "_transcribe_local", lambda *args: pytest.fail("CPU retry after cancellation")
-    )
+
+    def fail_retry(*_args: object) -> None:
+        pytest.fail("CPU retry after cancellation")
+
+    monkeypatch.setattr(t, "transcribe_local", fail_retry)
     with pytest.raises(RuntimeError, match="CancelledByUser"):
         t.transcribe("fixture")

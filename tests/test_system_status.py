@@ -34,4 +34,4 @@ def test_queue_template_renders_and_refreshes_storage_breakdown():
 
     assert "data-storage-breakdown" in source
     assert "operation_status.disk.breakdown" in source
-    assert "function escapeHtml" in source
+    assert "/static/js/queue.js" in source

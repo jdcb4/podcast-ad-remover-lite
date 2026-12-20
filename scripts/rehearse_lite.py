@@ -16,6 +16,14 @@ with get_db_connection() as db:
     db.execute("UPDATE app_settings SET active_ai_provider='custom', custom_llm_model='existing', app_external_url='https://feeds.example.org'")
     db.execute("INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(90,'https://example.org/feed','Show','show')")
     db.execute("INSERT INTO episodes(id,subscription_id,guid,title,original_url,status) VALUES(90,90,'stable-guid','Episode','https://example.org/source','completed')")
+    db.execute("INSERT INTO feed_tokens(user_id,token_hash) VALUES(NULL,'global-fixture')")
+    db.execute("INSERT INTO users(id,username,password_hash) VALUES(98,'old-account','fixture')")
+    db.execute("INSERT INTO feed_tokens(user_id,token_hash) VALUES(98,'old-fixture')")
+    db.execute("INSERT INTO api_tokens(user_id,token_hash,token_prefix,name,scopes) VALUES(98,'api-fixture','api','api','read')")
+    db.execute("UPDATE subscriptions SET owner_user_id=98 WHERE id=90")
+    db.commit()
+    db.execute("PRAGMA foreign_keys=OFF")
+    db.execute("DELETE FROM users WHERE id=98")
     db.commit()
 """
 CHECK = """
@@ -27,14 +35,22 @@ with get_db_connection() as db:
     assert tuple(db.execute("SELECT slug,guid,status FROM subscriptions s JOIN episodes e ON e.subscription_id=s.id WHERE e.id=90").fetchone()) == ('show','stable-guid','completed')
 """
 UPGRADE = """
+    assert db.execute("SELECT allow_access_requests FROM app_settings").fetchone()[0] == 1
+    assert tuple(db.execute("SELECT owner_user_id,network_trusted FROM subscriptions WHERE id=90").fetchone()) == (None,0)
+    assert db.execute("SELECT revoked_at FROM feed_tokens WHERE token_hash='old-fixture'").fetchone()[0]
+    assert db.execute("SELECT revoked_at FROM api_tokens WHERE token_hash='api-fixture'").fetchone()[0]
+    assert db.execute("SELECT revoked_at FROM feed_tokens WHERE token_hash='global-fixture'").fetchone()[0] is None
     assert tuple(db.execute("SELECT stt_provider,stt_model,stt_route FROM app_settings").fetchone()) == ('openrouter','openai/whisper-large-v3-turbo','deepinfra')
 """
 RESTORE = """
+    assert 'allow_access_requests' not in [r[1] for r in db.execute('pragma table_info(app_settings)')]
+    assert db.execute("SELECT owner_user_id FROM subscriptions WHERE id=90").fetchone()[0] == 98
+    assert db.execute("SELECT revoked_at FROM feed_tokens WHERE token_hash='old-fixture'").fetchone()[0] is None
     assert 'stt_route' not in [r[1] for r in db.execute('pragma table_info(app_settings)')]
 """
 
 
-def main():
+def main() -> None:
     with tempfile.TemporaryDirectory(prefix="lite-rehearsal-") as tmp:
         workspace = Path(tmp)
         archive = workspace / "original.zip"
@@ -49,7 +65,7 @@ def main():
         data = workspace / "fixture"
         restored = workspace / "restored"
 
-        def run(code, checkout, directory):
+        def run(code: str, checkout: Path, directory: Path) -> None:
             env = dict(
                 os.environ,
                 DATA_DIR=str(directory),

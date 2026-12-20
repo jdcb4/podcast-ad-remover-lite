@@ -4,8 +4,16 @@ import math
 import struct
 import wave
 from pathlib import Path
+from typing import TypedDict
 
-TONE_STYLES = {
+
+class ToneStyle(TypedDict):
+    label: str
+    notes: tuple[float, ...]
+    low: float
+
+
+TONE_STYLES: dict[str, ToneStyle] = {
     "soft": {"label": "Soft chime", "notes": (440, 554.37, 659.25), "low": 220},
     "warm": {"label": "Warm mellow", "notes": (330, 440, 550), "low": 165},
     "clear": {"label": "Clear signal", "notes": (523.25, 659.25, 783.99), "low": 261.63},
@@ -22,7 +30,26 @@ def tone_path(kind: str) -> Path:
     return ASSET_DIR / f"wooden-{kind}.wav"
 
 
-def generate_assets():
+def _note_samples(style: str, frequency: float, rate: int, count: int) -> list[int]:
+    samples: list[int] = []
+    for i in range(count):
+        # Smooth attack/release avoid clicks; peak is approximately -18 dBFS.
+        envelope = min(1, i / (rate * 0.025), (count - 1 - i) / (rate * 0.04))
+        phase = 2 * math.pi * frequency * i / rate
+        signal = math.sin(phase)
+        if style == "bell":
+            signal = (signal + 0.25 * math.sin(phase * 2.76)) / 1.25
+            envelope *= math.exp(-3 * i / count)
+        elif style == "wooden":
+            signal = (signal + 0.3 * math.sin(phase * 3)) / 1.3
+            envelope *= math.exp(-5 * i / count)
+        elif style == "sonar":
+            envelope *= math.sin(math.pi * i / count)
+        samples.append(round(32767 * 0.125 * envelope * signal))
+    return samples
+
+
+def generate_assets() -> None:
     """Regenerate the bundled previews and processing assets with the standard library."""
     ASSET_DIR.mkdir(parents=True, exist_ok=True)
     rate = 22050
@@ -35,20 +62,7 @@ def generate_assets():
             samples = [0] * int(rate * 0.025)
             for index, frequency in enumerate(notes):
                 count = int(rate * duration)
-                for i in range(count):
-                    # Smooth attack/release avoid clicks; peak is approximately -18 dBFS.
-                    envelope = min(1, i / (rate * 0.025), (count - 1 - i) / (rate * 0.04))
-                    phase = 2 * math.pi * frequency * i / rate
-                    signal = math.sin(phase)
-                    if style == "bell":
-                        signal = (signal + 0.25 * math.sin(phase * 2.76)) / 1.25
-                        envelope *= math.exp(-3 * i / count)
-                    elif style == "wooden":
-                        signal = (signal + 0.3 * math.sin(phase * 3)) / 1.3
-                        envelope *= math.exp(-5 * i / count)
-                    elif style == "sonar":
-                        envelope *= math.sin(math.pi * i / count)
-                    samples.append(round(32767 * 0.125 * envelope * signal))
+                samples.extend(_note_samples(style, frequency, rate, count))
                 if index < len(notes) - 1:
                     samples.extend([0] * int(rate * 0.055))
             samples.extend([0] * int(rate * 0.025))

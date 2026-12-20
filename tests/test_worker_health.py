@@ -1,12 +1,15 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.core.provider_readiness import provider_configuration_error
+from app.core.scheduler import ProcessorThread
 from app.core.worker_health import record_feed_check, record_heartbeat, worker_status
 from app.infra.database import get_db_connection, init_db
 
@@ -48,19 +51,24 @@ def test_health_distinguishes_disabled_starting_healthy_stale(
 async def test_supervisor_restarts_dead_child_with_backoff(monkeypatch: pytest.MonkeyPatch):
     from app.main import supervise_processor
 
-    delays, replacements = [], []
+    delays: list[int] = []
+    replacements: list[ProcessorThread] = []
 
-    async def sleep(delay):
+    async def sleep(delay: int) -> None:
         delays.append(delay)
         if len(delays) == 3:
             raise asyncio.CancelledError()
 
-    child = SimpleNamespace(is_alive=lambda: False, join=lambda **kw: None, exitcode=1)
-    app = SimpleNamespace(state=SimpleNamespace(processor_process=child))
+    child = Mock(spec=ProcessorThread)
+    child.is_alive.return_value = False
+    app = FastAPI()
+    app.state.processor_process = child
 
-    def factory():
-        replacements.append(True)
-        return SimpleNamespace(is_alive=lambda: True, start=lambda: None)
+    def factory() -> ProcessorThread:
+        replacement = Mock(spec=ProcessorThread)
+        replacement.is_alive.return_value = True
+        replacements.append(replacement)
+        return replacement
 
     monkeypatch.setattr("app.main.asyncio.sleep", sleep)
     with pytest.raises(asyncio.CancelledError):

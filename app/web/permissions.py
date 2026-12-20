@@ -1,10 +1,11 @@
 from fastapi import HTTPException
 
+from app.core.models import Episode, User
 from app.core.permissions import can_manage_subscription
 from app.infra.repository import EpisodeRepository, SubscriptionRepository
 
 
-def require_episode_management(user, episode_id: int):
+def require_episode_management(user: User, episode_id: int) -> Episode:
     episode = EpisodeRepository().get_by_id(episode_id)
     if episode is None:
         raise HTTPException(404, "Episode not found")

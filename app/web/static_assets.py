@@ -1,13 +1,15 @@
 """Content-derived versioning for static assets served through external caches."""
 
 import hashlib
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
+
+from fastapi.templating import Jinja2Templates
 
 STATIC_DIR = Path(__file__).with_name("static").resolve()
 
 
-@lru_cache(maxsize=None)
+@cache
 def static_asset_version(relative_path: str) -> str:
     """Return a content-derived version for an asset contained by the static directory."""
     asset_path = (STATIC_DIR / relative_path).resolve()
@@ -18,6 +20,6 @@ def static_asset_version(relative_path: str) -> str:
     return hashlib.sha256(asset_path.read_bytes()).hexdigest()[:12]
 
 
-def configure_static_asset_versioning(templates) -> None:
+def configure_static_asset_versioning(templates: Jinja2Templates) -> None:
     """Expose static asset versioning to one Jinja environment."""
     templates.env.globals["static_asset_version"] = static_asset_version

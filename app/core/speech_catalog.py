@@ -1,17 +1,62 @@
 """Read-only speech discovery. No synthesis, redirects, or credential-bearing errors."""
 
 import asyncio
+from collections.abc import Mapping
+from typing import TypedDict, TypeVar
 
 import httpx
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-from app.core.ai_services import normalize_openai_base_url
-from app.core.provider_settings import credential
-from app.core.speech import VOICES
+from app.core.speech import VOICES, speech_endpoint
 
-LEGACY_OPENAI_VOICES = "alloy ash coral echo fable onyx nova sage shimmer".split()
+LEGACY_OPENAI_VOICES = ["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"]
 
 
-def known_voices(provider, model):
+class Catalog(TypedDict):
+    models: list[str]
+    voices: list[str]
+    note: str
+
+
+class _Projection(BaseModel):
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True, extra="ignore")
+
+
+class _SpeechModel(_Projection):
+    id: str = Field(min_length=1)
+
+
+class _GeminiModel(_Projection):
+    name: str = Field(min_length=1)
+
+
+class _Models(_Projection):
+    data: list[_SpeechModel]
+
+
+class _GeminiModels(_Projection):
+    models: list[_GeminiModel] = []
+    nextPageToken: str | None = None
+
+
+class _Voice(_Projection):
+    id: str = Field(validation_alias=AliasChoices("id", "voice_id"), min_length=1)
+    type: str | None = None
+
+
+class _Voices(_Projection):
+    voices: list[_Voice]
+    next_page_token: str | None = None
+
+
+class _CustomVoices(_Projection):
+    voices: list[_Voice | str] = Field(validation_alias=AliasChoices("voices", "data"))
+
+
+Page = TypeVar("Page", bound=_Projection)
+
+
+def known_voices(provider: str, model: str) -> list[str]:
     if provider == "gemini" or (provider == "openrouter" and model.startswith("google/gemini-")):
         return list(VOICES["gemini"])
     if provider == "openai" or (provider == "openrouter" and model.startswith("openai/")):
@@ -23,7 +68,13 @@ def known_voices(provider, model):
     return []
 
 
-async def _json(client, url, headers, params=None):
+async def _page(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    params: dict[str, str | int],
+    schema: type[Page],
+) -> Page:
     async with client.stream("GET", url, headers=headers, params=params) as response:
         response.raise_for_status()
         data = bytearray()
@@ -31,108 +82,104 @@ async def _json(client, url, headers, params=None):
             data.extend(chunk)
             if len(data) > 4 * 1024 * 1024:
                 raise ValueError("Catalog response is too large")
-    import json
+    try:
+        return schema.model_validate_json(data)
+    except ValueError:
+        raise ValueError("Unexpected speech catalog response") from None
 
-    return json.loads(data)
+
+async def _models(
+    client: httpx.AsyncClient, provider: str, base: str, headers: dict[str, str]
+) -> list[str]:
+    url = base + "/models"
+    if provider != "gemini":
+        data = await _page(
+            client,
+            url,
+            headers,
+            {"output_modalities": "speech"} if provider == "openrouter" else {},
+            _Models,
+        )
+        return [
+            entry.id
+            for entry in data.data
+            if provider in {"custom", "openrouter"} or "tts" in entry.id.lower()
+        ]
+    names: list[str] = []
+    params: dict[str, str | int] = {"pageSize": 1000}
+    for _ in range(20):
+        page = await _page(client, url, headers, params, _GeminiModels)
+        names.extend(
+            model.name.removeprefix("models/")
+            for model in page.models
+            if "tts" in model.name.lower()
+        )
+        if not page.nextPageToken:
+            return names
+        params["pageToken"] = page.nextPageToken
+    raise ValueError("Model catalog pagination limit reached; narrow the endpoint catalog.")
 
 
-async def refresh_catalog(provider, model, values):
-    if provider not in ("gemini", "openai", "openrouter", "custom"):
-        raise ValueError("Choose a speech provider first.")
-    key = values.get("tts_api_key") if provider == "custom" else credential(provider, values)
+async def _gemini_voices(
+    client: httpx.AsyncClient, base: str, headers: dict[str, str]
+) -> list[str]:
+    params: dict[str, str | int] = {"type": "prebuilt", "page_size": 1000}
+    voices: list[str] = []
+    for _ in range(20):
+        page = await _page(client, base + "/voices", headers, params, _Voices)
+        voices.extend(v.id for v in page.voices if v.type == "prebuilt")
+        if not page.next_page_token:
+            return voices
+        params["page_token"] = page.next_page_token
+    raise ValueError("Voice catalog pagination limit reached.")
+
+
+async def refresh_catalog(provider: str, model: str, values: Mapping[str, object]) -> Catalog:
+    key, base = speech_endpoint(provider, values)
     if not key and provider in ("gemini", "openai"):
         raise ValueError("Enter or save an API key to refresh this provider.")
-    base = (
-        normalize_openai_base_url(values.get("tts_base_url"))
-        if provider == "custom"
-        else {
-            "gemini": "https://generativelanguage.googleapis.com/v1beta",
-            "openai": "https://api.openai.com/v1",
-            "openrouter": "https://openrouter.ai/api/v1",
-        }[provider]
-    )
     headers = (
-        {"x-goog-api-key": key}
+        {"x-goog-api-key": key or ""}
         if provider == "gemini"
         else ({"Authorization": f"Bearer {key}"} if key else {})
     )
     voices = known_voices(provider, model)
-    notes = []
-    async with asyncio.timeout(30):
-        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
-            models, token = [], None
-            for _ in range(20):
-                params = {"output_modalities": "speech"} if provider == "openrouter" else {}
-                if provider == "gemini":
-                    params["pageSize"] = 1000
-                    if token:
-                        params["pageToken"] = token
-                data = await _json(client, base + "/models", headers, params)
-                for entry in data.get("models" if provider == "gemini" else "data", []):
-                    name = entry.get("name" if provider == "gemini" else "id", "").removeprefix(
-                        "models/"
-                    )
-                    if name and (provider in ("openrouter", "custom") or "tts" in name.lower()):
-                        models.append(name)
-                token = data.get("nextPageToken") if provider == "gemini" else None
-                if not token:
-                    break
-            else:
-                raise ValueError(
-                    "Model catalog pagination limit reached; narrow the endpoint catalog."
-                )
-            if provider == "gemini":
-                try:
-                    discovered, token = [], None
-                    for _ in range(20):
-                        params = {"type": "prebuilt", "page_size": 1000}
-                        if token:
-                            params["page_token"] = token
-                        data = await _json(client, base + "/voices", headers, params)
-                        discovered.extend(
-                            v["id"]
-                            for v in data.get("voices", [])
-                            if v.get("id") and v.get("type") == "prebuilt"
-                        )
-                        token = data.get("next_page_token")
-                        if not token:
-                            break
-                    else:
-                        raise ValueError("Voice catalog pagination limit reached.")
-                    if discovered:
-                        voices = discovered
-                    else:
-                        notes.append(
-                            "No live prebuilt voices returned; showing the 30 documented studio voices."
-                        )
-                except (httpx.HTTPError, ValueError):
+    notes: list[str] = []
+    async with asyncio.timeout(30), httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+        models = await _models(client, provider, base, headers)
+        if provider == "gemini":
+            try:
+                discovered = await _gemini_voices(client, base, headers)
+                if discovered:
+                    voices = discovered
+                else:
                     notes.append(
-                        "Voice catalog unavailable; showing the 30 documented studio voices."
+                        "No live prebuilt voices returned; showing the 30 documented studio voices."
                     )
-            elif provider == "custom":
-                try:
-                    data = await _json(client, base + "/audio/voices", headers, {"model": model})
-                    entries = data.get("voices", data.get("data", []))
-                    voices = [
-                        v if isinstance(v, str) else v.get("id", v.get("voice_id", ""))
-                        for v in entries
-                    ]
-                except (httpx.HTTPError, ValueError):
-                    notes.append(
-                        "This endpoint does not expose a voice catalog. Enter a voice ID from its documentation."
-                    )
-            elif provider == "openrouter":
-                notes.append(
-                    "Voices depend on the selected model. Documented OpenAI/Gemini voices are listed; enter a provider voice ID for other models."
+            except (httpx.HTTPError, ValueError):
+                notes.append("Voice catalog unavailable; showing the 30 documented studio voices.")
+        elif provider == "custom":
+            try:
+                page = await _page(
+                    client, base + "/audio/voices", headers, {"model": model}, _CustomVoices
                 )
-            else:
+                voices = [entry if isinstance(entry, str) else entry.id for entry in page.voices]
+            except (httpx.HTTPError, ValueError):
                 notes.append(
-                    "Voices are the documented built-in options for this model; OpenAI does not expose a built-in voice-list endpoint."
+                    "This endpoint does not expose a voice catalog. Enter a voice ID from its documentation."
                 )
+        elif provider == "openrouter":
+            notes.append(
+                "Voices depend on the selected model. Documented OpenAI/Gemini voices are listed; enter a provider voice ID for other models."
+            )
+        else:
+            notes.append(
+                "Voices are the documented built-in options for this model; OpenAI does not expose a built-in voice-list endpoint."
+            )
     if not models:
         notes.append("No speech models returned. You can still enter a supported model ID.")
     return {
         "models": sorted(set(models)),
-        "voices": sorted(set(v for v in voices if v)),
+        "voices": sorted({v for v in voices if v}),
         "note": " ".join(notes),
     }

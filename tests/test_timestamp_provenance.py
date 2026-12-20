@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -18,7 +18,7 @@ MIGRATION = "20260910_0015_timestamp_provenance"
 OLD_LOGIN = "2026-09-01 12:00:00"
 
 
-def seed_history(processed_at):
+def seed_history(processed_at: str) -> None:
     with get_db_connection() as conn:
         conn.execute(
             "INSERT INTO users(id,username,password_hash,is_admin,last_login) VALUES(1,'reader',?,1,?)",
@@ -69,7 +69,9 @@ def test_upgrade_preserves_historical_times_and_creates_a_usable_backup(
     assert episode["local_filename"] == "existing.mp3"
     assert episode["published_guid"] == "stable-guid"
     assert not User.model_validate(user).last_login_is_utc
-    assert not EpisodeRepository().get_by_id(7).processed_at_is_utc
+    stored = EpisodeRepository().get_by_id(7)
+    assert stored is not None
+    assert not stored.processed_at_is_utc
 
     backups = list((isolated_data_dir / "backups").glob("*.db"))
     assert len(backups) == 1
@@ -112,8 +114,8 @@ def test_new_login_and_completion_atomically_replace_legacy_provenance(
 ):
     init_db()
     seed_history("2026-09-01 12:00:00")
-    fixed = datetime(2026, 9, 10, 2, 3, 4)
-    monkeypatch.setattr("app.web.accounts.now_utc", lambda: fixed)
+    fixed = datetime(2026, 9, 10, 2, 3, 4, tzinfo=UTC).replace(tzinfo=None)
+    monkeypatch.setattr("app.infra.accounts.now_utc", lambda: fixed)
     monkeypatch.setattr("app.infra.repository.now_utc", lambda: fixed)
     client = TestClient(app)
     response = client.post(
@@ -124,7 +126,9 @@ def test_new_login_and_completion_atomically_replace_legacy_provenance(
     repo = EpisodeRepository()
     # A rejected completion must not relabel the old timestamp as UTC.
     repo.update_status(7, "completed")
-    assert not repo.get_by_id(7).processed_at_is_utc
+    stored = repo.get_by_id(7)
+    assert stored is not None
+    assert not stored.processed_at_is_utc
     with get_db_connection() as conn:
         conn.execute("UPDATE episodes SET status='processing' WHERE id=7")
         conn.commit()
@@ -138,10 +142,14 @@ def test_new_login_and_completion_atomically_replace_legacy_provenance(
     assert 'datetime="2026-09-10T02:03:04Z"' in client.get("/admin/users").text
 
     repo.update_status(7, "pending")
-    assert repo.get_by_id(7).processed_at_is_utc
-    assert repo.get_by_id(7).processed_at == fixed
+    stored = repo.get_by_id(7)
+    assert stored is not None
+    assert stored.processed_at_is_utc
+    assert stored.processed_at == fixed
     init_db()
-    assert repo.get_by_id(7).processed_at_is_utc
+    stored = repo.get_by_id(7)
+    assert stored is not None
+    assert stored.processed_at_is_utc
 
 
 def test_timezone_unknown_values_are_never_guessed_or_hydrated():

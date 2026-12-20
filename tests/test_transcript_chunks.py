@@ -27,7 +27,9 @@ def segment(start, end, text):
 
 @pytest.fixture
 def transcribe_chunks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    def run(chunks, duration=1300, fail_at=None):
+    def run(
+        chunks: list[list[SimpleNamespace]], duration: float = 1300, fail_at: int | None = None
+    ):
         original = copy.deepcopy(chunks)
         paths = [tmp_path / f"chunk-{i}.wav" for i in range(len(chunks))]
         audio = str(tmp_path / "original.mp3")
@@ -57,14 +59,16 @@ def transcribe_chunks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(AudioProcessor, "prepare_for_transcription", prepare)
         monkeypatch.setattr(AudioProcessor, "create_audio_chunks", create)
         worker = Transcriber()
-        worker.model = SimpleNamespace(transcribe=transcribe)
-        progress = []
+        monkeypatch.setattr(worker, "model", SimpleNamespace(transcribe=transcribe))
+        progress: list[tuple[float, float]] = []
         try:
-            result = worker._transcribe_chunked(audio, duration, lambda *p: progress.append(p))
+            result = worker.transcribe_chunked(
+                audio, duration, lambda start, end: progress.append((start, end))
+            )
             assert calls == list(range(len(chunks)))
             assert progress or not result["segments"]
             assert chunks == original
-            assert [s["id"] for s in result["segments"]] == list(range(len(result["segments"])))
+            assert [s.get("id") for s in result["segments"]] == list(range(len(result["segments"])))
             units, _ = prepare_timeline(result, duration)
             assert all(u["end"] > u["start"] for u in units)
             assert units[0]["start"] == 0 and units[-1]["end"] == duration

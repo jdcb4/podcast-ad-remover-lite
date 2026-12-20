@@ -2,11 +2,10 @@
 Security headers middleware for protecting against common web vulnerabilities.
 """
 
-from typing import Callable
-
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
+from typing_extensions import override
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -20,7 +19,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     - Unauthorized feature access (Permissions-Policy)
     """
 
-    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+    @override
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         # Generate nonce for backward compatibility with templates that reference it
         # Note: Not used in CSP due to incompatibility with inline event handlers
         import secrets

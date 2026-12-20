@@ -1,6 +1,5 @@
 import json
 import logging
-import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -13,38 +12,58 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from pydantic import TypeAdapter, ValidationError
 
 from app.core.ai_services import AdDetector, normalize_openai_base_url
 from app.core.config import settings as runtime_settings
 from app.core.model_defaults import MODEL_DEFAULTS
 from app.core.provider_settings import credential as provider_credential
 from app.core.provider_settings import model_selection
+from app.core.speech_catalog import Catalog
 from app.core.utils import get_global_settings
-from app.infra.database import get_db_connection
+from app.infra import admin_settings
+from app.infra.settings_store import SettingsUnavailable
 from app.web.auth import (
     get_current_user,
     require_admin,
 )
+from app.web.forms import text_form
 from app.web.views import get_csp_nonce, get_pending_requests_count, safe_local_redirect, templates
 
 logger = logging.getLogger(__name__)
 
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
-def normalized_models(value, current, default):
+def _one_value(value: str, error: str) -> str:
+    """Accept a plain value or a legacy single-element JSON array, never a cascade."""
+    value = value.strip()
+    if not value.startswith(("[", "{", '"')):
+        return value
+    try:
+        parsed = TypeAdapter[str | list[str]](str | list[str]).validate_json(value, strict=True)
+    except ValidationError as exc:
+        raise HTTPException(400, error) from exc
+    if isinstance(parsed, str):
+        return parsed.strip()
+    if len(parsed) > 1:
+        raise HTTPException(400, error)
+    return parsed[0].strip() if parsed else ""
+
+
+def normalized_models(value: str | None, current: object, default: object) -> str:
     from app.core.provider_settings import first_value
 
     if value is None:
         return first_value(current, first_value(default))
-    try:
-        parsed = json.loads(value)
-    except ValueError:
-        parsed = value
-    if isinstance(parsed, list) and len(parsed) > 1:
-        raise HTTPException(400, "Choose one model; cascades are no longer supported.")
-    return first_value(parsed)
+    return _one_value(value, "Choose one model; cascades are no longer supported.")
+
+
+def _text(value: object) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise SettingsUnavailable("Invalid provider setting")
+    return value
 
 
 def updated_secret(submitted: str | None, clear: bool, current: str | None) -> str | None:
@@ -68,12 +87,12 @@ class Transcription:
 
 
 def _save_transcription(
-    conn: sqlite3.Connection, current: dict, form: Transcription, request: Request
-):
+    current: dict[str, object], form: Transcription, request: Request
+) -> RedirectResponse | None:
     from app.core.transcription_settings import supported_compute_types
     from app.web.auth_utils import is_same_origin_request
 
-    if not is_same_origin_request(request, current.get("app_external_url")):
+    if not is_same_origin_request(request, _text(current.get("app_external_url"))):
         raise HTTPException(
             status_code=403, detail="Cross-origin transcription changes are not allowed"
         )
@@ -82,32 +101,29 @@ def _save_transcription(
 
         try:
             meta = identity(
-                dict(
-                    stt_provider=form.stt_provider,
-                    stt_model=(form.stt_model or "").strip(),
-                    stt_route=(form.stt_route or "").strip().lower(),
-                )
+                {
+                    "stt_provider": form.stt_provider,
+                    "stt_model": (form.stt_model or "").strip(),
+                    "stt_route": (form.stt_route or "").strip().lower(),
+                }
             )
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+        updates: dict[str, object] = {
+            "stt_provider": meta["stt_provider"],
+            "stt_model": meta["stt_model"],
+            "stt_route": meta["stt_route"],
+        }
         if form.stt_credential and form.stt_credential.strip():
-            field = meta["stt_provider"] + "_api_key"
-            conn.execute(
-                f"UPDATE app_settings SET {field}=? WHERE id=1", (form.stt_credential.strip(),)
-            )
+            updates[f"{meta['stt_provider']}_api_key"] = form.stt_credential.strip()
             if form.stt_provider == "gemini":
-                conn.execute("UPDATE app_settings SET gemini_api_keys=NULL WHERE id=1")
-        conn.execute(
-            """UPDATE app_settings SET stt_provider=?, stt_model=?, stt_route=?,
-                        updated_at=CURRENT_TIMESTAMP WHERE id=1""",
-            (form.stt_provider, meta["stt_model"], meta["stt_route"]),
-        )
-        conn.commit()
+                updates["gemini_api_keys"] = None
+        admin_settings.save(admin_settings.Providers.model_validate(updates))
         return RedirectResponse("/admin/ai/transcription", status_code=303)
     precision = (
         form.whisper_compute_type
         if form.whisper_compute_type is not None
-        else current.get("whisper_compute_type", "float32")
+        else _text(current.get("whisper_compute_type")) or "float32"
     )
     if precision not in supported_compute_types():
         raise HTTPException(status_code=400, detail="Unsupported CPU precision for this hardware")
@@ -121,17 +137,22 @@ def _save_transcription(
     device = (
         form.whisper_device
         if form.whisper_device is not None
-        else current.get("whisper_device", "cpu")
+        else _text(current.get("whisper_device")) or "cpu"
     )
     if device not in {"cpu", "cuda"}:
         raise HTTPException(status_code=400, detail="Unsupported transcription device")
-    gpu_precision = form.whisper_cuda_compute_type or current.get(
-        "whisper_cuda_compute_type", "float16"
+    gpu_precision = (
+        form.whisper_cuda_compute_type
+        or _text(current.get("whisper_cuda_compute_type"))
+        or "float16"
     )
     if device == "cuda":
         from app.core import cuda_runtime
 
-        if gpu_precision not in cuda_runtime.state().get("supported", []):
+        supported = TypeAdapter(list[str]).validate_python(
+            cuda_runtime.state().get("supported", []), strict=True
+        )
+        if gpu_precision not in supported:
             raise HTTPException(
                 status_code=400, detail="Run GPU setup first and select a supported GPU precision"
             )
@@ -144,12 +165,13 @@ def _save_transcription(
         ):
             raise HTTPException(status_code=409, detail="GPU setup is already running")
         return RedirectResponse(url="/admin/ai/transcription", status_code=303)
-    conn.execute(
-        """UPDATE app_settings SET whisper_model = ?, whisper_compute_type = ?, whisper_device='cpu',
-           whisper_choice_version=whisper_choice_version+1, cuda_bootstrap_done=1,
-           updated_at = CURRENT_TIMESTAMP WHERE id = 1""",
-        (selected_whisper, precision),
+    admin_settings.save(
+        admin_settings.Providers(
+            whisper_model=selected_whisper, whisper_compute_type=precision, whisper_device="cpu"
+        ),
+        local_transcription=True,
     )
+    return None
 
 
 @dataclass(frozen=True, kw_only=True, repr=False)
@@ -163,38 +185,30 @@ class Voice:
     gemini_tts_voice: Annotated[str | None, Form()] = None
 
 
-def _save_voice(conn: sqlite3.Connection, current: dict, form: Voice):
+def _save_voice(current: dict[str, object], form: Voice) -> None:
     from app.core.speech import PROVIDERS, speech_configuration
 
     if form.tts_provider not in (*PROVIDERS, "unconfigured"):
         raise HTTPException(400, "Choose an API speech provider.")
-    if form.speech_credential and form.tts_provider in PROVIDERS:
-        field = "tts_api_key" if form.tts_provider == "custom" else form.tts_provider + "_api_key"
-        current[field] = form.speech_credential.strip()
-        conn.execute(f"UPDATE app_settings SET {field}=? WHERE id=1", (current[field],))
-        if form.tts_provider == "gemini":
-            current["gemini_api_keys"] = None
-            conn.execute("UPDATE app_settings SET gemini_api_keys=NULL WHERE id=1")
-    proposed = {
-        **current,
+    updates: dict[str, object] = {
         "tts_provider": form.tts_provider,
-        "tts_model": form.tts_model or current.get("tts_model"),
-        "tts_voice": form.tts_voice or current.get("tts_voice"),
-        "tts_base_url": form.tts_base_url or current.get("tts_base_url"),
-        "tts_api_key": updated_secret(form.tts_api_key, False, current.get("tts_api_key")),
+        "tts_model": form.tts_model or _text(current.get("tts_model")),
+        "tts_voice": form.tts_voice or _text(current.get("tts_voice")),
+        "tts_base_url": form.tts_base_url or _text(current.get("tts_base_url")),
+        "tts_api_key": updated_secret(form.tts_api_key, False, _text(current.get("tts_api_key"))),
     }
+    if form.speech_credential and form.speech_credential.strip() and form.tts_provider in PROVIDERS:
+        field = "tts_api_key" if form.tts_provider == "custom" else form.tts_provider + "_api_key"
+        updates[field] = form.speech_credential.strip()
+        if form.tts_provider == "gemini":
+            updates["gemini_api_keys"] = None
+    proposed = {**current, **updates}
     if form.tts_provider != "unconfigured":
         try:
             speech_configuration(proposed)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
-    conn.execute(
-        "UPDATE app_settings SET tts_provider=?,tts_model=?,tts_voice=?,tts_base_url=?,tts_api_key=? WHERE id=1",
-        tuple(
-            proposed[k]
-            for k in ("tts_provider", "tts_model", "tts_voice", "tts_base_url", "tts_api_key")
-        ),
-    )
+    admin_settings.save(admin_settings.Providers.model_validate(updates))
 
 
 @dataclass(frozen=True, kw_only=True, repr=False)
@@ -220,58 +234,52 @@ class Analysis:
     clear_gemini_api_keys: Annotated[bool, Form()] = False
 
 
-def _save_analysis(conn: sqlite3.Connection, current: dict, form: Analysis):
-    selected_provider = form.active_ai_provider or current.get("active_ai_provider") or "gemini"
+def _save_analysis(current: dict[str, object], form: Analysis) -> None:
+    selected_provider = (
+        form.active_ai_provider or _text(current.get("active_ai_provider")) or "gemini"
+    )
     if selected_provider not in {"gemini", "openai", "anthropic", "openrouter", "custom"}:
         raise HTTPException(status_code=400, detail="Unsupported text-analysis provider.")
 
     selected_gemini_models = normalized_models(
         form.ai_model_cascade,
-        current.get("ai_model_cascade"),
+        _text(current.get("ai_model_cascade")),
         AdDetector.DEFAULT_GEMINI_MODELS,
     )
     selected_openai_models = normalized_models(
-        form.openai_model, current.get("openai_model"), MODEL_DEFAULTS["openai"]
+        form.openai_model, _text(current.get("openai_model")), MODEL_DEFAULTS["openai"]
     )
     selected_anthropic_models = normalized_models(
         form.anthropic_model,
-        current.get("anthropic_model"),
+        _text(current.get("anthropic_model")),
         MODEL_DEFAULTS["anthropic"],
     )
     selected_openrouter_models = normalized_models(
         form.openrouter_model,
-        current.get("openrouter_model"),
+        _text(current.get("openrouter_model")),
         AdDetector.DEFAULT_OPENROUTER_MODELS,
     )
     selected_custom_models = normalized_models(
-        form.custom_llm_model, current.get("custom_llm_model"), []
+        form.custom_llm_model, _text(current.get("custom_llm_model")), []
     )
 
-    selected_gemini_keys = current.get("gemini_api_keys") or json.dumps(
-        [current["gemini_api_key"]] if current.get("gemini_api_key") else []
+    selected_gemini_keys = _text(current.get("gemini_api_keys")) or json.dumps(
+        [current["gemini_api_key"]] if _text(current.get("gemini_api_key")) else []
     )
-    if form.clear_gemini_api_keys or form.gemini_api_keys:
-        conn.execute("UPDATE app_settings SET gemini_api_key=NULL WHERE id=1")
+    changes: dict[str, object] = {}
     if form.clear_gemini_api_keys:
         selected_gemini_keys = "[]"
+        changes["gemini_api_key"] = None
     elif form.gemini_api_keys:
-        try:
-            parsed_keys = json.loads(form.gemini_api_keys)
-        except json.JSONDecodeError:
-            parsed_keys = [form.gemini_api_keys]
-        parsed_keys = [
-            str(key).strip() for key in parsed_keys if isinstance(key, str) and key.strip()
-        ]
-        if len(parsed_keys) > 1:
-            raise HTTPException(400, "Configure one Gemini credential.")
-        if parsed_keys:
-            selected_gemini_keys = json.dumps(parsed_keys)
-
+        key = _one_value(form.gemini_api_keys, "Configure one Gemini credential.")
+        if key:
+            selected_gemini_keys = json.dumps([key])
+            changes["gemini_api_key"] = None
     try:
         selected_base_url = (
             normalize_openai_base_url(form.custom_llm_base_url)
             if form.custom_llm_base_url and form.custom_llm_base_url.strip()
-            else current.get("custom_llm_base_url")
+            else _text(current.get("custom_llm_base_url"))
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -283,61 +291,30 @@ def _save_analysis(conn: sqlite3.Connection, current: dict, form: Analysis):
                 status_code=400, detail="At least one custom model slug is required."
             )
 
-    conn.execute(
-        """
-        UPDATE app_settings
-        SET active_ai_provider = ?,
-            ai_model_cascade = ?,
-            openai_api_key = ?,
-            anthropic_api_key = ?,
-            openrouter_api_key = ?,
-            gemini_api_keys = ?,
-            gemini_free_tier_enabled = ?,
-            openai_model = ?,
-            anthropic_model = ?,
-            openrouter_model = ?,
-            custom_llm_base_url = ?,
-            custom_llm_api_key = ?,
-            custom_llm_model = ?,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = 1
-        """,
-        (
-            selected_provider,
-            selected_gemini_models,
-            updated_secret(
-                form.openai_api_key, form.clear_openai_api_key, current.get("openai_api_key")
-            ),
-            updated_secret(
-                form.anthropic_api_key,
-                form.clear_anthropic_api_key,
-                current.get("anthropic_api_key"),
-            ),
-            updated_secret(
-                form.openrouter_api_key,
-                form.clear_openrouter_api_key,
-                current.get("openrouter_api_key"),
-            ),
-            selected_gemini_keys,
-            int(form.gemini_free_tier_enabled)
-            if form.gemini_free_tier_present
-            else current.get("gemini_free_tier_enabled", 0),
-            selected_openai_models,
-            selected_anthropic_models,
-            selected_openrouter_models,
-            selected_base_url,
-            updated_secret(
-                form.custom_llm_api_key,
-                form.clear_custom_llm_api_key,
-                current.get("custom_llm_api_key"),
-            ),
-            selected_custom_models,
-        ),
+    changes.update(
+        active_ai_provider=selected_provider,
+        ai_model_cascade=selected_gemini_models,
+        openai_model=selected_openai_models,
+        anthropic_model=selected_anthropic_models,
+        openrouter_model=selected_openrouter_models,
+        custom_llm_model=selected_custom_models,
+        custom_llm_base_url=selected_base_url,
+        gemini_api_keys=selected_gemini_keys,
     )
+    if form.gemini_free_tier_present:
+        changes["gemini_free_tier_enabled"] = int(form.gemini_free_tier_enabled)
+    for field, submitted, clear in (
+        ("openai_api_key", form.openai_api_key, form.clear_openai_api_key),
+        ("openrouter_api_key", form.openrouter_api_key, form.clear_openrouter_api_key),
+        ("anthropic_api_key", form.anthropic_api_key, form.clear_anthropic_api_key),
+        ("custom_llm_api_key", form.custom_llm_api_key, form.clear_custom_llm_api_key),
+    ):
+        if clear or submitted:
+            changes[field] = updated_secret(submitted, clear, _text(current.get(field)))
+    admin_settings.save(admin_settings.Providers.model_validate(changes))
 
 
-def _render_admin_ai(request: Request, ai_section: str):
-    from app.core.ai_services import AdDetector
+def _render_admin_ai(request: Request, ai_section: str) -> HTMLResponse:
     from app.core.config import settings
     from app.core.cuda_runtime import state as cuda_state
     from app.core.gemini_quota import usage
@@ -390,27 +367,27 @@ def _render_admin_ai(request: Request, ai_section: str):
 
 # --- Admin: AI ---
 @router.get("/admin/ai", response_class=RedirectResponse)
-async def admin_ai_redirect():
+async def admin_ai_redirect() -> RedirectResponse:
     return RedirectResponse(url="/admin/ai/text-analysis")
 
 
 @router.get("/admin/ai/transcription", response_class=HTMLResponse)
-async def admin_ai_transcription(request: Request):
+async def admin_ai_transcription(request: Request) -> HTMLResponse:
     return _render_admin_ai(request, "ai_transcription")
 
 
 @router.get("/admin/ai/voice", response_class=HTMLResponse)
-async def admin_ai_voice(request: Request):
+async def admin_ai_voice(request: Request) -> HTMLResponse:
     return _render_admin_ai(request, "ai_voice")
 
 
 @router.get("/admin/ai/text-analysis", response_class=HTMLResponse)
-async def admin_ai_text_analysis(request: Request):
+async def admin_ai_text_analysis(request: Request) -> HTMLResponse:
     return _render_admin_ai(request, "ai_text")
 
 
 @router.get("/admin/ai/cuda/status")
-async def cuda_status(admin_user=Depends(require_admin)):
+async def cuda_status() -> dict[str, object]:
     if runtime_settings.CLOUD_AUDIO:
         raise HTTPException(404, "GPU status is unavailable in Lite")
     from app.core.cuda_runtime import state
@@ -419,13 +396,13 @@ async def cuda_status(admin_user=Depends(require_admin)):
 
 
 @router.post("/admin/ai/cuda/setup")
-async def cuda_setup(request: Request, admin_user=Depends(require_admin)):
+async def cuda_setup(request: Request) -> RedirectResponse:
     if runtime_settings.CLOUD_AUDIO:
         raise HTTPException(404, "GPU setup is unavailable in cloud audio mode")
     from app.core.cuda_setup import preferences, start_setup
     from app.web.auth_utils import is_same_origin_request
 
-    if not is_same_origin_request(request, preferences().get("app_external_url")):
+    if not is_same_origin_request(request, _text(preferences().get("app_external_url"))):
         raise HTTPException(status_code=403, detail="Cross-origin setup is not allowed")
     if not start_setup():
         raise HTTPException(status_code=409, detail="GPU setup is already running")
@@ -439,39 +416,33 @@ async def update_ai_settings(
     *,
     voice: Annotated[Voice, Depends()],
     analysis: Annotated[Analysis, Depends()],
-    section: str = Form("ai_text"),
-    redirect_to: str = Form("/admin/ai/text-analysis"),
-    admin_user=Depends(require_admin),
-):
-    with get_db_connection() as conn:
-        current_row = conn.execute("SELECT * FROM app_settings WHERE id = 1").fetchone()
-        current = dict(current_row) if current_row else {}
-
-        if section == "ai_transcription":
-            response = _save_transcription(conn, current, transcription, request)
-            if response:
-                return response
-        elif section == "ai_voice":
-            _save_voice(conn, current, voice)
-        elif section == "ai_text":
-            _save_analysis(conn, current, analysis)
-        else:
-            raise HTTPException(status_code=400, detail="Unsupported AI settings section.")
-        conn.commit()
+    section: Annotated[str, Form()] = "ai_text",
+    redirect_to: Annotated[str, Form()] = "/admin/ai/text-analysis",
+) -> RedirectResponse:
+    current = get_global_settings()
+    if section == "ai_transcription":
+        response = _save_transcription(current, transcription, request)
+        if response:
+            return response
+    elif section == "ai_voice":
+        _save_voice(current, voice)
+    elif section == "ai_text":
+        _save_analysis(current, analysis)
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported AI settings section.")
     return RedirectResponse(
         url=safe_local_redirect(redirect_to, "/admin/ai/text-analysis"), status_code=303
     )
 
 
-@router.post("/admin/ai/voice/catalog")
+@router.post("/admin/ai/voice/catalog", response_model=None)
 async def speech_catalog(
     request: Request,
-    provider: str = Form(...),
-    model: str = Form(""),
-    api_key: str = Form(""),
-    base_url: str = Form(""),
-    admin=Depends(require_admin),
-):
+    provider: Annotated[str, Form()],
+    model: Annotated[str, Form()] = "",
+    api_key: Annotated[str, Form()] = "",
+    base_url: Annotated[str, Form()] = "",
+) -> Catalog:
     from app.core.speech_catalog import refresh_catalog
     from app.web.auth_utils import is_same_origin_request
 
@@ -497,7 +468,7 @@ async def speech_catalog(
 
 
 @router.post("/admin/ai/voice/preview")
-async def preview_voice(request: Request, admin=Depends(require_admin)):
+async def preview_voice(request: Request) -> Response:
     import tempfile
 
     from app.core.speech import generate_speech
@@ -506,7 +477,7 @@ async def preview_voice(request: Request, admin=Depends(require_admin)):
     values = get_global_settings()
     if not is_same_origin_request(request, values.get("app_external_url")):
         raise HTTPException(403, "Cross-origin preview is not allowed")
-    form = await request.form()
+    form = await text_form(request)
     if form:
         for field in ("tts_provider", "tts_model", "tts_voice", "tts_base_url"):
             value = str(form.get(field, ""))
@@ -550,74 +521,55 @@ async def preview_voice(request: Request, admin=Depends(require_admin)):
 
 @router.post("/admin/ai/test")
 async def test_ai_connection(
-    provider: str = Form(...),
-    api_key: str = Form(None),
-    model: str = Form(None),
-    base_url: str = Form(None),
-    admin_user=Depends(require_admin),
-):
+    provider: Annotated[str, Form()],
+    api_key: Annotated[str | None, Form()] = None,
+    model: Annotated[str | None, Form()] = None,
+    base_url: Annotated[str | None, Form()] = None,
+) -> dict[str, str]:
     try:
-        from app.core.ai_services import AdDetector
-
         detector = AdDetector()
 
         prov_instance = detector.create_provider(
             provider, api_key=api_key, model=model, base_url=base_url
         )
         result = prov_instance.test_connection()
-
-        # Return the dictionary returned by test_connection() directly!
-        # It is already formatted as {"status": "ok", "response": "Hello!"}
-        # or {"status": "error", "error": "message"}
-        return result
-    except Exception as e:
-        return {"status": "error", "error": str(e)}
+        if result.get("status") != "ok":
+            return {
+                "status": "error",
+                "error": "Connection failed. Check the provider and credentials.",
+            }
+        return {"status": "ok", "response": _text(result.get("response")) or ""}
+    except Exception as exc:
+        logger.warning("AI provider connection failed (%s)", type(exc).__name__)
+        raise HTTPException(502, "Connection failed. Check the provider and credentials.") from exc
 
 
 @router.get("/admin/ai/refresh/{provider}")
-async def refresh_models(provider: str, admin_user=Depends(require_admin)):
-    try:
-        from app.core.ai_services import AdDetector
-
-        if provider == "gemini_tts":
-            return {"models": AdDetector.DEFAULT_GEMINI_TTS_MODELS}
-        detector = AdDetector()
-        # Create provider using saved settings (implies user must save key first usually,
-        # but we could allow passing key in query param if we wanted to be fancy.
-        # For now, rely on saved settings for Auth to keep it simple).
-        prov_instance = detector.create_provider(provider)
-        models = prov_instance.list_models()
-        return {"models": models}
-    except Exception as e:
-        return {"error": str(e)}
+async def refresh_models(provider: str) -> dict[str, list[str]]:
+    return await refresh_models_from_form(provider)
 
 
 @router.post("/admin/ai/refresh")
 async def refresh_models_from_form(
-    provider: str = Form(...),
-    api_key: str = Form(None),
-    base_url: str = Form(None),
-    admin_user=Depends(require_admin),
-):
+    provider: Annotated[str, Form()],
+    api_key: Annotated[str | None, Form()] = None,
+    base_url: Annotated[str | None, Form()] = None,
+) -> dict[str, list[str]]:
     try:
-        from app.core.ai_services import AdDetector
-
         if provider == "gemini_tts":
             return {"models": AdDetector.DEFAULT_GEMINI_TTS_MODELS}
-        detector = AdDetector()
-        instance = detector.create_provider(
-            provider,
-            api_key=api_key,
-            base_url=base_url,
-        )
+        instance = AdDetector().create_provider(provider, api_key=api_key, base_url=base_url)
         return {"models": instance.list_models()}
-    except Exception as e:
-        return {"error": str(e)}
+    except Exception as exc:
+        logger.warning("AI provider refresh failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            502, "Could not refresh models. Check the provider and credentials."
+        ) from exc
 
 
 # --- Admin: Prompts ---
 @router.delete("/admin/ai/credentials/{provider}")
-async def remove_saved_credential(provider: str, request: Request, admin=Depends(require_admin)):
+async def remove_saved_credential(provider: str, request: Request) -> dict[str, str]:
     from app.core.provider_settings import credential
     from app.web.podcast_import import require_import_origin
 
@@ -631,13 +583,7 @@ async def remove_saved_credential(provider: str, request: Request, admin=Depends
     }
     if provider not in fields:
         raise HTTPException(400, "Unknown provider")
-    with get_db_connection() as conn:
-        conn.execute(
-            "UPDATE app_settings SET "
-            + ",".join(field + "=NULL" for field in fields[provider])
-            + " WHERE id=1"
-        )
-        conn.commit()
+    admin_settings.save(admin_settings.Providers.model_validate(dict.fromkeys(fields[provider])))
     active = credential(provider, get_global_settings())
     return {
         "message": "Saved key removed."

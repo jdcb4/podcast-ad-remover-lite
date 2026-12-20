@@ -22,9 +22,7 @@
 {% endif %}
 
 {% if success %}
-<script nonce="{{ csp_nonce }}">
-    appToast({{ success|tojson }}, { type: 'success' });
-</script>
+<span hidden data-toast-type="success">{{ success }}</span>
 {% endif %}
 
 <h1 class="text-2xl font-semibold mb-5"><span data-library-heading>{{ 'Library' if library_view == 'library' else 'My Pods' }}</span>{% if settings.processing_paused %}<span class="pause-notice"> (processing paused)</span>{% endif %}</h1>
@@ -41,7 +39,7 @@
                         d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
                 </svg>
             </div>
-            <button onclick="searchPodcasts()" class="btn-primary">
+            <button id="search-podcasts" class="btn-primary">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                         d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
@@ -49,7 +47,7 @@
                 Search
             </button>
         </div>
-        <div id="search-results" class="mt-4 space-y-3"></div>
+        <div id="search-results" role="status" data-retention-limit="{{ settings.default_retention_limit if settings.default_retention_limit is not none else 1 }}" class="mt-4 space-y-3"></div>
     </div>
 
 <a class="text-link" href="/import">Import podcasts from OPML or a feed list</a>
@@ -89,7 +87,7 @@
         </div>
     </div>
 
-    <button onclick="toggleQueue()"
+    <button id="toggle-queue" aria-controls="queue-content" aria-expanded="true"
         class="flex items-center justify-between w-full text-left py-2 text-text-secondary hover:text-text-primary transition-colors">
         <span>Show/Hide Details</span>
         <svg id="queue-chevron" class="w-5 h-5 transform transition-transform rotate-180" fill="none"
@@ -134,14 +132,6 @@
         {% endfor %}
     </div>
 </section>
-<script nonce="{{ csp_nonce }}">
-    function toggleQueue() {
-        const content = document.getElementById('queue-content');
-        const chevron = document.getElementById('queue-chevron');
-        content.classList.toggle('hidden');
-        chevron.classList.toggle('rotate-180');
-    }
-</script>
 
 <section id="dashboard-library-region" aria-live="polite" aria-busy="false">
 {% if user and user.id and user.id > 0 %}
@@ -571,235 +561,8 @@
 </div>
 </section>
 
-<script nonce="{{ csp_nonce }}">
-    const GLOBAL_RETENTION_DEFAULT = {{ settings.default_retention_limit if settings.default_retention_limit is not none else 1 }};
-</script>
 
-<script nonce="{{ csp_nonce }}">
-    function escapeHtml(value) {
-        return String(value ?? '').replace(/[&<>"']/g, (char) => ({
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#39;'
-        })[char]);
-    }
-
-    async function searchPodcasts() {
-        const query = document.getElementById('search-input').value;
-        const resultsDiv = document.getElementById('search-results');
-
-        if (!query) return;
-
-        resultsDiv.innerHTML = '<div class="text-center p-4 text-text-secondary">Searching...</div>';
-
-        try {
-            const res = await fetch('/api/search', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ query })
-            });
-            const data = await res.json();
-            if (!res.ok) {
-                throw new Error(data.detail || 'Search failed');
-            }
-
-            resultsDiv.innerHTML = '';
-            if (data.length === 0) {
-                resultsDiv.innerHTML = '<div class="text-center p-4 text-text-muted">No results found.</div>';
-                return;
-            }
-
-            data.forEach(pod => {
-                const image = escapeHtml(pod.image || '');
-                const title = escapeHtml(pod.title || 'Untitled podcast');
-                const description = escapeHtml(pod.description || '');
-                const feedUrl = escapeHtml(pod.feed_url || '');
-                const limits = [0, 1, 3, 5, 10];
-                if (!limits.includes(GLOBAL_RETENTION_DEFAULT)) limits.push(GLOBAL_RETENTION_DEFAULT);
-                limits.sort((a, b) => a - b);
-                let optionsHtml = '<option value="inherit" selected>Use global setting</option>';
-                limits.forEach(limit => {
-                    const noun = 'ep';
-                    const label = `${limit} ${noun}${limit === 1 ? '' : 's'}`;
-                    optionsHtml += `<option value="${limit}">${label}</option>`;
-                });
-                const el = document.createElement('div');
-                el.className = 'flex flex-col sm:flex-row sm:items-center gap-4 p-4 bg-surface-base rounded-xl border border-ink/[0.06] hover:border-primary-500/30 transition-colors';
-                el.innerHTML = `
-                <div class="flex items-center gap-4 flex-1 min-w-0">
-                    <img src="${image}" class="w-14 h-14 shrink-0 rounded-lg object-cover bg-surface-hover">
-                    <div class="min-w-0">
-                        <h4 class="font-bold text-sm sm:truncate">${title}</h4>
-                        <p class="text-xs text-text-muted line-clamp-2 sm:truncate">${description}</p>
-                    </div>
-                </div>
-                <form action="/add" method="post" class="flex items-center gap-2 sm:shrink-0">
-                    <input type="hidden" name="feed_url" value="${feedUrl}">
-                    <select name="initial_count" class="select text-sm py-2 min-w-[80px]" aria-label="Episodes to download">
-                        ${optionsHtml}
-                    </select>
-                    <button type="submit" class="btn-primary btn-sm">Add</button>
-                </form>
-            `;
-                resultsDiv.appendChild(el);
-            });
-        } catch (e) {
-            resultsDiv.innerHTML = `<div class="text-danger p-4">${escapeHtml(e.message || 'Search failed. Please try again.')}</div>`;
-        }
-    }
-
-    // Enter key to search
-    document.getElementById('search-input').addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') searchPodcasts();
-    });
-
-    // View Toggle Logic
-    document.addEventListener('DOMContentLoaded', () => {
-        function setView(mode) {
-            const grid = document.getElementById('podcast-grid');
-            if (!grid) return;
-            const table = document.getElementById('podcast-table-container');
-
-            if (mode === 'list' && table) {
-                grid.classList.add('hidden');
-                table.classList.remove('hidden');
-            } else {
-                grid.classList.remove('hidden');
-                if (table) table.classList.add('hidden');
-                grid.setAttribute('data-view', mode);
-            }
-
-            // Save preference
-            try {
-                localStorage.setItem('dashboard-view-mode', mode);
-            } catch (e) {
-                console.warn('Could not save view preference', e);
-            }
-
-            // Update buttons
-            ['grid', 'list', 'art'].forEach(m => {
-                const btn = document.getElementById(`view-${m}`);
-                if (btn) {
-                    if (m === mode) {
-                        btn.classList.add('bg-primary-500', 'text-on-brand');
-                        btn.classList.remove('text-text-muted', 'hover:bg-ink/[0.1]');
-                    } else {
-                        btn.classList.remove('bg-primary-500', 'text-on-brand');
-                        btn.classList.add('text-text-muted', 'hover:bg-ink/[0.1]');
-                    }
-                }
-            });
-        }
-
-        // Init view
-        const savedView = localStorage.getItem('dashboard-view-mode') || 'list';
-        setView(savedView);
-
-        // Attach listeners
-        ['grid', 'list', 'art'].forEach(m => {
-            const btn = document.getElementById(`view-${m}`);
-            if (btn) {
-                btn.addEventListener('click', () => setView(m));
-            }
-        });
-        document.addEventListener('dashboard-library-results-changed', () => {
-            setView(localStorage.getItem('dashboard-view-mode') || 'list');
-        });
-    });
-
-    // Podcast Filter/Sort
-    (function () {
-        const searchInput = document.getElementById('podcast-search');
-        const filterSelect = document.getElementById('podcast-filter');
-        const sortSelect = document.getElementById('podcast-sort');
-        const countSpan = document.getElementById('podcast-count');
-
-        function applyFiltersAndSort() {
-            const grid = document.getElementById('podcast-grid');
-            if (!grid) return;
-            const cards = Array.from(grid.querySelectorAll('.podcast-card'));
-            const tableBody = document.getElementById('podcast-table-body');
-            const tableRows = tableBody ? Array.from(tableBody.querySelectorAll('.podcast-table-row')) : [];
-            const searchTerm = searchInput ? searchInput.value.toLowerCase() : '';
-            const filterVal = filterSelect ? filterSelect.value : 'all';
-            const sortVal = sortSelect ? sortSelect.value : 'alpha';
-
-            // Calculate 7 days ago for "recently updated" filter
-            const sevenDaysAgo = new Date();
-            sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-
-            let visibleCards = cards.filter(card => {
-                const title = card.dataset.title || '';
-                const processing = parseInt(card.dataset.processing) || 0;
-                const recentDate = card.dataset.recent ? new Date(card.dataset.recent) : null;
-
-                // Search filter
-                if (searchTerm && !title.includes(searchTerm)) return false;
-
-                // Status filter
-                if (filterVal === 'processing' && processing === 0) return false;
-                if (filterVal === 'downloaded' && (parseInt(card.dataset.episodes) || 0) === 0) return false;
-                if (filterVal === 'recent') {
-                    // Show only podcasts with an episode published in last 7 days
-                    if (!recentDate || recentDate < sevenDaysAgo) return false;
-                }
-
-                return true;
-            });
-
-            // Sort
-            visibleCards.sort((a, b) => {
-                if (sortVal === 'alpha') {
-                    return (a.dataset.title || '').localeCompare(b.dataset.title || '');
-                } else if (sortVal === 'episodes') {
-                    return (parseInt(b.dataset.episodes) || 0) - (parseInt(a.dataset.episodes) || 0);
-                } else if (sortVal === 'plays') {
-                    return (parseInt(b.dataset.listens) || 0) - (parseInt(a.dataset.listens) || 0);
-                } else if (sortVal === 'recent') {
-                    // Sort by newest episode first
-                    const dateA = a.dataset.recent ? new Date(a.dataset.recent) : new Date(0);
-                    const dateB = b.dataset.recent ? new Date(b.dataset.recent) : new Date(0);
-                    return dateB - dateA;
-                }
-                return 0;
-            });
-
-            // Hide all first
-            cards.forEach(c => c.style.display = 'none');
-
-            // Show filtered and reorder
-            visibleCards.forEach(c => {
-                c.style.display = '';
-                grid.appendChild(c);
-            });
-
-            if (tableBody) {
-                const order = new Map(
-                    visibleCards.map((card, index) => [card.dataset.subscriptionId, index])
-                );
-                tableRows.forEach(row => {
-                    row.style.display = order.has(row.dataset.subscriptionId) ? '' : 'none';
-                });
-                tableRows
-                    .filter(row => order.has(row.dataset.subscriptionId))
-                    .sort((a, b) => order.get(a.dataset.subscriptionId) - order.get(b.dataset.subscriptionId))
-                    .forEach(row => tableBody.appendChild(row));
-            }
-
-            if (countSpan) {
-                countSpan.textContent = visibleCards.length + ' podcast' + (visibleCards.length !== 1 ? 's' : '');
-            }
-        }
-
-        if (searchInput) searchInput.addEventListener('input', applyFiltersAndSort);
-        if (filterSelect) filterSelect.addEventListener('change', applyFiltersAndSort);
-        if (sortSelect) sortSelect.addEventListener('change', applyFiltersAndSort);
-        document.addEventListener('library-membership-changed', applyFiltersAndSort);
-        document.addEventListener('dashboard-library-results-changed', applyFiltersAndSort);
-    })();
-</script>
+<script src="/static/js/dashboard.js?v={{ static_asset_version('js/dashboard.js') }}" defer></script>
 <script src="/static/js/dashboard-library.js?v={{ static_asset_version('js/dashboard-library.js') }}" defer></script>
 <script src="/static/js/dashboard-refresh.js?v={{ static_asset_version('js/dashboard-refresh.js') }}" defer></script>
 <script src="/static/js/bulk-subscriptions.js?v={{ static_asset_version('js/bulk-subscriptions.js') }}" defer></script>

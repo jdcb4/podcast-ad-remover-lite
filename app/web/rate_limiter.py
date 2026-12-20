@@ -5,7 +5,6 @@ Rate limiting middleware to protect against brute force attacks.
 import logging
 import time
 from collections import defaultdict
-from typing import Dict, Tuple
 
 from fastapi import HTTPException, status
 
@@ -22,22 +21,24 @@ class RateLimiter:
     - Automatic cleanup of old entries every 5 minutes
     """
 
-    def __init__(self, max_attempts: int = 5, window_minutes: int = 15, lockout_minutes: int = 15):
+    def __init__(
+        self, max_attempts: int = 5, window_minutes: int = 15, lockout_minutes: int = 15
+    ) -> None:
         self.max_attempts = max_attempts
         self.window_seconds = window_minutes * 60
         self.lockout_seconds = lockout_minutes * 60
 
         # Track failed attempts: {ip: [(timestamp, attempt_count), ...]}
-        self.failed_attempts: Dict[str, list] = defaultdict(list)
+        self.failed_attempts: dict[str, list[tuple[float, int]]] = defaultdict(list)
 
         # Track locked IPs: {ip: lockout_expiry_timestamp}
-        self.locked_ips: Dict[str, float] = {}
+        self.locked_ips: dict[str, float] = {}
 
         # Last cleanup time
         self.last_cleanup = time.time()
         self.cleanup_interval = 300  # 5 minutes
 
-    def _cleanup_old_entries(self):
+    def _cleanup_old_entries(self) -> None:
         """Remove expired entries to prevent memory bloat."""
         current_time = time.time()
 
@@ -63,7 +64,7 @@ class RateLimiter:
 
         self.last_cleanup = current_time
 
-    def is_locked(self, ip: str) -> Tuple[bool, int]:
+    def is_locked(self, ip: str) -> tuple[bool, int]:
         """
         Check if an IP is currently locked out.
 
@@ -76,14 +77,13 @@ class RateLimiter:
             remaining = int(self.locked_ips[ip] - time.time())
             if remaining > 0:
                 return True, remaining
-            else:
-                # Lockout expired
-                del self.locked_ips[ip]
-                return False, 0
+            # Lockout expired
+            del self.locked_ips[ip]
+            return False, 0
 
         return False, 0
 
-    def record_failed_attempt(self, ip: str):
+    def record_failed_attempt(self, ip: str) -> bool:
         """Record a failed login attempt and lock if threshold exceeded."""
         current_time = time.time()
         cutoff_time = current_time - self.window_seconds
@@ -105,18 +105,17 @@ class RateLimiter:
             lockout_until = current_time + self.lockout_seconds
             self.locked_ips[ip] = lockout_until
             logger.warning(
-                f"IP {ip} locked out for {self.lockout_minutes} minutes "
+                f"IP {ip} locked out for {self.lockout_seconds // 60} minutes "
                 f"after {total_attempts} failed login attempts"
             )
             return True  # Locked
-        else:
-            remaining = self.max_attempts - total_attempts
-            logger.info(
-                f"Failed login attempt from {ip}. {remaining} attempts remaining before lockout."
-            )
-            return False  # Not locked yet
+        remaining = self.max_attempts - total_attempts
+        logger.info(
+            f"Failed login attempt from {ip}. {remaining} attempts remaining before lockout."
+        )
+        return False  # Not locked yet
 
-    def record_successful_login(self, ip: str):
+    def record_successful_login(self, ip: str) -> None:
         """Clear failed attempts after successful login."""
         if ip in self.failed_attempts:
             del self.failed_attempts[ip]
@@ -124,7 +123,7 @@ class RateLimiter:
             del self.locked_ips[ip]
         logger.info(f"Successful login from {ip}, rate limit cleared")
 
-    def get_stats_for_ip(self, ip: str) -> dict:
+    def get_stats_for_ip(self, ip: str) -> dict[str, int | bool]:
         """Get current rate limiting stats for an IP."""
         locked, remaining_seconds = self.is_locked(ip)
 

@@ -8,7 +8,7 @@ import tempfile
 import wave
 from array import array
 from bisect import bisect_right
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
@@ -248,7 +248,7 @@ def render(output: str | Path, parts: Sequence[tuple[MP3, int, int]]) -> float:
     return delay
 
 
-def prepare(path):
+def prepare(path: str | Path) -> None:
     """Convert AAC-in-MP4 only in a disposable job directory. Never expand a full WAV on disk."""
     path = Path(path)
     with path.open("rb") as src:
@@ -277,7 +277,7 @@ def prepare(path):
         output.replace(path)
 
 
-def duration(path):
+def duration(path: str | Path) -> float:
     with open(path, "rb") as f:
         if f.read(4) == b"RIFF":
             f.seek(0)
@@ -286,7 +286,24 @@ def duration(path):
     return MP3(path).duration
 
 
-def accessory(path, target, directory):
+def _stereo_accessory(path: str | Path, dest: Path) -> str | Path:
+    with wave.open(str(path), "rb") as src:
+        if src.getnchannels() != 1:
+            return path
+        if src.getsampwidth() != 2:
+            raise ValueError("Only 16-bit mono accessories can be expanded to stereo")
+        output = dest.with_suffix(".stereo.wav")
+        with wave.open(str(output), "wb") as stereo:
+            stereo.setparams((2, 2, src.getframerate(), 0, "NONE", ""))
+            while pcm := src.readframes(8192):
+                samples = memoryview(pcm).cast("h")
+                doubled = array("h", [0]) * (len(samples) * 2)
+                doubled[::2] = doubled[1::2] = array("h", samples)
+                stereo.writeframes(doubled.tobytes())
+    return output
+
+
+def accessory(path: str | Path, target: MP3, directory: str | Path) -> tuple[MP3, int, int]:
     """Encode only a short tone or voice clip to match the main episode."""
     dest = Path(directory) / f"{len(list(Path(directory).iterdir()))}.mp3"
     with open(path, "rb") as f:
@@ -300,18 +317,7 @@ def accessory(path, target, directory):
         )
         path, mp3 = decoded, False
     if not mp3 and not target.mono:
-        with wave.open(str(path), "rb") as src:
-            if src.getnchannels() == 1:
-                if src.getsampwidth() != 2:
-                    raise ValueError("Only 16-bit mono accessories can be expanded to stereo")
-                path = dest.with_suffix(".stereo.wav")
-                with wave.open(str(path), "wb") as stereo:
-                    stereo.setparams((2, 2, src.getframerate(), 0, "NONE", ""))
-                    while pcm := src.readframes(8192):
-                        samples = memoryview(pcm).cast("h")
-                        doubled = array("h", [0]) * (len(samples) * 2)
-                        doubled[::2] = doubled[1::2] = array("h", samples)
-                        stereo.writeframes(doubled.tobytes())
+        path = _stereo_accessory(path, dest)
     subprocess.run(
         [
             "lame",
@@ -332,7 +338,12 @@ def accessory(path, target, directory):
     return item, 0, item.count
 
 
-def edit(source, output, cuts, tones):
+def edit(
+    source: str | Path,
+    output: str | Path,
+    cuts: Sequence[Mapping[str, object]],
+    tones: Mapping[str, bool | str] | None,
+) -> None:
     from app.core.audio_edits import EmptyAudioResult, calculate_keep_segments
     from app.core.warning_tones import tone_path
 
@@ -366,7 +377,7 @@ def edit(source, output, cuts, tones):
         render(output, parts)
 
 
-def prepend(output, inputs):
+def prepend(output: str | Path, inputs: Sequence[str | Path]) -> None:
     audio = MP3(inputs[-1])
     with tempfile.TemporaryDirectory() as folder:
         parts = [accessory(p, audio, folder) for p in inputs[:-1]]

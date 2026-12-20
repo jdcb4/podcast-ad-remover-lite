@@ -15,6 +15,7 @@ class FakeStreamResponse:
         self._chunks = chunks or []
         self.url = url
         self.is_redirect = False
+        self.extensions: dict[str, object] = {}
 
     def __enter__(self):
         return self
@@ -48,7 +49,7 @@ class FakeHttpClient:
 
 @pytest.mark.parametrize("host", ["rss.buzzsprout.com", "feeds.buzzsprout.com"])
 def test_rss_reader_header_survives_validated_redirects(
-    monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path, host
+    monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path, host: str
 ):
     from app.infra.database import init_db
 
@@ -59,10 +60,10 @@ def test_rss_reader_header_survives_validated_redirects(
         "getaddrinfo",
         lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))],
     )
-    requests = []
+    requests: list[httpx.Request] = []
     xml = b'<rss version="2.0"><channel><title>Example</title></channel></rss>'
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.headers.get("User-Agent") != "PAR/2.0 (+RSS reader)":
             return httpx.Response(403, text="<html>Forbidden</html>")
@@ -77,7 +78,9 @@ def test_rss_reader_header_survives_validated_redirects(
         "app.core.feed.httpx.Client",
         lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
     )
-    assert FeedManager._fetch_feed(f"https://{host}/2040953.rss") == xml
+    document = FeedManager.fetch_page(f"https://{host}/2040953.rss")
+    assert document == xml
+    assert document.url == "https://rss.buzzsprout.com/2040953.rss"
     assert len(requests) == (2 if host == "feeds.buzzsprout.com" else 1)
     for request in requests:
         assert request.url.host == "8.8.8.8"
@@ -105,9 +108,9 @@ def test_feed_client_blocks_private_redirect_with_reader_header(
             )
         ],
     )
-    requests = []
+    requests: list[httpx.Request] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         return httpx.Response(302, headers={"Location": "https://private.test/feed"})
 
@@ -117,11 +120,21 @@ def test_feed_client_blocks_private_redirect_with_reader_header(
         lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
     )
     with pytest.raises(ValueError, match="non-public"):
-        FeedManager._fetch_feed("https://public.test/feed")
+        FeedManager.fetch_page("https://public.test/feed")
     assert len(requests) == 1
 
 
-def test_fetch_feed_rejects_oversized_content_length(monkeypatch: pytest.MonkeyPatch):
+def test_fetch_feed_rejects_oversized_content_length(
+    monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path
+) -> None:
+    from unittest.mock import Mock
+
+    from app.infra.database import init_db
+
+    init_db()
+    monkeypatch.setattr(
+        socket, "getaddrinfo", Mock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
+    )
     monkeypatch.setattr(settings, "MAX_FEED_BYTES", 10)
     FakeHttpClient.response = FakeStreamResponse(
         headers={"Content-Length": "11"},
@@ -130,10 +143,20 @@ def test_fetch_feed_rejects_oversized_content_length(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr("app.core.feed.httpx.Client", FakeHttpClient)
 
     with pytest.raises(ValueError, match="larger than the configured maximum"):
-        FeedManager._fetch_feed("https://example.com/feed.xml")
+        FeedManager.fetch_page("https://example.com/feed.xml")
 
 
-def test_fetch_feed_rejects_stream_that_exceeds_limit(monkeypatch: pytest.MonkeyPatch):
+def test_fetch_feed_rejects_stream_that_exceeds_limit(
+    monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path
+) -> None:
+    from unittest.mock import Mock
+
+    from app.infra.database import init_db
+
+    init_db()
+    monkeypatch.setattr(
+        socket, "getaddrinfo", Mock(return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
+    )
     monkeypatch.setattr(settings, "MAX_FEED_BYTES", 10)
     FakeHttpClient.response = FakeStreamResponse(
         chunks=[b"12345", b"67890", b"x"],
@@ -141,7 +164,7 @@ def test_fetch_feed_rejects_stream_that_exceeds_limit(monkeypatch: pytest.Monkey
     monkeypatch.setattr("app.core.feed.httpx.Client", FakeHttpClient)
 
     with pytest.raises(ValueError, match="larger than the configured maximum"):
-        FeedManager._fetch_feed("https://example.com/feed.xml")
+        FeedManager.fetch_page("https://example.com/feed.xml")
 
 
 def test_parse_feed_and_episodes_from_sample_rss(monkeypatch: pytest.MonkeyPatch):
@@ -167,7 +190,11 @@ def test_parse_feed_and_episodes_from_sample_rss(monkeypatch: pytest.MonkeyPatch
   </channel>
 </rss>
 """
-    monkeypatch.setattr(FeedManager, "_fetch_feed", staticmethod(lambda url: sample_rss))
+
+    def fetch_fixture(_url: str) -> bytes:
+        return sample_rss
+
+    monkeypatch.setattr(FeedManager, "fetch_page", staticmethod(fetch_fixture))
 
     title, slug, image_url, description = FeedManager.parse_feed("https://example.com/feed.xml")
     episodes = FeedManager.parse_episodes("https://example.com/feed.xml")
@@ -204,16 +231,17 @@ def test_parse_problematic_feed_reproduces_issue(monkeypatch: pytest.MonkeyPatch
 
     mock_xml_content = feed_path.read_bytes()
 
-    # 2. Mock _fetch_feed to return the local file's content
-    monkeypatch.setattr(FeedManager, "_fetch_feed", staticmethod(lambda url: mock_xml_content))
+    # 2. Mock fetch_page to return the local file's content
+    def fetch_fixture(_url: str) -> bytes:
+        return mock_xml_content
+
+    monkeypatch.setattr(FeedManager, "fetch_page", staticmethod(fetch_fixture))
 
     # 3. Call the parsing logic
     # If the bug causes an unhandled exception, the test will fail right here,
     # giving you a clean traceback to debug.
     try:
-        title, slug, image_url, description = FeedManager.parse_feed(
-            "https://fake-url.com/feed.xml"
-        )
+        title, _, _, _ = FeedManager.parse_feed("https://fake-url.com/feed.xml")
         episodes = FeedManager.parse_episodes("https://fake-url.com/feed.xml")
 
         # 4. Add assertions based on what *should* happen when the bug is fixed.
@@ -250,6 +278,6 @@ def test_discovery_ranks_dated_slots_only(
     def fetch(url: str) -> bytes:
         return document
 
-    monkeypatch.setattr(FeedManager, "_fetch_feed", staticmethod(fetch))
+    monkeypatch.setattr(FeedManager, "fetch_page", staticmethod(fetch))
     episodes = FeedManager.parse_episodes("https://example.org/feed")
     assert [episode["guid"] for episode in episodes] == [f"item-{i}" for i in expected]

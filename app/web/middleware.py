@@ -1,101 +1,84 @@
-import base64
+"""Authenticate podcast clients separately from browser sessions."""
 
-from fastapi import Request, status
+import asyncio
+import base64
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from fastapi import Request
 from fastapi.responses import Response
 
-from app.infra.repository import FeedTokenRepository
+from app.infra.accounts import credentials as account_credentials
+from app.infra.tokens import FeedTokenRepository
 from app.web.auth_utils import verify_feed_password, verify_password
 
 
-async def feed_auth_middleware(request: Request, call_next):
-    """
-    Middleware to protect /feeds/* and /audio/* routes with HTTP Basic Auth.
-    - If user auth is enabled: uses user credentials
-    - If user auth is disabled: uses global feed credentials
-    """
-    path = request.url.path
+@dataclass(frozen=True)
+class PodcastAccess:
+    user_id: int | None = None
+    parameter: Literal["token", "auth"] | None = None
+    credential: str = field(default="", repr=False)
 
-    # Only protect feeds and audio routes
-    if not (path.startswith("/feeds/") or path.startswith("/audio/")):
-        return await call_next(request)
 
-    # Check if feed auth is enabled
+def _credentials(request: Request) -> tuple[str, str] | None:
+    header = request.headers.get("Authorization", "")
+    method, _, encoded = header.partition(" ")
+    if method.lower() != "basic":
+        encoded = request.query_params.get("auth", "")
+    if not encoded:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except ValueError:
+        return None
+    username, separator, password = raw.partition(":")
+    if not username or not separator or not password:
+        return None
+    return username, password
+
+
+def authenticate_feed(request: Request) -> PodcastAccess | None:
     from app.core.utils import get_global_settings
 
     settings = get_global_settings()
-
-    # Determine if we should enforce auth
     if not settings.get("enable_feed_auth"):
-        return await call_next(request)
+        return PodcastAccess()
 
-    # Preferred protected-feed mode: generated bearer tokens.
     token = request.query_params.get("token")
-    if token and FeedTokenRepository().validate(token):
-        return await call_next(request)
+    if token:
+        principal = FeedTokenRepository().authenticate(token)
+        if principal:
+            return PodcastAccess(principal.user_id, "token", token)
 
-    # Check for Authorization header
-    auth_header = request.headers.get("Authorization")
-    encoded_credentials = None
-
-    if auth_header and auth_header.startswith("Basic "):
-        encoded_credentials = auth_header.split(" ")[1]
-    else:
-        # Fallback: Check for ?auth= query parameter
-        encoded_credentials = request.query_params.get("auth")
-
-    if not encoded_credentials:
-        return Response(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            headers={"WWW-Authenticate": 'Basic realm="Podcast Feeds"'},
-        )
-
-    # Decode credentials
-    try:
-        decoded_credentials = base64.b64decode(encoded_credentials).decode("utf-8")
-        username, password = decoded_credentials.split(":", 1)
-    except Exception:
-        return Response(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            headers={"WWW-Authenticate": 'Basic realm="Podcast Feeds"'},
-        )
-
-    # Determine which credentials to check
+    credentials = _credentials(request)
+    if credentials is None:
+        return None
+    username, password = credentials
+    user_id = None
     if settings.get("auth_enabled"):
-        # User auth is enabled - check against users table
-        from app.infra.database import get_db_connection
+        account = account_credentials(username)
+        if account is None or not verify_password(password, account.password_hash):
+            return None
+        user_id = account.id
+    elif username != settings.get("feed_auth_username") or not verify_feed_password(
+        password, settings.get("feed_auth_password")
+    ):
+        return None
+    encoded = base64.b64encode(f"{username}:{password}".encode()).decode()
+    return PodcastAccess(user_id, "auth", encoded)
 
-        with get_db_connection() as conn:
-            user_row = conn.execute(
-                "SELECT password_hash FROM users WHERE username = ?", (username,)
-            ).fetchone()
 
-        if not user_row or not verify_password(password, user_row["password_hash"]):
-            return Response(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                headers={"WWW-Authenticate": 'Basic realm="Podcast Feeds"'},
-            )
-    else:
-        # User auth is disabled - check against global feed credentials
-        expected_username = settings.get("feed_auth_username")
-        expected_password_hash = settings.get("feed_auth_password")
+def feed_challenge() -> Response:
+    return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Podcast Feeds"'})
 
-        if not expected_username or not expected_password_hash:
-            return Response(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                headers={"WWW-Authenticate": 'Basic realm="Podcast Feeds"'},
-            )
 
-        if username != expected_username:
-            return Response(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                headers={"WWW-Authenticate": 'Basic realm="Podcast Feeds"'},
-            )
-
-        if not verify_feed_password(password, expected_password_hash):
-            return Response(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                headers={"WWW-Authenticate": 'Basic realm="Podcast Feeds"'},
-            )
-
-    # Authentication successful
+async def feed_auth_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    if request.url.path.startswith(("/feeds/", "/audio/")):
+        access = await asyncio.to_thread(authenticate_feed, request)
+        if access is None:
+            return feed_challenge()
+        request.state.podcast_access = access
     return await call_next(request)

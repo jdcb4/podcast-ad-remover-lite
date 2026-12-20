@@ -2,10 +2,13 @@
 
 import re
 import threading
+from typing import NotRequired, TypedDict
 from xml.etree import ElementTree
 
+import httpx
+
 from app.core.feed_urls import feed_key
-from app.core.models import SubscriptionCreate
+from app.core.models import Subscription, SubscriptionCreate
 from app.core.sources import resolve_source
 from app.infra.repository import SubscriptionRepository
 
@@ -14,13 +17,24 @@ MAX_FEEDS = 100
 _create_lock = threading.Lock()
 
 
-def parse_import(content: str) -> list[dict]:
+class FeedEntry(TypedDict):
+    url: str
+    title: str
+
+
+class ImportItem(FeedEntry):
+    status: str
+    detail: NotRequired[str]
+    subscription_id: int | None
+
+
+def parse_import(content: str) -> list[FeedEntry]:
     if len(content.encode("utf-8")) > MAX_BYTES:
         raise ValueError("Use a file or list smaller than 1 MiB.")
     content = content.lstrip("\ufeff \t\r\n")
     if not content:
         raise ValueError("Choose an OPML/text file or paste feed URLs first.")
-    entries = []
+    entries: list[FeedEntry] = []
     if content.startswith("<"):
         # UTF-8 input only; no DTD or entity declarations, including internal entities.
         if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", content, re.I):
@@ -54,7 +68,9 @@ def parse_import(content: str) -> list[dict]:
     return entries
 
 
-def _existing(repo, url, subscriptions=None):
+def _existing(
+    repo: SubscriptionRepository, url: str, subscriptions: list[Subscription] | None = None
+) -> Subscription | None:
     key = feed_key(url)
     for sub in subscriptions if subscriptions is not None else repo.get_all(include_deleting=True):
         try:
@@ -65,14 +81,14 @@ def _existing(repo, url, subscriptions=None):
     return None
 
 
-def preview_import(content: str, user_id: int | None) -> list[dict]:
+def preview_import(content: str, user_id: int | None) -> list[ImportItem]:
     repo = SubscriptionRepository()
     entries = parse_import(content)
     subscriptions = repo.get_all(include_deleting=True)
-    seen = set()
-    rows = []
+    seen: set[str] = set()
+    rows: list[ImportItem] = []
     for entry in entries:
-        row = {
+        row: ImportItem = {
             **entry,
             "status": "ready",
             "detail": "New feed — checked when imported",
@@ -83,20 +99,21 @@ def preview_import(content: str, user_id: int | None) -> list[dict]:
             row["url"] = key
             if key in seen:
                 row.update(status="duplicate", detail="Repeated in this import")
-            else:
-                seen.add(key)
-                sub = _existing(repo, key, subscriptions)
-                if sub:
-                    row.update(title=sub.title, subscription_id=sub.id)
-                    if sub.deletion_status:
-                        row.update(
-                            status="invalid",
-                            detail="This podcast is being deleted. Try again later.",
-                        )
-                    elif not user_id or repo.is_in_user_library(user_id, sub.id):
-                        row.update(status="existing", detail="Already in My Podcasts")
-                    else:
-                        row.update(status="join", detail="Add from the existing library")
+                rows.append(row)
+                continue
+            seen.add(key)
+            sub = _existing(repo, key, subscriptions)
+            if sub:
+                row.update(title=sub.title or "", subscription_id=sub.id)
+                if sub.deletion_status:
+                    row.update(
+                        status="invalid",
+                        detail="This podcast is being deleted. Try again later.",
+                    )
+                elif not user_id or repo.is_in_user_library(user_id, sub.id):
+                    row.update(status="existing", detail="Already in My Podcasts")
+                else:
+                    row.update(status="join", detail="Add from the existing library")
         except (ValueError, UnicodeError):
             row.update(
                 status="invalid",
@@ -106,18 +123,18 @@ def preview_import(content: str, user_id: int | None) -> list[dict]:
     return rows
 
 
-def import_feed(url: str, user_id: int | None) -> dict:
+def import_feed(url: str, user_id: int | None) -> ImportItem:
     """Import one entry, without eagerly downloading an entire exported library."""
     repo = SubscriptionRepository()
     url = feed_key(url)
 
-    def reuse(sub):
+    def reuse(sub: Subscription) -> ImportItem:
         if sub.deletion_status:
             raise ValueError("This podcast is being deleted. Try again later.")
         added = repo.add_to_user_library(user_id, sub.id)
         return {
             "url": url,
-            "title": sub.title,
+            "title": sub.title or "",
             "status": "joined" if added else "existing",
             "subscription_id": sub.id,
         }
@@ -128,7 +145,7 @@ def import_feed(url: str, user_id: int | None) -> dict:
     # Network resolution uses the same redirect/private-feed policy as single additions.
     try:
         source = resolve_source(url)
-    except Exception as exc:
+    except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
         # Provider exceptions can contain private URLs/credentials. Do not reflect them.
         raise ValueError(
             "Could not read this feed. Check its URL and availability, then retry."
@@ -158,4 +175,4 @@ def import_feed(url: str, user_id: int | None) -> dict:
             if existing:
                 return reuse(existing)
             raise ValueError("This podcast could not be added. Retry the import.") from None
-    return {"url": url, "title": sub.title, "status": "added", "subscription_id": sub.id}
+    return {"url": url, "title": sub.title or "", "status": "added", "subscription_id": sub.id}

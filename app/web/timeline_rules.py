@@ -6,19 +6,20 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.core import timeline
 from app.core.utils import get_global_settings
-from app.infra.database import get_db_connection
+from app.infra import admin_settings
 from app.infra.repository import SubscriptionRepository
 from app.web.auth import require_admin
+from app.web.forms import text_form
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
-def prompt_updates(form, current):
-    effective = timeline.definitions(current)
+def prompt_updates(form: dict[str, str], current: dict[str, object]) -> dict[str, str | None]:
+    effective: dict[str, str] = timeline.definitions(current)
     for label in timeline.DEFINITIONS:
         field = "definition_" + label
         if field in form:
-            effective[label] = str(form[field]).strip() or timeline.DEFINITIONS[label]
+            effective[label] = form[field].strip() or timeline.DEFINITIONS[label]
     overrides = {k: v for k, v in effective.items() if v != timeline.DEFINITIONS[k]}
     try:
         timeline.definitions({"timeline_definitions": overrides})
@@ -27,7 +28,7 @@ def prompt_updates(form, current):
     summary = str(
         form.get(
             "timeline_summary_instructions",
-            current.get("timeline_summary_instructions") or timeline.SUMMARY_DEFAULT,
+            str(current.get("timeline_summary_instructions") or timeline.SUMMARY_DEFAULT),
         )
     ).strip()
     if len(summary) > 10000:
@@ -43,25 +44,15 @@ def prompt_updates(form, current):
 
 
 @router.post("/admin/prompts/timeline")
-async def save_timeline_prompts(request: Request, admin=Depends(require_admin)):
-    updates = prompt_updates(await request.form(), get_global_settings())
-    with get_db_connection() as conn:
-        conn.execute(
-            """UPDATE app_settings SET timeline_definitions=?, timeline_summary_instructions=?,
-                        timeline_output_mode=? WHERE id=1""",
-            (
-                updates["timeline_definitions"],
-                updates["timeline_summary_instructions"],
-                updates["timeline_output_mode"],
-            ),
-        )
-        conn.commit()
+async def save_timeline_prompts(request: Request) -> dict[str, str]:
+    updates = prompt_updates(await text_form(request), get_global_settings())
+    admin_settings.save(admin_settings.TimelinePrompts.model_validate(updates))
     return {"status": "success", "detail": "Saved for newly queued jobs."}
 
 
 @router.post("/admin/prompts/timeline/preview")
-async def preview_timeline_prompt(request: Request, admin=Depends(require_admin)):
-    form = await request.form()
+async def preview_timeline_prompt(request: Request) -> dict[str, object]:
+    form = await text_form(request)
     current = get_global_settings()
     proposed = {**current, **prompt_updates(form, current)}
     custom = None

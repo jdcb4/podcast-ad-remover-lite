@@ -1,12 +1,17 @@
 """Minimal persisted worker liveness and real scheduler timestamps (UTC)."""
 
 from datetime import datetime, timedelta
+from typing import Literal, NotRequired
+
+from pydantic import TypeAdapter
+from typing_extensions import TypedDict
 
 from app.core.config import settings
+from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection
 
 
-def record_heartbeat(worker_id: str):
+def record_heartbeat(worker_id: str) -> None:
     with get_db_connection() as conn:
         conn.execute(
             """INSERT INTO worker_status(id,worker_id,heartbeat_at) VALUES(1,?,CURRENT_TIMESTAMP)
@@ -16,8 +21,8 @@ def record_heartbeat(worker_id: str):
         conn.commit()
 
 
-def record_feed_check(interval_minutes: int):
-    now = datetime.utcnow()
+def record_feed_check(interval_minutes: int) -> None:
+    now = now_utc()
     with get_db_connection() as conn:
         conn.execute(
             "UPDATE worker_status SET last_feed_check=?, next_feed_check=? WHERE id=1",
@@ -29,7 +34,16 @@ def record_feed_check(interval_minutes: int):
         conn.commit()
 
 
-def worker_status():
+class WorkerStatus(TypedDict):
+    state: Literal["disabled", "starting", "healthy", "stale"]
+    label: str
+    next_feed_check: str | None
+    worker_id: NotRequired[str | None]
+    heartbeat_at: NotRequired[str]
+    last_feed_check: NotRequired[str | None]
+
+
+def worker_status() -> WorkerStatus:
     if not settings.PROCESSOR_ENABLED:
         return {
             "state": "disabled",
@@ -44,10 +58,14 @@ def worker_status():
             "label": "Waiting for processor heartbeat",
             "next_feed_check": None,
         }
-    result = dict(row)
-    age = (datetime.utcnow() - datetime.fromisoformat(row["heartbeat_at"])).total_seconds()
-    result.update(
-        state="healthy" if age < 90 else "stale",
-        label="Processor available" if age < 90 else "Processor heartbeat is stale",
-    )
-    return result
+    timestamp = TypeAdapter(str).validate_python(row["heartbeat_at"], strict=True)
+    age = (now_utc() - datetime.fromisoformat(timestamp)).total_seconds()
+    text = TypeAdapter[str | None](str | None)
+    return {
+        "state": "healthy" if age < 90 else "stale",
+        "label": "Processor available" if age < 90 else "Processor heartbeat is stale",
+        "worker_id": text.validate_python(row["worker_id"], strict=True),
+        "heartbeat_at": timestamp,
+        "last_feed_check": text.validate_python(row["last_feed_check"], strict=True),
+        "next_feed_check": text.validate_python(row["next_feed_check"], strict=True),
+    }

@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
-from typing import Callable, Protocol
+from time import monotonic
+from typing import Protocol
 
 import aiofiles
 import httpx
@@ -16,6 +17,7 @@ import httpx
 from app.core.config import settings
 from app.core.feed import FeedManager
 from app.core.http_downloads import async_stream_get
+from app.core.network_policy import private_allowed
 from app.core.url_utils import is_audio_content_type, validate_http_url, validate_redirect_target
 
 
@@ -29,7 +31,7 @@ class ResolvedSource:
     image_url: str | None
     description: str
 
-    def search_result(self) -> dict:
+    def search_result(self) -> dict[str, str | None]:
         return {
             "title": self.title,
             "feed_url": self.canonical_url,
@@ -42,7 +44,7 @@ class ResolvedSource:
 
 @dataclass(frozen=True)
 class SourceDiscovery:
-    entries: list[dict]
+    entries: list[dict[str, object]]
     truncated: bool = False
 
 
@@ -68,10 +70,10 @@ class SourceAdapter(Protocol):
 def validate_rss_download_response(
     original_url: str,
     final_url: str,
-    headers,
+    headers: Mapping[str, str],
     free_space: int,
 ) -> int:
-    validate_redirect_target(original_url, final_url, allow_private=settings.ALLOW_PRIVATE_FEEDS)
+    validate_redirect_target(original_url, final_url, allow_private=private_allowed())
     try:
         total = int(headers.get("Content-Length", 0) or 0)
     except (TypeError, ValueError):
@@ -118,60 +120,66 @@ class RssSourceAdapter:
         progress_callback: Callable[[int], None] | None = None,
         cancellation_callback: Callable[[], bool] | None = None,
     ) -> str:
-        validate_http_url(media_url, allow_private=settings.ALLOW_PRIVATE_FEEDS)
+        validate_http_url(media_url, allow_private=private_allowed())
         free_space = shutil.disk_usage(settings.DATA_DIR).free
         if free_space < settings.MIN_FREE_SPACE_BYTES:
             raise RuntimeError("Not enough free disk space to download episode")
 
         directory = Path(episode_dir)
-        directory.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
         final_path = directory / "original.mp3"
         partial_path = directory / "original.mp3.part"
         partial_path.unlink(missing_ok=True)
-        last_cancel_check = datetime.now()
         try:
-            async with httpx.AsyncClient(trust_env=settings.ALLOW_PRIVATE_FEEDS) as client:
-                async with async_stream_get(client, media_url) as response:
-                    response.raise_for_status()
-                    total = validate_rss_download_response(
-                        media_url, str(response.url), response.headers, free_space
-                    )
-                    downloaded = 0
-                    last_percent = -1
-                    last_space_check = 0
-                    async with aiofiles.open(partial_path, "wb") as handle:
-                        async for chunk in response.aiter_bytes():
-                            await handle.write(chunk)
-                            downloaded += len(chunk)
-                            if downloaded - last_space_check >= 8 * 1024 * 1024:
-                                if (
-                                    shutil.disk_usage(settings.DATA_DIR).free
-                                    < settings.MIN_FREE_SPACE_BYTES
-                                ):
-                                    raise RuntimeError(
-                                        "Download stopped at minimum free disk space"
-                                    )
-                                last_space_check = downloaded
-                            if downloaded > settings.MAX_DOWNLOAD_BYTES:
-                                raise RuntimeError(
-                                    "Episode download exceeds configured maximum size"
-                                )
-                            if (datetime.now() - last_cancel_check).total_seconds() > 2.0:
-                                if cancellation_callback and cancellation_callback():
-                                    raise RuntimeError("CancelledByUser")
-                                last_cancel_check = datetime.now()
-                            if total > 0 and progress_callback:
-                                percent = int(downloaded * 100 / total)
-                                if percent % 5 == 0 and percent != last_percent:
-                                    progress_callback(percent)
-                                    last_percent = percent
+            async with (
+                httpx.AsyncClient(trust_env=private_allowed()) as client,
+                async_stream_get(client, media_url) as response,
+            ):
+                response.raise_for_status()
+                total = validate_rss_download_response(
+                    media_url, str(response.url), response.headers, free_space
+                )
+                await _receive_audio(
+                    response, partial_path, total, progress_callback, cancellation_callback
+                )
             if cancellation_callback and cancellation_callback():
                 raise RuntimeError("CancelledByUser")
             os.replace(partial_path, final_path)
             return str(final_path)
-        except Exception:
+        finally:
             partial_path.unlink(missing_ok=True)
-            raise
+
+
+async def _receive_audio(
+    response: httpx.Response,
+    partial_path: Path,
+    total: int,
+    progress_callback: Callable[[int], None] | None,
+    cancellation_callback: Callable[[], bool] | None,
+) -> None:
+    last_cancel_check = monotonic()
+    downloaded = 0
+    last_percent = -1
+    last_space_check = 0
+    async with aiofiles.open(partial_path, "wb") as handle:
+        async for chunk in response.aiter_bytes():
+            await handle.write(chunk)
+            downloaded += len(chunk)
+            if downloaded - last_space_check >= 8 * 1024 * 1024:
+                if shutil.disk_usage(settings.DATA_DIR).free < settings.MIN_FREE_SPACE_BYTES:
+                    raise RuntimeError("Download stopped at minimum free disk space")
+                last_space_check = downloaded
+            if downloaded > settings.MAX_DOWNLOAD_BYTES:
+                raise RuntimeError("Episode download exceeds configured maximum size")
+            if monotonic() - last_cancel_check > 2.0:
+                if cancellation_callback and cancellation_callback():
+                    raise RuntimeError("CancelledByUser")
+                last_cancel_check = monotonic()
+            if total > 0 and progress_callback:
+                percent = int(downloaded * 100 / total)
+                if percent % 5 == 0 and percent != last_percent:
+                    progress_callback(percent)
+                    last_percent = percent
 
 
 RSS_SOURCE_ADAPTER = RssSourceAdapter()

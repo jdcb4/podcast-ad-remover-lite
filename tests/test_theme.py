@@ -20,6 +20,7 @@ def test_browser_theme_preference(isolated_data_dir: Path):
     app.include_router(web.router)
     with TestClient(app) as client:
         html = client.get("/").text
+        client.post("/admin/access-requests/policy", data={"enabled": "on"})
         for path in ["/admin/system", "/login", "/request-access"]:
             assert "data-theme-toggle" in client.get(path).text
     assert html.index("/static/js/theme.js") < html.index("/static/css/output.css")

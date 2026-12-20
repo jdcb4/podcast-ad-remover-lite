@@ -9,14 +9,18 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
-from test_processing_recovery import episodes
+from test_processing_recovery import episodes as episodes
 
 from app.core import gemini_quota as quota
 from app.core.ai_services import AdDetector, OpenAIProvider, PermanentProviderError, RateLimitError
 from app.core.config import settings
 from app.core.model_defaults import MODEL_DEFAULTS
+from app.core.models import Episode, Subscription
+from app.core.processing_contracts import validated_transcript
 from app.core.provider_budget import ProviderBudgetExceeded, current_claim, provider_request
+from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection, init_db
+from app.infra.repository import EpisodeRepository, JobRepository
 from tests.test_timeline_http import client
 
 MODEL = "gemini-2.5-flash"
@@ -191,8 +195,12 @@ def test_provider_daily_beats_short_retry_and_persists(clock):
         (429, "GenerateRequestsPerMinutePerProject quota exceeded", None, 60, "minute"),
     ],
 )
-def test_error_classification(clock, status, message, body, seconds, reason):
-    until, why = quota.error_cooldown(error(status, message, body))
+def test_error_classification(
+    clock: list[float], status: int, message: str, body: object, seconds: int, reason: str
+) -> None:
+    delay = quota.error_cooldown(error(status, message, body))
+    assert delay is not None
+    until, why = delay
     assert until == clock[0] + seconds
     assert reason in why
 
@@ -201,16 +209,14 @@ def test_retry_after_http_date_and_long_daily_delay(clock):
     from email.utils import format_datetime
 
     future = datetime.fromtimestamp(clock[0] + 180, timezone.utc)
-    assert (
-        quota.error_cooldown(error(headers={"retry-after": format_datetime(future)}))[0]
-        == clock[0] + 180
+    result = quota.error_cooldown(error(headers={"retry-after": format_datetime(future)}))
+    assert result is not None
+    assert result[0] == clock[0] + 180
+    daily = quota.error_cooldown(
+        error(message="daily quota exceeded", headers={"retry-after": "172800"})
     )
-    assert (
-        quota.error_cooldown(
-            error(message="daily quota exceeded", headers={"retry-after": "172800"})
-        )[0]
-        == clock[0] + 172800
-    )
+    assert daily is not None
+    assert daily[0] == clock[0] + 172800
     assert quota.error_cooldown(error(404, "not found")) is None
 
 
@@ -262,7 +268,7 @@ def test_single_model_schedules_its_daily_reset(clock, monkeypatch: pytest.Monke
 
 
 def test_all_excluded_make_no_requests_or_job_budget_charges(
-    episodes, monkeypatch: pytest.MonkeyPatch
+    episodes: tuple[EpisodeRepository, JobRepository], monkeypatch: pytest.MonkeyPatch
 ):
     quota.record_error(MODEL, error(message="daily quota exceeded"))
     quota.record_error(LITE, error())
@@ -285,7 +291,7 @@ def test_all_excluded_make_no_requests_or_job_budget_charges(
 
 
 def test_job_budget_rejection_rolls_back_quota_reservation(
-    episodes, monkeypatch: pytest.MonkeyPatch
+    episodes: tuple[EpisodeRepository, JobRepository], monkeypatch: pytest.MonkeyPatch
 ):
     claim = episodes[1].claim_due(1)[0]
     token = current_claim.set((claim["job_id"], claim["claim_token"]))
@@ -510,9 +516,22 @@ async def test_timeline_summary_wait_preserves_classification_cache(
     )
     snapshot = timeline.make_snapshot({"processing_workflow": "complete_timeline"}, {})
     args = (
-        SimpleNamespace(title="Episode", pub_date=None, ad_report_path=None),
-        SimpleNamespace(title="Show"),
-        {"segments": [{"start": 0, "end": 5, "text": "Discussion"}]},
+        Episode(
+            id=1,
+            subscription_id=1,
+            guid="fixture",
+            original_url="https://example.org/fixture",
+            title="Episode",
+            status="processing",
+        ),
+        Subscription(
+            id=1,
+            title="Show",
+            feed_url="https://example.org/feed",
+            is_active=True,
+            created_at=now_utc(),
+        ),
+        validated_transcript({"segments": [{"start": 0, "end": 5, "text": "Discussion"}]}),
         "source",
         "fingerprint",
         snapshot,

@@ -3,16 +3,17 @@
 import asyncio
 
 from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse
 from filelock import Timeout
 
 from app.core import media_storage as storage
 from app.web.auth import require_admin
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 @router.get("/admin/system/storage")
-async def storage_page(request: Request, user=Depends(require_admin)):
+async def storage_page(request: Request) -> HTMLResponse:
     from app.web.views import admin_context, templates
 
     context = admin_context(request, "system")
@@ -21,7 +22,7 @@ async def storage_page(request: Request, user=Depends(require_admin)):
 
 
 @router.get("/admin/system/storage/status")
-async def storage_status(user=Depends(require_admin)):
+async def storage_status() -> dict[str, object]:
     return await asyncio.to_thread(storage.status)
 
 
@@ -30,8 +31,7 @@ async def storage_action(
     request: Request,
     action: str = Form(...),
     confirmed: bool = Form(False),
-    user=Depends(require_admin),
-):
+) -> HTMLResponse:
     from app.web.views import admin_context, templates
 
     context = admin_context(request, "system")

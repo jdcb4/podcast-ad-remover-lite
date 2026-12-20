@@ -7,26 +7,31 @@ DEFAULT_SESSION_SECRET_KEY = "super-secret-session-key-change-me"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env")
+    model_config = SettingsConfigDict(env_file=".env", hide_input_in_errors=True)
 
     # Core
-    ENVIRONMENT: str = Field("production", description="Environment: development or production")
+    ENVIRONMENT: str = Field(
+        default="production", description="Environment: development or production"
+    )
     GEMINI_API_KEY: str | None = Field(
-        None,
+        default=None,
+        repr=False,
         description="Google Gemini API key; first nonempty value only, with environment precedence",
     )
-    OPENAI_API_KEY: str | None = Field(None, description="OpenAI API Key")
-    ANTHROPIC_API_KEY: str | None = Field(None, description="Anthropic API Key")
-    OPENROUTER_API_KEY: str | None = Field(None, description="OpenRouter API Key")
+    OPENAI_API_KEY: str | None = Field(default=None, repr=False, description="OpenAI API Key")
+    ANTHROPIC_API_KEY: str | None = Field(default=None, repr=False, description="Anthropic API Key")
+    OPENROUTER_API_KEY: str | None = Field(
+        default=None, repr=False, description="OpenRouter API Key"
+    )
     LOG_LEVEL: str = "INFO"
     SESSION_SECRET_KEY: str = Field(
-        DEFAULT_SESSION_SECRET_KEY, description="Secret key for session signing"
+        default=DEFAULT_SESSION_SECRET_KEY, repr=False, description="Secret key for session signing"
     )
 
     # Paths
     DATA_DIR: str = "/data"
     MEDIA_DIR: str | None = Field(
-        None, description="Optional processed-audio volume; enable in System > Storage"
+        default=None, description="Optional processed-audio volume; enable in System > Storage"
     )
 
     # Web
@@ -50,29 +55,40 @@ class Settings(BaseSettings):
     MIN_FREE_SPACE_BYTES: int = 1024 * 1024 * 1024  # 1 GB
     FFMPEG_TIMEOUT_SECONDS: int = 7200  # 2 hours per FFmpeg operation
     ALLOW_PRIVATE_FEEDS: bool = True
-    MAX_PROVIDER_CALLS_PER_JOB: int = Field(12, ge=1, le=100)
-    PROVIDER_TIMEOUT_SECONDS: int = Field(300, ge=5, le=600)
+    MAX_PROVIDER_CALLS_PER_JOB: int = Field(default=12, ge=1, le=100)
+    PROVIDER_TIMEOUT_SECONDS: int = Field(default=300, ge=5, le=600)
 
+    # Keep the uppercase property names used by existing clients and tests.
     @property
-    def DB_PATH(self) -> str:
+    def db_path(self) -> str:
         return os.path.join(self.DATA_DIR, "db", "podcasts.db")
 
+    DB_PATH = db_path
+
     @property
-    def PODCASTS_DIR(self) -> str:
+    def podcasts_dir(self) -> str:
         """Base directory for all podcast data organized by podcast/episode"""
         return os.path.join(self.DATA_DIR, "podcasts")
 
+    PODCASTS_DIR = podcasts_dir
+
     @property
-    def FEEDS_DIR(self) -> str:
+    def feeds_dir(self) -> str:
         return os.path.join(self.DATA_DIR, "feeds")
 
-    @property
-    def ARTWORK_DIR(self) -> str:
-        return os.path.join(self.DATA_DIR, "artwork")
+    FEEDS_DIR = feeds_dir
 
     @property
-    def MODELS_DIR(self) -> str:
+    def artwork_dir(self) -> str:
+        return os.path.join(self.DATA_DIR, "artwork")
+
+    ARTWORK_DIR = artwork_dir
+
+    @property
+    def models_dir(self) -> str:
         return os.path.join(self.DATA_DIR, "models")
+
+    MODELS_DIR = models_dir
 
     def get_episode_dir(self, podcast_slug: str, episode_slug: str) -> str:
         """Require two literal components; never allow aliases or root traversal."""

@@ -1,24 +1,28 @@
 import logging
 import re
 from calendar import timegm
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from functools import wraps
 from time import struct_time
-from typing import cast
+from typing import ParamSpec, Self, TypeVar, cast
 
 import feedparser
 import httpx
+from typing_extensions import override
 
 from app.core.config import settings
 from app.core.http_downloads import stream_get
+from app.core.network_policy import private_allowed
 from app.core.url_utils import validate_http_url, validate_redirect_target
 
 _private_feed_fetch = ContextVar("private_feed_fetch", default=False)
 
 
 class _FeedRequestLogFilter(logging.Filter):
-    def filter(self, record):
+    @override
+    def filter(self, record: logging.LogRecord) -> bool:
         # Feed URLs can carry paid-feed credentials in the path or query string.
         return not _private_feed_fetch.get()
 
@@ -27,9 +31,13 @@ for _logger_name in ("httpx", "httpx2", "httpcore", "httpcore.connection", "http
     logging.getLogger(_logger_name).addFilter(_FeedRequestLogFilter())
 
 
-def _private_request(function):
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def _private_request(function: Callable[P, T]) -> Callable[P, T]:
     @wraps(function)
-    def wrapped(*args, **kwargs):
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
         token = _private_feed_fetch.set(True)
         try:
             return function(*args, **kwargs)
@@ -43,14 +51,15 @@ def slugify(text: str) -> str:
     """Convert text to a filename-friendly slug."""
     text = text.lower()
     text = re.sub(r"[^\w\s-]", "", text)
-    text = re.sub(r"[-\s]+", "-", text).strip("-")
-    return text
+    return re.sub(r"[-\s]+", "-", text).strip("-")
 
 
 class FeedDocument(bytes):
     """Feed bytes with their final URL for resolving explicit pagination links."""
 
-    def __new__(cls, content, url):
+    url: str
+
+    def __new__(cls, content: bytes, url: str) -> Self:
         document = super().__new__(cls, content)
         document.url = url
         return document
@@ -75,35 +84,35 @@ class FeedManager:
 
     @staticmethod
     @_private_request
-    def _fetch_feed(url: str) -> bytes:
-        validate_http_url(url, allow_private=settings.ALLOW_PRIVATE_FEEDS)
-        with httpx.Client(
-            trust_env=settings.ALLOW_PRIVATE_FEEDS,
-            timeout=30.0,
-            headers={"User-Agent": FeedManager.RSS_USER_AGENT},
-        ) as client:
-            with stream_get(client, url) as response:
-                response.raise_for_status()
-                validate_redirect_target(
-                    url, str(response.url), allow_private=settings.ALLOW_PRIVATE_FEEDS
-                )
-                content_length = int(response.headers.get("Content-Length") or 0)
-                if content_length and content_length > settings.MAX_FEED_BYTES:
-                    raise ValueError("Feed is larger than the configured maximum size")
+    def fetch_page(url: str) -> FeedDocument:
+        validate_http_url(url, allow_private=private_allowed())
+        with (
+            httpx.Client(
+                trust_env=private_allowed(),
+                timeout=30.0,
+                headers={"User-Agent": FeedManager.RSS_USER_AGENT},
+            ) as client,
+            stream_get(client, url) as response,
+        ):
+            response.raise_for_status()
+            validate_redirect_target(url, str(response.url), allow_private=private_allowed())
+            content_length = int(response.headers.get("Content-Length") or 0)
+            if content_length and content_length > settings.MAX_FEED_BYTES:
+                raise ValueError("Feed is larger than the configured maximum size")
 
-                chunks = []
-                total = 0
-                for chunk in response.iter_bytes():
-                    total += len(chunk)
-                    if total > settings.MAX_FEED_BYTES:
-                        raise ValueError("Feed is larger than the configured maximum size")
-                    chunks.append(chunk)
-                return FeedDocument(b"".join(chunks), str(response.url))
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                if total > settings.MAX_FEED_BYTES:
+                    raise ValueError("Feed is larger than the configured maximum size")
+                chunks.append(chunk)
+            return FeedDocument(b"".join(chunks), str(response.extensions["logical_url"]))
 
     @staticmethod
     def parse_feed(url: str) -> tuple[str, str, str | None, str]:
         """Parse feed and return (title, slug, image_url, description). Raises error if invalid."""
-        d = feedparser.parse(FeedManager._fetch_feed(url))
+        d = feedparser.parse(FeedManager.fetch_page(url))
         if d.bozo:
             raise ValueError(f"Invalid feed: {d.bozo_exception}")
 
@@ -121,13 +130,13 @@ class FeedManager:
         elif hasattr(d.feed, "itunes_image") and hasattr(d.feed.itunes_image, "href"):
             image_url = d.feed.itunes_image.href
 
-        return title, slug, image_url, description
+        return title, slug, image_url, description if isinstance(description, str) else ""
 
     @staticmethod
     def parse_episodes(url: str) -> list[dict[str, object]]:
         """Order for automatic discovery only. Archive previews retain publisher order."""
-        d = feedparser.parse(FeedManager._fetch_feed(url))
-        episodes = FeedManager.episodes_from_parsed(cast(object, d))
+        d = feedparser.parse(FeedManager.fetch_page(url))
+        episodes = FeedManager.episodes_from_parsed(d)
         _order_for_discovery(episodes)
         return episodes
 

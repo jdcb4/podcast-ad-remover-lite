@@ -15,7 +15,7 @@ Some inherited adapters, settings columns and regression fixtures still describe
 
 The scheduler thread and subprocess entry points live in `app/core/scheduler.py`. Processor owns queue claims, polling, cancellation and housekeeping. EpisodePipeline coordinates one attempt. The attempt cache verifies staged input before reuse. EpisodeRenderer creates reports and assembles optional introductions in a separate file before replacing clean audio. Both audio implementations use the same edit ranges. Speech and analysis share provider errors, credentials and model selection. Timeline snapshots can resolve defaults without importing the inference client.
 
-The web router registers feature routers. Shared Jinja filters and link helpers live in views.py. AI settings use separate immutable inputs for analysis, transcription and speech. The infrastructure package owns legacy table upgrades and the repositories for jobs, subscriptions and tokens. repository.py retains episode operations and compatibility imports. These are boundaries inside the same application. No additional process, database, runtime service or new migration is required.
+The web router registers feature routers. Shared Jinja filters and link helpers live in views.py. AI settings use separate immutable inputs for analysis, transcription and speech. The infrastructure package owns legacy table upgrades and the repositories for jobs, subscriptions and tokens. repository.py retains episode operations and compatibility imports. HTTP handlers delegate SQL to infrastructure services. Access policy migration 0029 is documented in [Deployment](Deployment.md). The existing application serves the compiled browser assets and the [v2 API](API.md).
 
 ## MP3 end-of-file handling
 

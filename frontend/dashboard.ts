@@ -1,0 +1,204 @@
+import { record, string, count, list } from './lib/contracts';
+import { byId, run, message } from './lib/dom';
+
+const query = byId('search-input', HTMLInputElement);
+const results = byId('search-results');
+const searchButton = byId('search-podcasts', HTMLButtonElement);
+const queueToggle = document.getElementById('toggle-queue');
+queueToggle?.addEventListener('click', () => {
+  const hidden = byId('queue-content').classList.toggle('hidden');
+  byId('queue-chevron').classList.toggle('rotate-180', !hidden);
+  queueToggle.setAttribute('aria-expanded', String(!hidden));
+});
+
+function httpUrl(raw: unknown) {
+  if (!raw) return '';
+  const url = new URL(string(raw));
+  if (!['http:', 'https:'].includes(url.protocol)) throw Error('Invalid search link');
+  return url.href;
+}
+function searchResult(value: unknown) {
+  const row = record(value);
+  return {
+    title: string(row.title ?? 'Untitled podcast'),
+    description: string(row.description ?? ''),
+    image: httpUrl(row.image),
+    feed: httpUrl(row.feed_url),
+  };
+}
+function resultCard(podcast: ReturnType<typeof searchResult>) {
+  const item = document.createElement('div');
+  item.className =
+    'flex flex-col sm:flex-row sm:items-center gap-4 p-4 bg-surface-base rounded-xl border border-ink/[0.06] hover:border-primary-500/30 transition-colors';
+  const detail = document.createElement('div');
+  detail.className = 'flex items-center gap-4 flex-1 min-w-0';
+  const image = document.createElement('img');
+  image.alt = '';
+  image.className = 'w-14 h-14 shrink-0 rounded-lg object-cover bg-surface-hover';
+  image.src = podcast.image || '/static/unified_feed_cover.png';
+  const text = document.createElement('div');
+  text.className = 'min-w-0';
+  const title = document.createElement('h4');
+  title.className = 'font-bold text-sm sm:truncate';
+  title.textContent = podcast.title || 'Untitled podcast';
+  const description = document.createElement('p');
+  description.className = 'text-xs text-text-muted line-clamp-2 sm:truncate';
+  description.textContent = podcast.description;
+  text.append(title, description);
+  detail.append(image, text);
+  const form = document.createElement('form');
+  form.className = 'flex items-center gap-2 sm:shrink-0';
+  form.action = '/add';
+  form.method = 'post';
+  const url = document.createElement('input');
+  url.name = 'feed_url';
+  url.type = 'hidden';
+  url.value = podcast.feed;
+  const select = document.createElement('select');
+  select.className = 'select text-sm py-2 min-w-[80px]';
+  select.name = 'initial_count';
+  select.setAttribute('aria-label', 'Episodes to download');
+  select.add(new Option('Use global setting', 'inherit', true, true));
+  const limits = new Set([0, 1, 3, 5, 10, count(Number(results.dataset.retentionLimit))]);
+  for (const value of [...limits].sort((a, b) => a - b))
+    select.add(new Option(String(value) + (value === 1 ? ' ep' : ' eps'), String(value)));
+  const add = document.createElement('button');
+  add.className = 'btn-primary btn-sm';
+  add.type = 'submit';
+  add.textContent = 'Add';
+  add.disabled = !podcast.feed;
+  form.append(url, select, add);
+  item.append(detail, form);
+  return item;
+}
+function showStatus(text: string, style: string) {
+  const status = document.createElement('div');
+  status.className = style;
+  status.textContent = text;
+  results.replaceChildren(status);
+}
+async function searchPodcasts() {
+  if (!query.value.trim() || searchButton.disabled) return;
+  searchButton.disabled = true;
+  showStatus('Searching...', 'text-center p-4 text-text-secondary');
+  try {
+    const response = await fetch('/api/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: query.value }),
+    });
+    const data: unknown = await response.json();
+    if (!response.ok) throw Error(string(record(data).detail ?? 'Search failed'));
+    const items = list(data, searchResult);
+    if (items.length) results.replaceChildren(...items.map(resultCard));
+    else showStatus('No results found.', 'text-center p-4 text-text-muted');
+  } catch (error) {
+    showStatus(message(error), 'text-danger p-4');
+  } finally {
+    searchButton.disabled = false;
+  }
+}
+searchButton.addEventListener('click', run(searchPodcasts));
+query.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') searchButton.click();
+});
+// View Toggle Logic
+document.addEventListener('DOMContentLoaded', () => {
+  function setView(mode: string) {
+    const grid = document.getElementById('podcast-grid');
+    if (!grid) return;
+    const table = document.getElementById('podcast-table-container');
+
+    if (mode === 'list' && table) {
+      grid.classList.add('hidden');
+      table.classList.remove('hidden');
+    } else {
+      grid.classList.remove('hidden');
+      if (table) table.classList.add('hidden');
+      grid.setAttribute('data-view', mode);
+    }
+
+    // Save preference
+    try {
+      localStorage.setItem('dashboard-view-mode', mode);
+    } catch (e) {
+      console.warn('Could not save view preference', e);
+    }
+
+    // Update buttons
+    ['grid', 'list', 'art'].forEach((m) => {
+      const btn = document.getElementById(`view-${m}`);
+      if (btn) {
+        if (m === mode) {
+          btn.classList.add('bg-primary-500', 'text-on-brand');
+          btn.classList.remove('text-text-muted', 'hover:bg-ink/[0.1]');
+        } else {
+          btn.classList.remove('bg-primary-500', 'text-on-brand');
+          btn.classList.add('text-text-muted', 'hover:bg-ink/[0.1]');
+        }
+      }
+    });
+  }
+
+  // Init view
+  const savedView = localStorage.getItem('dashboard-view-mode') ?? 'list';
+  setView(savedView);
+
+  // Attach listeners
+  ['grid', 'list', 'art'].forEach((m) => {
+    const btn = document.getElementById(`view-${m}`);
+    if (btn) {
+      btn.addEventListener('click', () => setView(m));
+    }
+  });
+  document.addEventListener('dashboard-library-results-changed', () => {
+    setView(localStorage.getItem('dashboard-view-mode') ?? 'list');
+  });
+});
+
+function applyFiltersAndSort() {
+  const query = (
+    document.querySelector<HTMLInputElement>('#podcast-search')?.value ?? ''
+  ).toLowerCase();
+  const filter = document.querySelector<HTMLSelectElement>('#podcast-filter')?.value ?? 'all';
+  const sort = document.querySelector<HTMLSelectElement>('#podcast-sort')?.value ?? 'alpha';
+  let visible = 0;
+  for (const [parent, selector] of [
+    ['#podcast-grid', '.podcast-card'],
+    ['#podcast-table-body', '.podcast-table-row'],
+    ['.mobile-podcasts', '.mobile-podcast'],
+  ] as const) {
+    const container = document.querySelector(parent);
+    if (!container) continue;
+
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(selector));
+    rows.forEach((row) => {
+      const hidden =
+        !(row.dataset.title ?? '').includes(query) ||
+        (filter === 'downloaded' && !Number(row.dataset.episodes)) ||
+        (filter === 'processing' && !Number(row.dataset.processing)) ||
+        (filter === 'recent' &&
+          !(Date.parse(row.dataset.recent ?? '') > Date.now() - 7 * 86400000));
+      row.style.display = hidden ? 'none' : '';
+      if (!hidden && selector === '.podcast-card') visible++;
+    });
+    rows.sort((a, b) => {
+      if (sort === 'alpha') return (a.dataset.title ?? '').localeCompare(b.dataset.title ?? '');
+      if (sort === 'recent')
+        return (
+          (Date.parse(b.dataset.recent ?? '') || 0) - (Date.parse(a.dataset.recent ?? '') || 0)
+        );
+      const column = sort === 'plays' ? 'listens' : 'episodes';
+      return Number(b.dataset[column]) - Number(a.dataset[column]);
+    });
+    rows.forEach((row) => container.append(row));
+  }
+  const counter = document.getElementById('podcast-count');
+  if (counter) counter.textContent = String(visible) + (visible === 1 ? ' podcast' : ' podcasts');
+}
+
+document.getElementById('podcast-search')?.addEventListener('input', applyFiltersAndSort);
+for (const id of ['podcast-filter', 'podcast-sort'])
+  document.getElementById(id)?.addEventListener('change', applyFiltersAndSort);
+document.addEventListener('library-membership-changed', applyFiltersAndSort);
+document.addEventListener('dashboard-library-results-changed', applyFiltersAndSort);

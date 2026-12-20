@@ -90,7 +90,9 @@ def test_api_tokens_validate_list_and_revoke_without_exposing_hash(isolated_data
     assert listed[0]["username"] == "assistant"
     assert "token_hash" not in listed[0]
 
-    assert repo.revoke_by_id(listed[0]["id"]) is True
+    token_id = listed[0]["id"]
+    assert isinstance(token_id, int)
+    assert repo.revoke_by_id(token_id) is True
     assert repo.validate(token) is None
 
 
@@ -98,10 +100,10 @@ def test_ai_api_disabled_blocks_protected_routes(isolated_data_dir: Path):
     init_db()
     client = make_client()
 
-    response = client.get("/api/v1/subscriptions")
+    response = client.get("/api/v2/subscriptions")
 
     assert response.status_code == 404
-    assert response.json()["detail"] == "API not enabled"
+    assert response.json()["error"]["code"] == "not_found"
 
 
 def test_ai_api_requires_valid_token_and_scope(isolated_data_dir: Path):
@@ -110,10 +112,10 @@ def test_ai_api_requires_valid_token_and_scope(isolated_data_dir: Path):
     token = ApiTokenRepository().create("Reader", scopes=["read"])
     client = make_client()
 
-    missing = client.get("/api/v1/subscriptions")
-    invalid = client.get("/api/v1/subscriptions", headers=auth_header("par_invalid"))
-    allowed = client.get("/api/v1/subscriptions", headers=auth_header(token))
-    denied = client.post("/api/v1/subscriptions/1/check", headers=auth_header(token))
+    missing = client.get("/api/v2/subscriptions")
+    invalid = client.get("/api/v2/subscriptions", headers=auth_header("par_invalid"))
+    allowed = client.get("/api/v2/subscriptions", headers=auth_header(token))
+    denied = client.post("/api/v2/subscriptions/1/check", headers=auth_header(token))
 
     assert missing.status_code == 401
     assert invalid.status_code == 401
@@ -133,8 +135,8 @@ def test_ai_api_rate_limits_authenticated_tokens(
     # Both calls must be in one fixed window even when the real clock crosses a minute.
     monkeypatch.setattr("app.infra.tokens.time.time", lambda: 1000.0)
 
-    first = client.get("/api/v1/subscriptions", headers=auth_header(token))
-    second = client.get("/api/v1/subscriptions", headers=auth_header(token))
+    first = client.get("/api/v2/subscriptions", headers=auth_header(token))
+    second = client.get("/api/v2/subscriptions", headers=auth_header(token))
 
     assert first.status_code == 200
     assert second.status_code == 429
@@ -154,18 +156,18 @@ def test_ai_api_rate_limiter_recovers_after_window_changes(
     assert repo.check_and_increment("token:1", 1, 60, "minute")[0] is True
 
 
-def test_ai_api_openapi_schema_includes_v1_paths(isolated_data_dir: Path):
+def test_ai_api_openapi_schema_includes_v2_paths(isolated_data_dir: Path):
     init_db()
     enable_ai_api()
     client = make_client()
 
-    response = client.get("/api/v1/openapi.json")
+    response = client.get("/api/v2/openapi.json")
 
     assert response.status_code == 200
     paths = response.json()["paths"]
-    assert "/api/v1/subscriptions" in paths
-    assert "/api/v1/subscriptions/{subscription_id}/episodes" in paths
-    assert "/api/v1/episodes/{episode_id}/reprocess" in paths
+    assert "/api/v2/subscriptions" in paths
+    assert "/api/v2/subscriptions/{subscription_id}/episodes" in paths
+    assert "/api/v2/episodes/{episode_id}/reprocess" in paths
 
 
 def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_duplicate(
@@ -182,11 +184,11 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
         async def check_feeds(self, subscription_id=None, limit=5):
             checked.append({"subscription_id": subscription_id, "limit": limit})
 
-    async def fake_send_notification_async(*args, **kwargs):
+    async def fake_send_notification_async(*args: object, **kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(
-        "app.api.v1.router.FeedManager.parse_feed",
+        "app.core.feed.FeedManager.parse_feed",
         staticmethod(
             lambda url: (
                 "NASA Podcast",
@@ -196,35 +198,36 @@ def test_create_subscription_accepts_valid_http_url_and_returns_existing_on_dupl
             )
         ),
     )
-    monkeypatch.setattr("app.api.v1.router._processor", lambda: FakeProcessor())
-    monkeypatch.setattr("app.api.v1.router.send_notification_async", fake_send_notification_async)
+    monkeypatch.setattr("app.api.v2.router._processor", lambda: FakeProcessor())
+    monkeypatch.setattr("app.api.v2.router.send_notification_async", fake_send_notification_async)
 
     payload = {
         "feed_url": "https://feeds.megaphone.fm/NATIONALAERONAUTICSANDSPACEADMINISTRATION8162188566",
         "initial_count": 0,
     }
 
-    created = client.post("/api/v1/subscriptions", headers=auth_header(token), json=payload)
-    duplicate = client.post("/api/v1/subscriptions", headers=auth_header(token), json=payload)
-    listed = client.get("/api/v1/subscriptions", headers=auth_header(token))
+    created = client.post("/api/v2/subscriptions", headers=auth_header(token), json=payload)
+    duplicate = client.post("/api/v2/subscriptions", headers=auth_header(token), json=payload)
+    listed = client.get("/api/v2/subscriptions", headers=auth_header(token))
 
     assert created.status_code == 200
     assert created.json()["title"] == "NASA Podcast"
-    assert created.json()["feed_url"] == payload["feed_url"]
+    assert "feed_url" not in created.json()
     assert created.json()["slug"] == "nasa-podcast"
     assert created.json()["is_active"] is True
     with get_db_connection() as conn:
         row = conn.execute(
-            "SELECT retention_limit,inherit_retention FROM subscriptions WHERE id=?",
+            "SELECT retention_limit,inherit_retention,feed_url FROM subscriptions WHERE id=?",
             (created.json()["id"],),
         ).fetchone()
-    assert tuple(row) == (0, 0)
+    assert tuple(row) == (0, 0, payload["feed_url"])
     assert checked == [{"subscription_id": created.json()["id"], "limit": 0}]
 
     assert duplicate.status_code == 200
     assert duplicate.json()["id"] == created.json()["id"]
     assert listed.status_code == 200
-    assert [sub["feed_url"] for sub in listed.json()] == [payload["feed_url"]]
+    assert [sub["id"] for sub in listed.json()] == [created.json()["id"]]
+    assert all("feed_url" not in sub for sub in listed.json())
 
 
 def test_create_subscription_rejects_invalid_url(isolated_data_dir: Path):
@@ -234,13 +237,13 @@ def test_create_subscription_rejects_invalid_url(isolated_data_dir: Path):
     client = make_client()
 
     response = client.post(
-        "/api/v1/subscriptions",
+        "/api/v2/subscriptions",
         headers=auth_header(token),
         json={"feed_url": "file:///etc/passwd", "initial_count": 0},
     )
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Only HTTP and HTTPS URLs are supported"
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_request"
 
 
 def test_linked_user_token_reads_entire_library(isolated_data_dir: Path):
@@ -263,9 +266,9 @@ def test_linked_user_token_reads_entire_library(isolated_data_dir: Path):
     token = ApiTokenRepository().create("First assistant", scopes=["read"], user_id=first_user_id)
     client = make_client()
 
-    listed = client.get("/api/v1/subscriptions", headers=auth_header(token))
-    allowed = client.get(f"/api/v1/subscriptions/{first_sub.id}", headers=auth_header(token))
-    other = client.get(f"/api/v1/subscriptions/{second_sub.id}", headers=auth_header(token))
+    listed = client.get("/api/v2/subscriptions", headers=auth_header(token))
+    allowed = client.get(f"/api/v2/subscriptions/{first_sub.id}", headers=auth_header(token))
+    other = client.get(f"/api/v2/subscriptions/{second_sub.id}", headers=auth_header(token))
 
     assert listed.status_code == 200
     assert {sub["id"] for sub in listed.json()} == {first_sub.id, second_sub.id}
@@ -294,12 +297,12 @@ def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir:
     client = make_client()
 
     owned = client.patch(
-        f"/api/v1/subscriptions/{first_sub.id}/settings",
+        f"/api/v2/subscriptions/{first_sub.id}/settings",
         headers=auth_header(token),
         json={"remove_ads": False},
     )
     other = client.patch(
-        f"/api/v1/subscriptions/{second_sub.id}/settings",
+        f"/api/v2/subscriptions/{second_sub.id}/settings",
         headers=auth_header(token),
         json={"remove_ads": False},
     )
@@ -307,7 +310,7 @@ def test_linked_user_token_can_update_owned_subscription_only(isolated_data_dir:
     assert owned.status_code == 200
     assert owned.json()["status"] == "updated"
     assert other.status_code == 403
-    assert other.json()["detail"] == "Only admins and the podcast owner can change podcast settings"
+    assert other.json()["error"]["code"] == "forbidden"
 
 
 def test_linked_user_token_can_process_owned_subscription_only(
@@ -321,7 +324,7 @@ def test_linked_user_token_can_process_owned_subscription_only(
         async def check_feeds(self, subscription_id=None, limit=5):
             checked.append(subscription_id)
 
-    monkeypatch.setattr("app.api.v1.router._processor", lambda: FakeProcessor())
+    monkeypatch.setattr("app.api.v2.router._processor", lambda: FakeProcessor())
 
     first_user_id = create_user("first")
     second_user_id = create_user("second")
@@ -342,14 +345,14 @@ def test_linked_user_token_can_process_owned_subscription_only(
     )
     client = make_client()
 
-    owned = client.post(f"/api/v1/subscriptions/{first_sub.id}/check", headers=auth_header(token))
-    other = client.post(f"/api/v1/subscriptions/{second_sub.id}/check", headers=auth_header(token))
+    owned = client.post(f"/api/v2/subscriptions/{first_sub.id}/check", headers=auth_header(token))
+    other = client.post(f"/api/v2/subscriptions/{second_sub.id}/check", headers=auth_header(token))
 
     assert owned.status_code == 200
     assert owned.json()["status"] == "check_triggered"
     assert checked == [first_sub.id]
     assert other.status_code == 403
-    assert other.json()["detail"] == "Only admins and the podcast owner can manage this podcast"
+    assert other.json()["error"]["code"] == "forbidden"
 
 
 def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir: Path):
@@ -369,8 +372,8 @@ def test_admin_linked_token_can_read_all_and_use_admin_scope(isolated_data_dir: 
     )
     client = make_client()
 
-    listed = client.get("/api/v1/subscriptions", headers=auth_header(token))
-    status_response = client.get("/api/v1/system/status", headers=auth_header(token))
+    listed = client.get("/api/v2/subscriptions", headers=auth_header(token))
+    status_response = client.get("/api/v2/system/status", headers=auth_header(token))
 
     assert listed.status_code == 200
     assert {sub["title"] for sub in listed.json()} == {"First Show", "Second Show"}
@@ -384,7 +387,7 @@ def test_non_admin_linked_token_with_admin_scope_is_denied_system_status(isolate
     token = ApiTokenRepository().create("Regular admin-scoped", scopes=["admin"], user_id=user_id)
     client = make_client()
 
-    response = client.get("/api/v1/system/status", headers=auth_header(token))
+    response = client.get("/api/v2/system/status", headers=auth_header(token))
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "API token is not linked to an admin user"
+    assert response.json()["error"]["code"] == "forbidden"

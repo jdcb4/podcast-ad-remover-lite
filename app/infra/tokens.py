@@ -2,8 +2,25 @@ import hashlib
 import secrets
 import sqlite3
 import time
+from dataclasses import dataclass
 
 from app.infra.database import get_db_connection
+
+
+@dataclass(frozen=True)
+class FeedAccess:
+    """A live credential. Shared credentials deliberately have no owner."""
+
+    user_id: int | None
+
+
+def _check_owner(conn: sqlite3.Connection, user_id: int | None) -> None:
+    conn.execute("BEGIN IMMEDIATE")
+    if (
+        user_id is not None
+        and not conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone()
+    ):
+        raise ValueError("Token owner does not exist")
 
 
 class FeedTokenRepository:
@@ -17,6 +34,7 @@ class FeedTokenRepository:
         token = secrets.token_urlsafe(32)
         token_hash = self.hash_token(token)
         with get_db_connection() as conn:
+            _check_owner(conn, user_id)
             conn.execute(
                 """
                 INSERT INTO feed_tokens (user_id, token_hash, name)
@@ -27,7 +45,7 @@ class FeedTokenRepository:
             conn.commit()
         return token
 
-    def list_active(self) -> list[dict]:
+    def list_active(self) -> list[dict[str, object]]:
         with get_db_connection() as conn:
             rows = conn.execute("""
                 SELECT ft.id,
@@ -38,35 +56,37 @@ class FeedTokenRepository:
                        u.username
                 FROM feed_tokens ft
                 LEFT JOIN users u ON u.id = ft.user_id
-                WHERE ft.revoked_at IS NULL
+                WHERE ft.revoked_at IS NULL AND (ft.user_id IS NULL OR u.id IS NOT NULL)
                 ORDER BY ft.created_at DESC
             """).fetchall()
             return [dict(row) for row in rows]
 
-    def validate(self, token: str | None) -> bool:
+    def authenticate(self, token: str | None) -> FeedAccess | None:
+        """Validate ownership and record usage atomically against concurrent revocation."""
         if not token:
-            return False
-
-        token_hash = self.hash_token(token)
+            return None
         with get_db_connection() as conn:
             row = conn.execute(
                 """
-                SELECT id FROM feed_tokens
-                WHERE token_hash = ?
-                  AND revoked_at IS NULL
-            """,
-                (token_hash,),
+                UPDATE feed_tokens SET last_used_at=CURRENT_TIMESTAMP
+                WHERE token_hash=? AND revoked_at IS NULL
+                    AND (user_id IS NULL OR EXISTS (SELECT 1 FROM users WHERE id=feed_tokens.user_id))
+                RETURNING user_id
+                """,
+                (self.hash_token(token),),
             ).fetchone()
-            if not row:
-                return False
-            conn.execute(
-                "UPDATE feed_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (row["id"],),
-            )
+            if row is None:
+                return None
+            user_id = row["user_id"]
+            if user_id is not None and (not isinstance(user_id, int) or user_id < 1):
+                return None
             conn.commit()
-            return True
+            return FeedAccess(user_id)
 
-    def revoke(self, token: str):
+    def validate(self, token: str | None) -> bool:
+        return self.authenticate(token) is not None
+
+    def revoke(self, token: str) -> None:
         token_hash = self.hash_token(token)
         with get_db_connection() as conn:
             conn.execute(
@@ -98,7 +118,7 @@ class ApiTokenRepository:
 
     TOKEN_PREFIX = "par_"
     DISPLAY_PREFIX_LENGTH = 12
-    VALID_SCOPES = {"read", "write", "process", "admin"}
+    VALID_SCOPES = frozenset({"read", "write", "process", "admin"})
 
     @staticmethod
     def hash_token(token: str) -> str:
@@ -131,6 +151,7 @@ class ApiTokenRepository:
         safe_name = (name or "AI API token").strip()[:120] or "AI API token"
 
         with get_db_connection() as conn:
+            _check_owner(conn, user_id)
             conn.execute(
                 """
                 INSERT INTO api_tokens
@@ -153,7 +174,7 @@ class ApiTokenRepository:
 
         return token
 
-    def list_active(self) -> list[dict]:
+    def list_active(self) -> list[dict[str, object]]:
         with get_db_connection() as conn:
             rows = conn.execute(
                 """
@@ -170,18 +191,19 @@ class ApiTokenRepository:
                        COALESCE(u.is_admin, 0) AS is_admin
                 FROM api_tokens at
                 LEFT JOIN users u ON u.id = at.user_id
-                WHERE at.revoked_at IS NULL
+                WHERE at.revoked_at IS NULL AND (at.user_id IS NULL OR u.id IS NOT NULL)
                 ORDER BY at.created_at DESC
                 """
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def validate(self, token: str | None) -> dict | None:
+    def validate(self, token: str | None) -> dict[str, object] | None:
         if not token or not token.startswith(self.TOKEN_PREFIX):
             return None
 
         token_hash = self.hash_token(token)
         with get_db_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """
                 SELECT at.id,

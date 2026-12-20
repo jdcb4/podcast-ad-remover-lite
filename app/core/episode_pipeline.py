@@ -3,10 +3,12 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import uuid4
 
-import aiofiles
+from pydantic import TypeAdapter
 
 from app.core.ai_services import (
     AdDetector,
@@ -17,17 +19,28 @@ from app.core.ai_services import (
 from app.core.artifacts import episode_directory, source_fingerprint
 from app.core.audio import AudioProcessor, EmptyAudioResult
 from app.core.config import settings
+from app.core.log_privacy import redact
 from app.core.models import Episode, Subscription
 from app.core.notifications import (
     EVENT_BREAKING_ERROR,
     EVENT_EPISODE_DOWNLOAD,
     send_notification_async,
 )
+from app.core.processing_contracts import (
+    Analysis,
+    ProcessingFlags,
+    Snapshot,
+    TimedText,
+    Transcript,
+    validate_snapshot,
+    validated_transcript,
+)
 from app.core.provider_budget import ProviderBudgetExceeded
 from app.core.resource_budget import require_scratch
 from app.core.rss_gen import RSSGenerator
 from app.core.sources import get_source_adapter
 from app.core.time_utils import now_utc
+from app.infra.jobs import Claim
 from app.infra.repository import (
     EpisodeRepository,
     JobRepository,
@@ -37,44 +50,76 @@ from app.infra.repository import (
 logger = logging.getLogger(__name__)
 
 
-def _resolve_snapshot(sub: Subscription, ep_dict: dict, global_settings: dict):
+def _resolve_snapshot(
+    sub: Subscription, ep_dict: Claim, global_settings: Mapping[str, object]
+) -> tuple[Snapshot, Subscription]:
     from app.core import timeline
 
-    snapshot = (
-        json.loads(ep_dict["processing_snapshot"])
-        if ep_dict.get("processing_snapshot")
-        else timeline.make_snapshot(sub.model_dump(), global_settings)
-    )
-    if (
-        not isinstance(snapshot, dict)
-        or snapshot.get("version") != 1
-        or snapshot.get("workflow") not in timeline.WORKFLOWS
-    ):
+    try:
+        raw = ep_dict.get("processing_snapshot")
+        snapshot = (
+            validate_snapshot(json.loads(raw))
+            if raw is not None
+            else timeline.make_snapshot(sub.model_dump(), global_settings)
+        )
+    except (ValueError, TypeError) as error:
         raise PermanentProviderError(
-            "Unknown queued processing workflow; requeue with supported settings"
-        )
-    complete_timeline = snapshot["workflow"] == "complete_timeline"
-    if complete_timeline:
-        if snapshot.get("schema_version") != timeline.SCHEMA_VERSION:
-            raise PermanentProviderError(
-                "Queued timeline schema is not supported by this application version"
-            )
-        sub = sub.model_copy(
-            update={**snapshot["options"], "processing_workflow": "complete_timeline"}
-        )
-
-    return snapshot, sub
+            "Unknown queued processing workflow or invalid settings. Review and requeue."
+        ) from error
+    return snapshot, sub.model_copy(
+        update={**snapshot["options"], "processing_workflow": snapshot["workflow"]}
+    )
 
 
 def _reuse_requested(ep: Episode) -> bool:
-    reuse = False
-    if ep.processing_flags:
-        try:
-            flags = json.loads(ep.processing_flags)
-            reuse = isinstance(flags, dict) and bool(flags.get("skip_transcription"))
-        except ValueError:
-            logger.warning("Invalid processing flags for episode %s", ep.id)
-    return reuse
+    if ep.processing_flags is None:
+        return False
+    try:
+        return ProcessingFlags.model_validate_json(ep.processing_flags).skip_transcription
+    except ValueError as exc:
+        raise PermanentProviderError("Invalid processing flags. Review and requeue.") from exc
+
+
+def _cached_analysis(
+    path: Path, key: str, units: list[TimedText], snapshot: Snapshot
+) -> Analysis | None:
+    from app.core import timeline
+
+    try:
+        cached = TypeAdapter(dict[str, object]).validate_json(path.read_bytes(), strict=True)
+        if cached["key"] != key:
+            return None
+        analysis = TypeAdapter(Analysis).validate_python(cached["analysis"], strict=True)
+        if (
+            analysis["provider"] != snapshot["settings"]["active_ai_provider"]
+            or analysis["schema_version"] != snapshot["schema_version"]
+            or analysis["prompt_version"] != snapshot["prompt_version"]
+        ):
+            raise ValueError("Analysis identity mismatch")
+        rows, summary = timeline.parse_response(json.dumps(analysis["response"]), units)
+        if summary is not None and not timeline.valid_summary(summary):
+            raise ValueError("Invalid cached summary")
+        analysis["segments"] = rows
+        analysis["summary"] = summary
+        return analysis
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError, TypeError, KeyError) as error:
+        raise PermanentProviderError(
+            "Invalid saved classification. Review before retrying."
+        ) from error
+
+
+def _save_json(path: Path, value: object) -> None:
+    staging = path.with_suffix(".tmp")
+    staging.write_text(json.dumps(value, allow_nan=False), encoding="utf-8")
+    staging.replace(path)
+
+
+def _episode_root(sub: Subscription, ep: Episode) -> Path:
+    if not sub.slug:
+        raise PermanentProviderError("Missing podcast storage identity")
+    return episode_directory(sub.slug, ep.id)
 
 
 class EpisodePipeline:
@@ -88,11 +133,18 @@ class EpisodePipeline:
         detector: AdDetector,
         rss: RSSGenerator,
     ) -> None:
+        self._attempt_dir: Path | None = None
         self.ep_repo = episodes
         self.job_repo = jobs
         self.transcriber = transcriber
         self.ad_detector = detector
         self.rss_gen = rss
+
+    @property
+    def attempt_directory(self) -> Path:
+        if self._attempt_dir is None:
+            raise StaleAttempt("Processing attempt has no active staging directory")
+        return self._attempt_dir
 
     def _remove_file_if_exists(self, path: str, action: str) -> None:
         """Remove a single file and log failures without masking the original error."""
@@ -102,17 +154,25 @@ class EpisodePipeline:
         except OSError as e:
             logger.warning(f"Failed to remove {action} file {path}: {e}")
 
-    def _extract_text(self, start: float, end: float, segments: list) -> str:
+    def _extract_text(self, start: float, end: float, segments: list[TimedText]) -> str:
         """Extract text from transcript overlapping with the given time range."""
-        text = []
+        text: list[str] = []
         for seg in segments:
             if seg["start"] < end and seg["end"] > start:
                 text.append(seg["text"])
         return " ".join(text).strip()
 
     async def _classify_complete_timeline(
-        self, ep, sub, transcript, input_path, fingerprint, snapshot, *, episode_root: Path
-    ):
+        self,
+        ep: Episode,
+        sub: Subscription,
+        transcript: Transcript,
+        input_path: str,
+        fingerprint: str,
+        snapshot: Snapshot,
+        *,
+        episode_root: Path,
+    ) -> Analysis:
         from app.core import timeline
 
         duration = await asyncio.to_thread(AudioProcessor.get_duration, input_path)
@@ -137,39 +197,32 @@ class EpisodePipeline:
                 ),
             }
         key = timeline.cache_key(fingerprint, transcript, duration, snapshot)
-        cache_path = self._attempt_dir / "analysis-cache.json"
+        cache_path = self.attempt_directory / "analysis-cache.json"
         cache_paths = [cache_path]
         # A reprocess may reuse classification only if the newly acquired source
         # and transcript still match. Dynamic ad insertion changes the fingerprint.
         if ep.ad_report_path:
-            previous = Path(ep.ad_report_path).resolve().parent
-            if previous.is_relative_to(episode_root.resolve()):
+            previous = (await asyncio.to_thread(Path(ep.ad_report_path).resolve)).parent
+            if previous.is_relative_to(await asyncio.to_thread(episode_root.resolve)):
                 cache_paths.append(previous / "analysis-cache.json")
-        analysis = None
+        analysis: Analysis | None = None
         for path in cache_paths:
-            try:
-                cached = json.loads(path.read_text(encoding="utf-8"))
-                if cached["key"] != key:
-                    continue
-                candidate = cached["analysis"]
-                rows, summary = timeline.parse_response(json.dumps(candidate["response"]), units)
-                if summary is not None and not timeline.valid_summary(summary):
-                    continue
-                analysis = {**candidate, "segments": rows, "summary": summary}
-                if summary is None:
-                    summary, error = await asyncio.to_thread(
-                        self.ad_detector.repair_cached_timeline_summary,
-                        units,
-                        duration,
-                        metadata,
-                        snapshot,
-                    )
-                    analysis.update(summary=summary, summary_error=error)
-                    analysis["summary_retry_at"] = None
-                    analysis["response"]["summary"] = summary
-                break
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
+            analysis = await asyncio.to_thread(_cached_analysis, path, key, units, snapshot)
+            if analysis is None:
+                continue
+            if analysis["summary"] is None:
+                summary, error = await asyncio.to_thread(
+                    self.ad_detector.repair_cached_timeline_summary,
+                    units,
+                    duration,
+                    metadata,
+                    snapshot,
+                )
+                analysis["summary"] = summary
+                analysis["summary_error"] = error
+                analysis["summary_retry_at"] = None
+                analysis["response"]["summary"] = summary
+            break
         if analysis is None:
             analysis = await asyncio.to_thread(
                 self.ad_detector.classify_timeline,
@@ -178,7 +231,7 @@ class EpisodePipeline:
                 metadata,
                 snapshot,
             )
-        cache_path.write_text(json.dumps({"key": key, "analysis": analysis}), encoding="utf-8")
+        await asyncio.to_thread(_save_json, cache_path, {"key": key, "analysis": analysis})
         analysis = {
             **analysis,
             "timeline": units,
@@ -192,41 +245,52 @@ class EpisodePipeline:
         return analysis
 
     async def _prepare_source(
-        self, ep: Episode, sub: Subscription, claim, global_settings, *, reuse: bool
-    ):
+        self,
+        ep: Episode,
+        sub: Subscription,
+        claim: Claim,
+        global_settings: Mapping[str, object],
+        *,
+        reuse: bool,
+    ) -> tuple[str, str, Transcript | None] | None:
         from app.core.attempt_cache import read_transcript, restore_source
 
-        episode_dir = str(self._attempt_dir)
+        episode_dir = str(self.attempt_directory)
         cached = None
-        if claim.get("resume_directory"):
-            cached = await asyncio.to_thread(
-                restore_source, Path(claim["resume_directory"]), self._attempt_dir
-            )
+        if resume := claim.get("resume_directory"):
+            cached = await asyncio.to_thread(restore_source, Path(resume), self.attempt_directory)
         if self.ep_repo.attempt:
             self.ep_repo.record_work_directory(ep.id, episode_dir)
         transcript = None
-        candidate = self._attempt_dir / "transcript.json"
+        candidate = self.attempt_directory / "transcript.json"
         if cached and candidate.is_file():
             transcript = await asyncio.to_thread(read_transcript, candidate)
         elif reuse and ep.transcript_path:
             transcript = await asyncio.to_thread(read_transcript, Path(ep.transcript_path))
+        if reuse and transcript is None:
+            raise PermanentProviderError(
+                "Requested transcript is missing. Request fresh transcription explicitly."
+            )
         if cached:
             input_path = str(cached)
         else:
             if not self._check_cancellation(ep):
-                return
+                return None
             logger.info(f"Downloading {ep.title}...")
             source_adapter = get_source_adapter(sub.source_type)
-            input_path = await source_adapter.download(
-                ep.original_url,
-                episode_dir,
-                progress_callback=lambda percent: self.ep_repo.update_progress(
-                    ep.id, "downloading", percent
-                ),
-                cancellation_callback=lambda: not self._check_cancellation(ep),
-            )
+            from app.core.network_policy import subscription_access
 
-            file_size_mb = os.path.getsize(input_path) / (1024 * 1024)
+            with subscription_access(sub.network_trusted):
+                input_path = await source_adapter.download(
+                    ep.original_url,
+                    episode_dir,
+                    progress_callback=lambda percent: self.ep_repo.update_progress(
+                        ep.id, "downloading", percent
+                    ),
+                    cancellation_callback=lambda: not self._check_cancellation(ep),
+                )
+
+            file_size_mb = (await asyncio.to_thread(os.path.getsize, input_path)) / (1024 * 1024)
             logger.info(f"Download complete: {file_size_mb:.2f} MB")
 
         if settings.CLOUD_AUDIO:
@@ -237,24 +301,37 @@ class EpisodePipeline:
             except ValueError as exc:
                 raise PermanentProviderError(str(exc)) from exc
         fingerprint = await asyncio.to_thread(source_fingerprint, input_path)
+        if reuse and transcript is not None:
+            digest = transcript.get("_source", {}).get("sha256")
+            if digest is not None and digest != fingerprint:
+                raise PermanentProviderError(
+                    "Saved transcript belongs to different audio. Request fresh transcription explicitly."
+                )
         if transcript and settings.CLOUD_AUDIO and not reuse:
             from app.core.cloud_stt import identity
 
-            provenance = transcript.get("_source", {}) if isinstance(transcript, dict) else {}
+            provenance = transcript.get("_source", {})
             if provenance.get("sha256") != fingerprint or any(
                 provenance.get(k) != v for k, v in identity(global_settings).items()
             ):
-                transcript = None
+                raise PermanentProviderError(
+                    "Saved transcription no longer matches this source or configuration. Review before retrying."
+                )
         self.ep_repo.update_source_media_path(ep.id, input_path)
-        (self._attempt_dir / "cache.json").write_text(
-            json.dumps({"source_file": Path(input_path).name, "sha256": fingerprint}),
-            encoding="utf-8",
+        await asyncio.to_thread(
+            _save_json,
+            self.attempt_directory / "cache.json",
+            {"source_file": Path(input_path).name, "sha256": fingerprint},
         )
 
-        await asyncio.to_thread(require_scratch, ep.duration, os.path.getsize(input_path))
+        await asyncio.to_thread(
+            require_scratch, ep.duration, (await asyncio.to_thread(os.path.getsize, input_path))
+        )
         return input_path, fingerprint, transcript
 
-    async def _transcribe(self, ep: Episode, input_path: str, fingerprint: str, global_settings):
+    async def _transcribe(
+        self, ep: Episode, input_path: str, fingerprint: str, global_settings: Mapping[str, object]
+    ) -> Transcript | None:
         from time import monotonic
 
         self.ep_repo.update_progress(ep.id, "transcribing", 0)
@@ -265,8 +342,8 @@ class EpisodePipeline:
         # Shared state for callback to check
         cancellation_state = {"last_check": monotonic(), "is_cancelled": False}
 
-        def transcribe_progress(current, total):
-            def format_time(seconds):
+        def transcribe_progress(current: float, total: float) -> None:
+            def format_time(seconds: float) -> str:
                 m, s = divmod(int(seconds), 60)
                 h, m = divmod(m, 60)
                 if h > 0:
@@ -317,27 +394,28 @@ class EpisodePipeline:
             if "CancelledByUser" in str(e) or cancellation_state["is_cancelled"]:
                 logger.warning(f"Transcription cancelled for {ep.title}")
                 self._acknowledge_cancellation(ep)
-                return  # Stop processing this episode
+                return None  # Stop processing this episode
             raise
 
         if not self._check_cancellation(ep):
-            return  # Check after transcribe
+            return None  # Check after transcribe
 
         # Double check state
         if cancellation_state["is_cancelled"]:
             self._acknowledge_cancellation(ep)
-            return
+            return None
 
         duration = monotonic() - start_time
         self.ep_repo.transcription_seconds = duration
         logger.info(f"Transcription complete in {duration:.1f}s")
 
+        transcript = validated_transcript(transcript)
         execution = transcript.pop("_execution", {"device": "cpu", "compute_type": "float32"})
         if not settings.CLOUD_AUDIO:
             execution.setdefault(
                 "whisper_model", global_settings.get("whisper_model", settings.WHISPER_MODEL)
             )
-        transcript["_source"] = {"sha256": fingerprint, **execution}
+        transcript["_source"] = {**execution, "sha256": fingerprint}
         return transcript
 
     async def _publish_audio(
@@ -349,9 +427,14 @@ class EpisodePipeline:
         if output_duration <= 0:
             raise RuntimeError("Processed audio failed duration validation")
         self.ep_repo.pending_metadata["output_duration"] = output_duration
+        from app.core.feed_privacy import public_guid
+
+        guid = public_guid(ep.guid, ep.id, source_urls=(ep.original_url, sub.feed_url))
         if ep.local_filename:
-            self.ep_repo.pending_metadata["published_guid"] = f"{ep.guid}#revision-{uuid4().hex}"
-        file_size = os.path.getsize(output_path)
+            self.ep_repo.pending_metadata["published_guid"] = f"{guid}#revision-{uuid4().hex}"
+        elif not ep.published_guid and guid != ep.guid:
+            self.ep_repo.pending_metadata["published_guid"] = guid
+        file_size = await asyncio.to_thread(os.path.getsize, output_path)
         from app.core.media_storage import key_for, remove_original, stage_publication
         from app.core.media_storage import lock as media_lock
 
@@ -369,7 +452,7 @@ class EpisodePipeline:
         self.ep_repo.update_status(ep.id, "completed", filename=output_path, file_size=file_size)
         # The DB pointer protects a newly committed attempt if marker writing fails.
         try:
-            (self._attempt_dir / "published.json").write_text(
+            (self.attempt_directory / "published.json").write_text(
                 json.dumps({"episode_id": ep.id}), encoding="utf-8"
             )
         except OSError as exc:
@@ -380,12 +463,12 @@ class EpisodePipeline:
             # A cleanup error must not turn an already committed episode into a failed job.
             try:
 
-                def cleanup_local_output():
+                def cleanup_local_output() -> None:
                     with media_lock():
                         remove_original(key_for(output_path))
 
                 await asyncio.to_thread(cleanup_local_output)
-            except Exception as exc:
+            except (sqlite3.Error, OSError, RuntimeError, ValueError) as exc:
                 logger.warning("Published audio retained locally pending storage cleanup: %s", exc)
         # Feed publication has its own durable retry flag; failure keeps audio.
         await self.publish_pending_feeds()
@@ -398,16 +481,15 @@ class EpisodePipeline:
             severity="success",
         )
 
-    async def _process_episode_inner(self, ep: Episode, sub: Subscription, ep_dict: dict):
+    async def _process_episode_inner(self, ep: Episode, sub: Subscription, ep_dict: Claim) -> None:
         from app.core.episode_render import EpisodeRenderer
 
         logger.info(f"Processing {ep.title}...")
         from app.core.utils import get_global_settings
 
-        global_settings = get_global_settings()
-        ffmpeg_threads = int(global_settings.get("ffmpeg_threads") or 0)
-
         try:
+            global_settings = get_global_settings()
+            ffmpeg_threads = int(global_settings.get("ffmpeg_threads") or 0)
             from app.core import timeline
 
             snapshot, sub = _resolve_snapshot(sub, ep_dict, global_settings)
@@ -419,7 +501,7 @@ class EpisodePipeline:
             self.ep_repo.update_progress(ep.id, "processing", 10)
 
             reuse = _reuse_requested(ep)
-            episode_root = episode_directory(sub.slug, ep.id)
+            episode_root = _episode_root(sub, ep)
             self._attempt_dir = episode_root / ("attempt-" + uuid4().hex)
             self._attempt_dir.mkdir(parents=True, exist_ok=False)
             source = await self._prepare_source(ep, sub, ep_dict, global_settings, reuse=reuse)
@@ -427,15 +509,14 @@ class EpisodePipeline:
                 return
             input_path, fingerprint, transcript = source
             fresh = not transcript
-            if fresh:
+            if transcript is None:
                 transcript = await self._transcribe(ep, input_path, fingerprint, global_settings)
                 if transcript is None:
                     return
-            transcript_path = str(self._attempt_dir / "transcript.json")
-            async with aiofiles.open(transcript_path, "w", encoding="utf-8") as handle:
-                await handle.write(json.dumps(transcript))
+            transcript_path = str(self.attempt_directory / "transcript.json")
+            await asyncio.to_thread(_save_json, Path(transcript_path), transcript)
             if fresh and settings.CLOUD_AUDIO:
-                (self._attempt_dir / "stt-cache.json").unlink(missing_ok=True)
+                (self.attempt_directory / "stt-cache.json").unlink(missing_ok=True)
             self.ep_repo.update_progress(
                 ep.id, "detecting_ads", 50, transcript_path=transcript_path
             )
@@ -457,7 +538,7 @@ class EpisodePipeline:
                 s["text"] = self._extract_text(s["start"], s["end"], transcript["segments"])
 
             renderer = EpisodeRenderer(
-                self.ep_repo, self.ad_detector, self._attempt_dir, ffmpeg_threads
+                self.ep_repo, self.ad_detector, self.attempt_directory, ffmpeg_threads
             )
             await renderer.reports(ep, analysis, edit_policy, transcript_path)
             if not self._check_cancellation(ep):
@@ -483,7 +564,7 @@ class EpisodePipeline:
             return
         except (PermanentProviderError, ProviderBudgetExceeded) as e:
             if self.ep_repo.owns_attempt(ep.id):
-                self.ep_repo.update_status(ep.id, "failed", error=str(e))
+                self.ep_repo.update_status(ep.id, "failed", error=redact(str(e)))
             else:
                 self._acknowledge_cancellation(ep)
             return
@@ -499,20 +580,20 @@ class EpisodePipeline:
             logger.info(
                 f"Episode {ep.title} placed on hold until API quota resets at {retry_time_str}"
             )
-            self.ep_repo.update_rate_limited(ep.id, next_retry, str(e))
+            self.ep_repo.update_rate_limited(ep.id, next_retry, redact(str(e)))
 
         except Exception as e:
+            # A provider/codec may raise an SDK-specific error. Always settle the claim.
+            logger.exception("Processing attempt failed for episode %s", ep.id)
             await self._handle_failure(ep, sub, ep_dict, e)
 
     async def _handle_failure(
-        self, ep: Episode, sub: Subscription, ep_dict: dict, e: Exception
+        self, ep: Episode, sub: Subscription, ep_dict: Claim, e: Exception
     ) -> None:
         if not self.ep_repo.owns_attempt(ep.id):
             logger.info(f"Episode {ep.id} stopped because cancellation was requested")
             self._acknowledge_cancellation(ep)
             return
-
-        logger.error(f"Failed to process episode {ep.id}: {e}")
 
         # Check if this might be a rate limit we didn't catch
         error_str = str(e).lower()
@@ -528,7 +609,7 @@ class EpisodePipeline:
             logger.warning(f"Detected possible rate limit in error: {e}")
             rate_error = RateLimitError(str(e), is_daily_limit=False, provider="unknown")
             next_retry = rate_error.get_next_retry_time()
-            self.ep_repo.update_rate_limited(ep.id, next_retry, str(e))
+            self.ep_repo.update_rate_limited(ep.id, next_retry, redact(str(e)))
             return
 
         # Regular Retry Logic
@@ -544,14 +625,14 @@ class EpisodePipeline:
             logger.info(
                 f"Scheduling retry {retry_count}/{len(retry_delays_minutes)} for {ep.title} in {delay_minutes} minutes"
             )
-            self.ep_repo.update_retry(ep.id, retry_count, next_retry, str(e))
+            self.ep_repo.update_retry(ep.id, retry_count, next_retry, redact(str(e)))
         else:
             logger.error(f"Max retries reached for {ep.title}")
-            self.ep_repo.update_status(ep.id, "failed", error=str(e))
+            self.ep_repo.update_status(ep.id, "failed", error=redact(str(e)))
             await send_notification_async(
                 EVENT_BREAKING_ERROR,
                 "Episode processing failed",
-                f"{ep.title} from {sub.title} failed after all retry attempts: {e}",
+                f"{ep.title} from {sub.title} failed after all retry attempts: {redact(str(e))}",
                 severity="error",
             )
 
@@ -575,7 +656,7 @@ class EpisodePipeline:
         if self.ep_repo.attempt:
             self.job_repo.acknowledge(*self.ep_repo.attempt)
 
-    def _cleanup_artifacts(self, ep: Episode):
+    def _cleanup_artifacts(self, ep: Episode) -> None:
         """Only discard this attempt's staging files, never a published revision."""
         directory = getattr(self, "_attempt_dir", None)
         if directory is None:
@@ -605,7 +686,7 @@ class EpisodePipeline:
             shutil.rmtree(resolved, ignore_errors=False)
             self._attempt_dir = None
 
-    async def publish_pending_feeds(self):
+    async def publish_pending_feeds(self) -> None:
         from app.infra.database import get_db_connection
 
         with get_db_connection() as conn:

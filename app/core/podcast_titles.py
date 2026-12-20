@@ -23,9 +23,11 @@ def validate_title_affix(value: str, label: str, enabled: bool) -> str:
     return value
 
 
-def podcast_feed_title(title: str, values: dict) -> str:
+def podcast_feed_title(title: str, values: dict[str, object]) -> str:
     prefix = values.get("podcast_title_prefix", DEFAULT_TITLE_PREFIX)
     suffix = values.get("podcast_title_suffix", DEFAULT_TITLE_SUFFIX)
+    if not isinstance(prefix, str) or not isinstance(suffix, str):
+        raise ValueError("Invalid stored feed title settings")
     if values.get("podcast_title_prefix_enabled", False) and prefix:
         title = prefix + ("" if prefix[-1].isspace() else " ") + title
     if values.get("podcast_title_suffix_enabled", True) and suffix:

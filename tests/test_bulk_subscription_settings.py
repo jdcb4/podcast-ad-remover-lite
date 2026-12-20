@@ -1,11 +1,13 @@
 import hashlib
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 
-from app.core.models import SubscriptionCreate
+from app.core.models import SubscriptionCreate, User
 from app.infra.database import get_db_connection, init_db
 from app.infra.repository import SubscriptionRepository
 from app.web.library import (
@@ -15,8 +17,8 @@ from app.web.library import (
 from app.web.static_assets import static_asset_version
 
 
-async def _bulk(user, ids, **overrides):
-    values = {
+async def _bulk(user: SimpleNamespace, ids: list[int], **overrides: object):
+    values: dict[str, Any] = {
         "background_tasks": BackgroundTasks(),
         "subscription_ids": ids,
         "content_mode": "unchanged",
@@ -191,7 +193,7 @@ async def test_bulk_delete_requires_explicit_confirmation_before_scheduling(
             background_tasks=tasks,
             subscription_ids=[sub.id],
             delete_confirmation="",
-            admin_user=SimpleNamespace(id=1, is_admin=True),
+            _admin_user=User(id=1, username="test", password_hash="unused", is_admin=True),
         )
 
     assert exc.value.status_code == 400
@@ -219,7 +221,7 @@ async def test_bulk_delete_uses_durable_subscription_cleanup(isolated_data_dir: 
         background_tasks=tasks,
         subscription_ids=[first.id, second.id, first.id],
         delete_confirmation="delete",
-        admin_user=SimpleNamespace(id=1, is_admin=True),
+        _admin_user=User(id=1, username="test", password_hash="unused", is_admin=True),
     )
 
     assert response.status_code == 303
@@ -241,10 +243,6 @@ def test_bulk_delete_control_is_admin_only_and_warns_about_file_removal():
     assert 'formaction="/subscriptions/bulk-delete"' in template
     assert 'data-bulk-action="delete"' in template
     assert "downloaded audio, processed files, transcripts, reports" in script
-    assert "{ danger: true }" in script
-    assert "confirmation.value = 'delete'" in script
-    assert "deleting ? '/subscriptions/bulk-delete' : '/subscriptions/bulk-settings'" in script
-    assert "HTMLFormElement.prototype.submit.call(form)" in script
     assert "form.requestSubmit" not in script
 
 
@@ -263,10 +261,30 @@ def test_dashboard_scripts_use_content_derived_cache_busting():
     assert error_templates.env.globals["static_asset_version"] is static_asset_version
 
 
-def test_select_all_uses_live_checkbox_after_dashboard_view_replacement():
-    script = open("app/web/static/js/bulk-subscriptions.js", encoding="utf-8").read()
-
-    assert "const selectAll = () => document.getElementById('select-all-podcasts');" in script
-    assert "event.target.matches('#select-all-podcasts')" in script
-    assert "checkbox.checked = event.target.checked" in script
-    assert "const selectAll = document.getElementById('select-all-podcasts');" not in script
+def test_bulk_delete_requires_browser_confirmation() -> None:
+    script = r"""
+const {JSDOM}=require('jsdom'),fs=require('node:fs'),assert=require('node:assert/strict');
+const dom=new JSDOM('<form id="bulk-settings-form"><input data-delete-confirmation><button data-bulk-action="delete"></button></form><input class="podcast-bulk-checkbox" type="checkbox" value="1" checked>',{runScripts:'outside-only'});
+const w=dom.window,d=w.document;
+const submitted=[];
+const confirmation=d.querySelector('[data-delete-confirmation]');
+w.HTMLFormElement.prototype.submit=function(){submitted.push([this.getAttribute('action'),confirmation.value]);};
+w.eval(fs.readFileSync('app/web/static/js/bulk-subscriptions.js','utf8'));
+(async()=>{
+ for (const confirmed of [false,true]){
+   let asked=false;
+   w.appConfirm=async (warning,options)=>{
+     assert.equal(options.danger,true);
+     assert.match(warning,/downloaded audio, processed files, transcripts, reports/);
+     asked=true;
+     return confirmed;
+   };
+   d.querySelector('button').click();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.ok(asked);
+   assert.deepEqual(submitted,confirmed?[['/subscriptions/bulk-delete','delete']]:[]);
+ }
+ dom.window.close();
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-e", script], check=True, timeout=20)

@@ -94,7 +94,9 @@ def test_create_join_replay_and_source_identity(import_db, monkeypatch: pytest.M
     assert first["subscription_id"] == second["subscription_id"]
     assert imports.import_feed("https://example.com/feed", user)["status"] == "existing"
     repo = SubscriptionRepository()
+    assert first["subscription_id"] is not None
     sub = repo.get_by_id(first["subscription_id"])
+    assert sub is not None
     assert sub.owner_user_id == owner
     assert sub.inherit_retention and sub.inherit_default_features
     assert len(repo.get_all()) == 1
@@ -120,10 +122,10 @@ def test_api_preview_permissions_partial_import_and_retry(
     token = ApiTokenRepository().create("Importer", scopes=["write"], user_id=import_db[1])
     read_token = ApiTokenRepository().create("Reader", scopes=["read"], user_id=import_db[1])
     payload = {"content": "https://example.com/ok\nhttps://example.com/bad\nhttps://example.com/ok"}
-    assert client.post("/api/v1/subscriptions/import", json=payload).status_code == 401
+    assert client.post("/api/v2/subscriptions/import", json=payload).status_code == 401
     assert (
         client.post(
-            "/api/v1/subscriptions/import", json=payload, headers=auth_header(read_token)
+            "/api/v2/subscriptions/import", json=payload, headers=auth_header(read_token)
         ).status_code
         == 403
     )
@@ -136,15 +138,15 @@ def test_api_preview_permissions_partial_import_and_retry(
     monkeypatch.setattr(
         imports, "resolve_source", lambda url: pytest.fail("Preview must not fetch feeds")
     )
-    response = client.post("/api/v1/subscriptions/import", json=payload, headers=auth_header(token))
+    response = client.post("/api/v2/subscriptions/import", json=payload, headers=auth_header(token))
     assert response.status_code == 200
     assert response.json()["dry_run"] is True
     assert SubscriptionRepository().get_all() == []
     monkeypatch.setattr(imports, "resolve_source", resolve)
     payload["dry_run"] = False
-    response = client.post("/api/v1/subscriptions/import", json=payload, headers=auth_header(token))
+    response = client.post("/api/v2/subscriptions/import", json=payload, headers=auth_header(token))
     assert [r["status"] for r in response.json()["items"]] == ["added", "error", "duplicate"]
-    response = client.post("/api/v1/subscriptions/import", json=payload, headers=auth_header(token))
+    response = client.post("/api/v2/subscriptions/import", json=payload, headers=auth_header(token))
     assert [r["status"] for r in response.json()["items"]] == ["existing", "error", "duplicate"]
     assert len(SubscriptionRepository().get_all()) == 1
 
@@ -222,13 +224,13 @@ const w=dom.window, d=w.document;
 const calls=[]; let fail=true;
 w.fetch=async (url, options) => {
   calls.push([url, options.body.get('feed_url')]);
-  if(url.endsWith('preview')) return {ok:true,json:async()=>({items:[
+  if(url.endsWith('preview')) return Response.json({items:[
     {url:'https://example.com/a',title:'<img src=x onerror=alert(1)>',status:'ready'},
     {url:'https://example.com/b',title:'Second',status:'ready'},
     {url:'https://example.com/a',title:'Duplicate',status:'duplicate'}
-  ]})};
-  if(fail) return {ok:false,json:async()=>({detail:'Feed temporarily unavailable'})};
-  return {ok:true,json:async()=>({url:'https://example.com/a',title:'Added',status:'added',subscription_id:1})};
+  ]});
+  if(fail) return Response.json({detail:'Feed temporarily unavailable'},{status:503});
+  return Response.json({url:'https://example.com/a',title:'Added',status:'added',subscription_id:1});
 };
 w.eval(fs.readFileSync('app/web/static/js/podcast-import.js','utf8'));
 const tick=()=>new Promise(resolve=>setTimeout(resolve,5));

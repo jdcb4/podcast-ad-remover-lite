@@ -1,13 +1,38 @@
 """Durable, unique-episode processing totals and current library holdings."""
 
+import sqlite3
 from calendar import monthrange
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import NotRequired
+
+from pydantic import ConfigDict, TypeAdapter, with_config
+from typing_extensions import TypedDict
 
 from app.infra.database import get_db_connection
 
 
-def statistics_periods():
-    today = datetime.now(timezone.utc).date()
+@with_config(
+    ConfigDict(strict=True, extra="forbid", allow_inf_nan=False, hide_input_in_errors=True)
+)
+class Statistics(TypedDict):
+    episodes: int
+    podcasts: int
+    seconds: float
+    saved: float
+    unknown_savings: int | None
+    transcription_seconds: NotRequired[float]
+    transcription_count: NotRequired[int]
+    usage: NotRequired[dict[str, int]]
+    hours: NotRequired[float]
+    saved_hours: NotRequired[float]
+    transcription_hours: NotRequired[float]
+
+
+_SUMMARY = TypeAdapter(Statistics)
+
+
+def statistics_periods() -> dict[str, str]:
+    today = datetime.now(UTC).date()
     monday = today - timedelta(days=today.weekday())
     bounds = {
         "week": (monday, monday + timedelta(days=6)),
@@ -20,7 +45,9 @@ def statistics_periods():
     return labels
 
 
-def record_completion(conn, episode_id, transcription_seconds=None):
+def record_completion(
+    conn: sqlite3.Connection, episode_id: int, transcription_seconds: float | None = None
+) -> None:
     # Reprocessing updates measurements without counting the same episode twice or
     # moving its first completion into a later reporting period.
     conn.execute(
@@ -43,16 +70,25 @@ def record_completion(conn, episode_id, transcription_seconds=None):
     )
 
 
-def get_statistics(*, user_id=None, period="all", historical=False, include_usage=False):
+def get_statistics(
+    *,
+    user_id: int | None = None,
+    period: str = "all",
+    historical: bool = False,
+    include_usage: bool = False,
+) -> Statistics:
     periods = {
         "all": "1=1",
         "week": "datetime({date})>=datetime('now','weekday 0','-6 days','start of day')",
         "month": "datetime({date})>=datetime('now','start of month')",
         "year": "datetime({date})>=datetime('now','start of year')",
     }
+    if period not in periods:
+        raise ValueError("Unknown statistics period")
     date_filter = periods[period]
     with get_db_connection() as conn:
         params = () if user_id is None else (user_id,)
+        aggregate: dict[str, object]
         if historical:
             membership = (
                 ""
@@ -69,7 +105,7 @@ def get_statistics(*, user_id=None, period="all", historical=False, include_usag
                 FROM processing_history h WHERE {date_filter.format(date="h.processed_at")} {membership}""",
                 params,
             ).fetchone()
-            result = dict(row)
+            aggregate = dict(row)
         else:
             membership = (
                 ""
@@ -86,8 +122,8 @@ def get_statistics(*, user_id=None, period="all", historical=False, include_usag
                 WHERE s.deletion_status IS NULL {membership}""",
                 params,
             ).fetchone()
-            result = dict(row)
-            result["podcasts"] = conn.execute(
+            aggregate = dict(row)
+            aggregate["podcasts"] = conn.execute(
                 f"SELECT COUNT(*) FROM subscriptions s WHERE s.deletion_status IS NULL {membership}",
                 params,
             ).fetchone()[0]
@@ -111,7 +147,8 @@ def get_statistics(*, user_id=None, period="all", historical=False, include_usag
                 WHERE {date_filter.format(date="pc.started_at")} {usage_membership}""",
                 () if user_id is None else (user_id, user_id),
             ).fetchone()
-            result["usage"] = dict(usage)
+            aggregate["usage"] = dict(usage)
+        result = _SUMMARY.validate_python(aggregate)
         result["hours"] = round(result["seconds"] / 3600, 1)
         result["saved_hours"] = round(result["saved"] / 3600, 1)
         result["transcription_hours"] = round(result.get("transcription_seconds", 0) / 3600, 1)

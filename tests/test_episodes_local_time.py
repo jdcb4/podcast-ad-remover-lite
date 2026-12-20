@@ -61,7 +61,7 @@ def test_pagination_hydrates_the_grid_it_just_filled():
     so the newly inserted <time> elements need an explicit hydrate pass."""
     script = script_source()
 
-    insert = script.index("grid.insertAdjacentHTML('beforeend', data.html);")
+    insert = script.index('grid.insertAdjacentHTML("beforeend", data.html);')
     after = script[insert : insert + 200]
     assert "formatEpisodeDates(grid)" in after, (
         "inserted cards must be hydrated immediately after insertion"
@@ -131,6 +131,9 @@ def test_hand_rolled_episode_date_code_is_gone():
 def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_dir: Path):
     import asyncio
 
+    from fastapi import Request
+
+    from app.core.models import User
     from app.infra.database import get_db_connection, init_db
     from app.web.episode_views import get_subscription_episodes_api
 
@@ -150,7 +153,13 @@ def test_episodes_api_serializes_pub_date_as_a_z_suffixed_instant(isolated_data_
         )
         conn.commit()
 
-    payload = asyncio.run(get_subscription_episodes_api(None, 1, user=None))
+    payload = asyncio.run(
+        get_subscription_episodes_api(
+            Request({"type": "http", "headers": []}),
+            1,
+            user=User(username="test", password_hash="unused"),
+        )
+    )
 
     assert payload["episodes"][0]["pub_date"] == "2026-01-01T10:00:00Z"
 
@@ -159,6 +168,9 @@ def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir: Path):
     """A NULL pub_date must stay falsy rather than becoming the string 'None'."""
     import asyncio
 
+    from fastapi import Request
+
+    from app.core.models import User
     from app.infra.database import get_db_connection, init_db
     from app.web.episode_views import get_subscription_episodes_api
 
@@ -178,7 +190,13 @@ def test_episodes_api_leaves_a_missing_pub_date_alone(isolated_data_dir: Path):
         )
         conn.commit()
 
-    payload = asyncio.run(get_subscription_episodes_api(None, 1, user=None))
+    payload = asyncio.run(
+        get_subscription_episodes_api(
+            Request({"type": "http", "headers": []}),
+            1,
+            user=User(username="test", password_hash="unused"),
+        )
+    )
 
     assert not payload["episodes"][0]["pub_date"]
 
@@ -190,6 +208,9 @@ def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir: P
     """
     import asyncio
 
+    from fastapi import Request
+
+    from app.core.models import User
     from app.infra.database import get_db_connection, init_db
     from app.web.episode_views import get_subscription_episodes_api
 
@@ -210,7 +231,13 @@ def test_episodes_api_z_suffixes_every_timestamp_in_the_row(isolated_data_dir: P
         )
         conn.commit()
 
-    row = asyncio.run(get_subscription_episodes_api(None, 1, user=None))["episodes"][0]
+    row = asyncio.run(
+        get_subscription_episodes_api(
+            Request({"type": "http", "headers": []}),
+            1,
+            user=User(username="test", password_hash="unused"),
+        )
+    )["episodes"][0]
 
     for field in ("pub_date", "discovered_at", "processed_at", "next_retry_at"):
         assert row[field], f"seed did not populate {field}"

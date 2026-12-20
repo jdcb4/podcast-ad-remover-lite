@@ -5,16 +5,17 @@ Historical last_login and processed_at values can have an unknown timezone;
 their provenance flags prevent serializers from treating them as UTC.
 """
 
-from collections.abc import Iterable
-from datetime import datetime, timezone
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 
 def now_utc() -> datetime:
     """Current UTC time as a naive datetime, matching CURRENT_TIMESTAMP."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
-def utc_iso(value: str | datetime | None, *, assume_utc: bool = True) -> str | None:
+def utc_iso(value: object, *, assume_utc: bool = True) -> str | None:
     """Normalize a stored timestamp to 'YYYY-MM-DDTHH:MM:SSZ'.
 
     Accepts the two naive string shapes found in the database
@@ -36,7 +37,7 @@ def utc_iso(value: str | datetime | None, *, assume_utc: bool = True) -> str | N
     if not isinstance(dt, datetime):
         return None
     if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
     elif not assume_utc:
         return None
     return dt.replace(microsecond=0).isoformat() + "Z"
@@ -76,7 +77,9 @@ TIMESTAMP_PROVENANCE_KEYS = {
 }
 
 
-def with_utc_timestamps(row: dict, keys: Iterable[str] = TIMESTAMP_KEYS) -> dict:
+def with_utc_timestamps(
+    row: Mapping[str, Any], keys: Iterable[str] = TIMESTAMP_KEYS
+) -> dict[str, Any]:
     """Return a copy of `row` with its timestamp fields as Z-suffixed ISO.
 
     `row` itself is never modified. Only keys that are present and truthy

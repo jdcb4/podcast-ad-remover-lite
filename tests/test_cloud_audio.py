@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import TypeAdapter
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.core import cloud_stt as stt
@@ -48,12 +49,12 @@ def test_resume_and_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         calls.append(duration)
         if duration > 120:
             raise stt.ShortenWindow()
-        return dict(
-            segments=[
-                dict(start=0, end=3, text="hello"),
-                dict(start=duration - 4, end=duration, text="bye"),
+        return {
+            "segments": [
+                {"start": 0, "end": 3, "text": "hello"},
+                {"start": duration - 4, "end": duration, "text": "bye"},
             ]
-        )
+        }
 
     monkeypatch.setattr(stt, "request", send)
     out = stt.transcribe(audio.path, {}, fingerprint="a")
@@ -72,45 +73,45 @@ def test_resume_and_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ("gemini", "gemini-3.8-flash"),
     ],
 )
-def test_provider_contract(tmp_path: Path, provider, model):
+def test_provider_contract(tmp_path: Path, provider: str, model: str) -> None:
     clip = fixture(tmp_path / "sample", 2).path
-    rows = [dict(start=0, end=1, text="Hello")]
+    rows = [{"start": 0, "end": 1, "text": "Hello"}]
 
-    def check(req):
+    def check(req: httpx.Request) -> httpx.Response:
         if provider == "gemini":
             assert req.headers["x-goog-api-key"] == "test"
             assert req.url.host == "generativelanguage.googleapis.com"
             return httpx.Response(
                 200,
-                json=dict(
-                    candidates=[
-                        dict(
-                            finishReason="STOP",
-                            content=dict(parts=[dict(text=json.dumps(rows))]),
-                        )
+                json={
+                    "candidates": [
+                        {
+                            "finishReason": "STOP",
+                            "content": {"parts": [{"text": json.dumps(rows)}]},
+                        }
                     ]
-                ),
+                },
             )
         assert req.headers["authorization"] == "Bearer test"
         assert req.url.host == httpx.URL(stt.ENDPOINTS[provider]).host
         assert (b"deepinfra" in req.content) == (provider == "openrouter")
         assert (b"diarized_json" in req.content) == model.endswith("diarize")
-        return httpx.Response(200, json=dict(segments=rows))
+        return httpx.Response(200, json={"segments": rows})
 
     with httpx.Client(transport=httpx.MockTransport(check)) as c:
         result = stt.request(
-            c, clip, "test", stt.identity(dict(stt_provider=provider, stt_model=model))
+            c, clip, "test", stt.identity({"stt_provider": provider, "stt_model": model})
         )
     assert stt.normalize(result, 1) == rows
 
 
 def test_bad_responses():
     with pytest.raises(stt.ShortenWindow):
-        stt.normalize(dict(usage={"seconds": 30}), 75)
+        stt.normalize({"usage": {"seconds": 30}}, 75)
     with pytest.raises(stt.ShortenWindow):
-        stt.normalize(dict(text="untimed"), 75)
+        stt.normalize({"text": "untimed"}, 75)
     with pytest.raises(ValueError):
-        stt.normalize(dict(segments=[dict(start=0, end=float("nan"), text="oops")]), 75)
+        stt.normalize({"segments": [{"start": 0, "end": float("nan"), "text": "oops"}]}, 75)
     with pytest.raises(stt.RateLimitError):
         stt.checked(httpx.Response(429), "openrouter")
     with pytest.raises(stt.PermanentProviderError):
@@ -141,12 +142,12 @@ def test_cloud_settings_preserve_analysis_and_voice(
             and "stt_provider" in page.text
             and "GPU acceleration" not in page.text
         )
-        form = dict(
-            section="ai_transcription",
-            stt_provider="openai",
-            stt_model="whisper-1",
-            stt_credential="test-placeholder",
-        )
+        form = {
+            "section": "ai_transcription",
+            "stt_provider": "openai",
+            "stt_model": "whisper-1",
+            "stt_credential": "test-placeholder",
+        }
         assert client.post("/admin/ai/update", data=form, follow_redirects=False).status_code == 303
         assert client.post("/admin/ai/update", data={**form, "stt_model": "bad"}).status_code == 400
         assert "test-placeholder" not in client.get("/admin/ai/transcription").text
@@ -244,32 +245,39 @@ def test_deepinfra_recovers_gap_and_reuses_paid_slices(
     def send(client, clip, key, meta):
         calls.append(meta["stt_route"])
         if len(calls) == 1:
-            return dict(
-                segments=[
-                    dict(start=0, end=10, text="before"),
-                    dict(start=26, end=audio.duration, text="after"),
+            return {
+                "segments": [
+                    {"start": 0, "end": 10, "text": "before"},
+                    {"start": 26, "end": audio.duration, "text": "after"},
                 ]
-            )
-        return dict(words=[dict(start=i, end=i + 0.5, word=str(i)) for i in (0, 4, 5, 6, 7, 20)])
+            }
+        return {
+            "words": [{"start": i, "end": i + 0.5, "word": str(i)} for i in (0, 4, 5, 6, 7, 20)]
+        }
 
     monkeypatch.setattr(stt, "request", send)
     for _ in range(2):
         result = stt.transcribe(
-            audio.path, dict(openrouter_api_key="placeholder"), fingerprint="test"
+            audio.path, {"openrouter_api_key": "placeholder"}, fingerprint="test"
         )
-        assert result["text"] == "before 4 5 6 7 after"
-        assert result["_execution"]["uploads"][1]["gap_repair"]
+        assert result.get("text") == "before 4 5 6 7 after"
+        assert "_execution" in result
+
+        uploads = TypeAdapter(list[dict[str, object]]).validate_python(
+            result["_execution"]["uploads"], strict=True
+        )
+        assert uploads[1]["gap_repair"] is True
     assert calls == ["deepinfra", "deepinfra"]
 
 
 def test_zero_duration_word_kept_with_phrase():
     rows = stt.normalize(
-        dict(
-            words=[
-                dict(start=0, end=1, word="Hello"),
-                dict(start=1, end=1, word="there"),
+        {
+            "words": [
+                {"start": 0, "end": 1, "word": "Hello"},
+                {"start": 1, "end": 1, "word": "there"},
             ]
-        ),
+        },
         2,
     )
-    assert rows == [dict(start=0, end=1, text="Hello there")]
+    assert rows == [{"start": 0, "end": 1, "text": "Hello there"}]

@@ -1,10 +1,11 @@
 import sqlite3
-from typing import List, Optional
+from typing import Any
 
 from app.core.feed_urls import feed_key
-from app.core.models import Subscription, SubscriptionCreate
+from app.core.models import Subscription, SubscriptionCreate, User
 from app.core.subscription_settings import resolve_subscription_row
 from app.infra.database import get_db_connection
+from app.infra.settings_store import read_settings
 
 
 def _feed_identity(url: str) -> str:
@@ -16,11 +17,12 @@ def _feed_identity(url: str) -> str:
 
 class SubscriptionRepository:
     @staticmethod
-    def _global_settings(conn) -> dict:
-        row = conn.execute("SELECT * FROM app_settings WHERE id = 1").fetchone()
-        return dict(row) if row else {}
+    def _global_settings(conn: sqlite3.Connection) -> dict[str, Any]:
+        return read_settings(conn)
 
-    def _subscription_from_row(self, row, global_settings: dict) -> Subscription:
+    def _subscription_from_row(
+        self, row: sqlite3.Row, global_settings: dict[str, Any]
+    ) -> Subscription:
         return Subscription.model_validate(resolve_subscription_row(dict(row), global_settings))
 
     def create(
@@ -29,8 +31,8 @@ class SubscriptionRepository:
         title: str,
         slug: str,
         *,
-        image_url: str = None,
-        description: str = None,
+        image_url: str | None = None,
+        description: str | None = None,
         retention_limit: int = 1,
         owner_user_id: int | None = None,
         inherit_retention: bool = True,
@@ -74,14 +76,20 @@ class SubscriptionRepository:
                         "INSERT OR IGNORE INTO user_subscriptions (user_id, subscription_id) VALUES (?, ?)",
                         (owner_user_id, sub_id),
                     )
+                row = conn.execute("SELECT * FROM subscriptions WHERE id=?", (sub_id,)).fetchone()
+                if row is None:
+                    raise RuntimeError("Subscription was not created")
+                created = self._subscription_from_row(row, self._global_settings(conn))
                 conn.commit()
-                return self.get_by_id(sub_id)
-            except sqlite3.IntegrityError:
-                raise ValueError("Subscription already exists")
+                return created
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("Subscription already exists") from exc
 
-    def get_by_id(self, id: int) -> Optional[Subscription]:
+    def get_by_id(self, subscription_id: int) -> Subscription | None:
         with get_db_connection() as conn:
-            row = conn.execute("SELECT * FROM subscriptions WHERE id = ?", (id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM subscriptions WHERE id = ?", (subscription_id,)
+            ).fetchone()
             if row:
                 return self._subscription_from_row(row, self._global_settings(conn))
             return None
@@ -91,7 +99,7 @@ class SubscriptionRepository:
         user_id: int | None = None,
         only_user: bool = False,
         include_deleting: bool = False,
-    ) -> List[Subscription]:
+    ) -> list[Subscription]:
         with get_db_connection() as conn:
             deletion_filter = "" if include_deleting else " AND s.deletion_status IS NULL"
             if only_user and user_id and user_id > 0:
@@ -113,6 +121,78 @@ class SubscriptionRepository:
                 ).fetchall()
             global_settings = self._global_settings(conn)
             return [self._subscription_from_row(row, global_settings) for row in rows]
+
+    def set_paused(self, subscription_id: int, paused: bool) -> bool:
+        with get_db_connection() as conn:
+            result = conn.execute(
+                "UPDATE subscriptions SET processing_paused=? WHERE id=? AND deletion_status IS NULL",
+                (int(paused), subscription_id),
+            )
+            conn.commit()
+            return result.rowcount == 1
+
+    def apply_bulk_settings(
+        self, ids: list[int], changes: dict[str, object], *, actor: User
+    ) -> None:
+        """Check selection and ownership again inside the write transaction."""
+        allowed = {
+            "processing_paused",
+            "owner_user_id",
+            "inherit_retention",
+            "retention_limit",
+            "retention_days",
+            "manual_retention_days",
+            "inherit_content_removal",
+            "remove_ads",
+            "remove_promos",
+            "remove_intros",
+            "remove_outros",
+            "inherit_default_features",
+            "ai_rewrite_description",
+            "ai_audio_summary",
+            "append_title_intro",
+            "watermark_artwork",
+            "inherit_custom_instructions",
+            "custom_instructions",
+        }
+        if not changes or not changes.keys() <= allowed or not 1 <= len(ids) <= 500:
+            raise ValueError("Invalid bulk selection")
+        if not actor.is_admin and changes.keys() & {"processing_paused", "owner_user_id"}:
+            raise PermissionError("Administrator required")
+        placeholders = ",".join("?" for _ in ids)
+        assignments = ", ".join(f"{name}=?" for name in changes)
+        with get_db_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            owners = conn.execute(
+                f"SELECT owner_user_id FROM subscriptions WHERE id IN ({placeholders}) AND deletion_status IS NULL",
+                ids,
+            ).fetchall()
+            if len(owners) != len(ids):
+                raise ValueError("Missing podcast")
+            if not actor.is_admin and (not actor.id or any(row[0] != actor.id for row in owners)):
+                raise PermissionError("Podcast ownership changed")
+            owner_id = changes.get("owner_user_id")
+            if owner_id is not None:
+                if not conn.execute("SELECT 1 FROM users WHERE id=?", (owner_id,)).fetchone():
+                    raise ValueError("Unknown owner")
+                conn.executemany(
+                    "INSERT OR IGNORE INTO user_subscriptions (user_id, subscription_id) VALUES (?, ?)",
+                    [(owner_id, subscription_id) for subscription_id in ids],
+                )
+            conn.execute(
+                f"UPDATE subscriptions SET {assignments} WHERE id IN ({placeholders})",
+                (*changes.values(), *ids),
+            )
+            conn.commit()
+
+    def set_network_trust(self, subscription_id: int, trusted: bool) -> bool:
+        with get_db_connection() as conn:
+            result = conn.execute(
+                "UPDATE subscriptions SET network_trusted=? WHERE id=? AND deletion_status IS NULL",
+                (int(trusted), subscription_id),
+            )
+            conn.commit()
+            return result.rowcount == 1
 
     def add_to_user_library(self, user_id: int | None, subscription_id: int) -> bool:
         if not user_id or user_id <= 0:
@@ -197,7 +277,7 @@ class SubscriptionRepository:
             conn.commit()
             return True
 
-    def get_by_url(self, url: str) -> Optional[Subscription]:
+    def get_by_url(self, url: str) -> Subscription | None:
         with get_db_connection() as conn:
             row = conn.execute("SELECT * FROM subscriptions WHERE feed_url = ?", (url,)).fetchone()
             if row:
@@ -210,7 +290,7 @@ class SubscriptionRepository:
 
     def get_by_source_identity(
         self, source_type: str, external_id: str | None
-    ) -> Optional[Subscription]:
+    ) -> Subscription | None:
         if not external_id:
             return None
         with get_db_connection() as conn:
@@ -266,18 +346,20 @@ class SubscriptionRepository:
             )
             conn.commit()
 
-    def get_by_slug(self, slug: str) -> Optional[Subscription]:
+    def get_by_slug(self, slug: str) -> Subscription | None:
         with get_db_connection() as conn:
             row = conn.execute("SELECT * FROM subscriptions WHERE slug = ?", (slug,)).fetchone()
             if row:
                 return self._subscription_from_row(row, self._global_settings(conn))
             return None
 
-    def begin_deletion(self, id: int) -> Optional[dict]:
+    def begin_deletion(self, subscription_id: int) -> dict[str, Any] | None:
         """Atomically deactivate a subscription and request cancellation of all work."""
         with get_db_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT * FROM subscriptions WHERE id = ?", (id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM subscriptions WHERE id = ?", (subscription_id,)
+            ).fetchone()
             if not row:
                 conn.commit()
                 return None
@@ -293,7 +375,7 @@ class SubscriptionRepository:
                         deletion_error = NULL
                     WHERE id = ?
                     """,
-                    (id,),
+                    (subscription_id,),
                 )
                 conn.execute(
                     """
@@ -308,7 +390,7 @@ class SubscriptionRepository:
                         next_retry_at = NULL
                     WHERE subscription_id = ?
                     """,
-                    (id,),
+                    (subscription_id,),
                 )
                 conn.execute(
                     """
@@ -324,7 +406,7 @@ class SubscriptionRepository:
                       AND type = 'process_episode'
                       AND status IN ('queued', 'retry_scheduled', 'rate_limited')
                     """,
-                    (id,),
+                    (subscription_id,),
                 )
                 conn.execute(
                     """
@@ -337,14 +419,16 @@ class SubscriptionRepository:
                       AND type = 'process_episode'
                       AND status = 'running'
                     """,
-                    (id,),
+                    (subscription_id,),
                 )
 
             conn.commit()
-            current = conn.execute("SELECT * FROM subscriptions WHERE id = ?", (id,)).fetchone()
+            current = conn.execute(
+                "SELECT * FROM subscriptions WHERE id = ?", (subscription_id,)
+            ).fetchone()
             return dict(current) if current else None
 
-    def count_running_deletion_jobs(self, id: int) -> int:
+    def count_running_deletion_jobs(self, subscription_id: int) -> int:
         with get_db_connection() as conn:
             row = conn.execute(
                 """
@@ -355,11 +439,11 @@ class SubscriptionRepository:
                   AND j.type = 'process_episode'
                   AND j.status = 'running'
                 """,
-                (id,),
+                (subscription_id,),
             ).fetchone()
             return row["count"] if row else 0
 
-    def list_pending_deletions(self) -> List[int]:
+    def list_pending_deletions(self) -> list[int]:
         with get_db_connection() as conn:
             rows = conn.execute(
                 """
@@ -375,7 +459,7 @@ class SubscriptionRepository:
             ).fetchall()
             return [row["id"] for row in rows]
 
-    def claim_deletion_cleanup(self, id: int) -> Optional[dict]:
+    def claim_deletion_cleanup(self, subscription_id: int) -> dict[str, Any] | None:
         """Claim retryable physical cleanup after all running workers have acknowledged."""
         with get_db_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -389,7 +473,7 @@ class SubscriptionRepository:
                   AND j.status = 'running'
                 LIMIT 1
                 """,
-                (id,),
+                (subscription_id,),
             ).fetchone()
             if running:
                 conn.commit()
@@ -410,17 +494,19 @@ class SubscriptionRepository:
                       )
                   )
                 """,
-                (id,),
+                (subscription_id,),
             )
             if cursor.rowcount == 0:
                 conn.commit()
                 return None
 
-            row = conn.execute("SELECT * FROM subscriptions WHERE id = ?", (id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM subscriptions WHERE id = ?", (subscription_id,)
+            ).fetchone()
             conn.commit()
             return dict(row) if row else None
 
-    def mark_deletion_failed(self, id: int, error: str) -> None:
+    def mark_deletion_failed(self, subscription_id: int, error: str) -> None:
         with get_db_connection() as conn:
             conn.execute(
                 """
@@ -430,31 +516,33 @@ class SubscriptionRepository:
                     deletion_error = ?
                 WHERE id = ?
                 """,
-                (error, id),
+                (error, subscription_id),
             )
             conn.commit()
 
-    def delete(self, id: int):
+    def delete(self, subscription_id: int) -> None:
         with get_db_connection() as conn:
             conn.execute(
                 "DELETE FROM jobs WHERE episode_id IN (SELECT id FROM episodes WHERE subscription_id = ?)",
-                (id,),
+                (subscription_id,),
             )
-            conn.execute("DELETE FROM episodes WHERE subscription_id = ?", (id,))
-            conn.execute("DELETE FROM source_items WHERE subscription_id = ?", (id,))
-            conn.execute("DELETE FROM user_subscriptions WHERE subscription_id = ?", (id,))
-            conn.execute("DELETE FROM subscriptions WHERE id = ?", (id,))
+            conn.execute("DELETE FROM episodes WHERE subscription_id = ?", (subscription_id,))
+            conn.execute("DELETE FROM source_items WHERE subscription_id = ?", (subscription_id,))
+            conn.execute(
+                "DELETE FROM user_subscriptions WHERE subscription_id = ?", (subscription_id,)
+            )
+            conn.execute("DELETE FROM subscriptions WHERE id = ?", (subscription_id,))
             conn.commit()
 
     def update_settings(
         self,
-        id: int,
+        subscription_id: int,
         *,
         remove_ads: bool,
         remove_promos: bool,
         remove_intros: bool,
         remove_outros: bool,
-        custom_instructions: str,
+        custom_instructions: str | None,
         append_summary: bool,
         append_title_intro: bool,
         ai_rewrite_description: bool,
@@ -473,7 +561,7 @@ class SubscriptionRepository:
         remove_non_editorial_non_speech: bool | None = None,
         minimum_retained_seconds: float | None = None,
         keep_whole_show: bool | None = None,
-    ):
+    ) -> None:
         from app.core.timeline import WORKFLOWS, threshold
 
         if processing_workflow is not None and processing_workflow not in WORKFLOWS:
@@ -540,12 +628,12 @@ class SubscriptionRepository:
                     remove_editorial_non_speech,
                     remove_non_editorial_non_speech,
                     minimum_retained_seconds,
-                    id,
+                    subscription_id,
                 ),
             )
             if keep_whole_show is not None:
                 conn.execute(
                     "UPDATE subscriptions SET keep_whole_show=?,inherit_retention=CASE WHEN ? THEN 0 ELSE inherit_retention END WHERE id=?",
-                    (int(keep_whole_show), int(keep_whole_show), id),
+                    (int(keep_whole_show), int(keep_whole_show), subscription_id),
                 )
             conn.commit()

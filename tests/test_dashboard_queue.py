@@ -20,7 +20,7 @@ async def test_dashboard_queue_returns_a_small_safe_partial_refresh_payload(
                     "podcast_title": "Podcast",
                     "status": "processing",
                     "processing_step": "Transcribing",
-                    "progress": 150,
+                    "progress": 100,
                     "original_url": "https://example.com/secret-source.mp3",
                 }
             ]

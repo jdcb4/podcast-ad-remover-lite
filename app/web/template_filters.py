@@ -7,7 +7,7 @@ from markupsafe import Markup, escape
 from app.core.time_utils import now_utc, utc_iso
 
 
-def format_duration(seconds):
+def format_duration(seconds: float | int | str | None) -> str:
     if not seconds:
         return "-"
     minutes, seconds = divmod(int(seconds), 60)
@@ -15,23 +15,22 @@ def format_duration(seconds):
     return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
 
 
-def simple_markdown(text):
+def simple_markdown(text: str | None) -> str:
     """Convert a small safe markdown subset to HTML."""
     if not text:
         return ""
 
     lines = text.replace("\r\n", "\n").split("\n")
-    result = []
+    result: list[str] = []
     in_list = False
-    list_items = []
+    list_items: list[str] = []
 
-    def apply_bold(value):
+    def apply_bold(value: str) -> str:
         escaped = html.escape(value)
         escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
-        escaped = re.sub(r"\*(.+?)\*", r"<strong>\1</strong>", escaped)
-        return escaped
+        return re.sub(r"\*(.+?)\*", r"<strong>\1</strong>", escaped)
 
-    def flush_list():
+    def flush_list() -> None:
         nonlocal in_list, list_items
         if in_list and list_items:
             list_html = (
@@ -70,7 +69,7 @@ def simple_markdown(text):
     return "\n".join(result)
 
 
-def clean_description(text):
+def clean_description(text: str | None) -> str:
     """Clean episode description: remove URLs, sponsor footers, and HTML tags."""
     if not text:
         return ""
@@ -80,7 +79,7 @@ def clean_description(text):
     text = re.sub(r"https?://\S+|www\.\S+", "", text)
 
     lines = text.split("\n")
-    cleaned_lines = []
+    cleaned_lines: list[str] = []
     cutoff_keywords = [
         "Sponsors:",
         "Support the show:",
@@ -100,7 +99,7 @@ def clean_description(text):
     return re.sub(r"\s+", " ", result).strip()
 
 
-def _parse_for_display(value):
+def _parse_for_display(value: object) -> str | datetime:
     """Parse value the way every fallback renderer below needs it parsed.
 
     Returns a `datetime` on success. On failure it returns the same
@@ -126,7 +125,7 @@ def _parse_for_display(value):
     return dt
 
 
-def compact_datetime(value):
+def compact_datetime(value: object) -> str:
     """Render SQLite/Python timestamps compactly.
 
     This is local_time's server-rendered fallback body for fmt='compact'
@@ -144,7 +143,7 @@ def compact_datetime(value):
     return dt.strftime("%d %b %Y")
 
 
-def _datetime_fallback(value):
+def _datetime_fallback(value: object) -> str:
     """Fallback body for fmt='datetime': date and time, always with the year.
 
     Matches the shape of local-time.js's formatDateTime() so the
@@ -157,7 +156,7 @@ def _datetime_fallback(value):
     return dt.strftime("%d %b %Y %H:%M")
 
 
-def _date_fallback(value):
+def _date_fallback(value: object) -> str:
     """Fallback body for fmt='date': date only, matching local-time.js's date format."""
     dt = _parse_for_display(value)
     if not isinstance(dt, datetime):
@@ -182,7 +181,7 @@ _FALLBACK_RENDERERS = {
 }
 
 
-def local_time(value, fmt="compact", known_utc=True):
+def local_time(value: object, fmt: str = "compact", known_utc: bool = True) -> Markup:
     """Render a stored naive-UTC timestamp as a localized <time> element.
 
     The datetime attribute carries the UTC instant ('...Z'); local-time.js
@@ -220,6 +219,6 @@ def local_time(value, fmt="compact", known_utc=True):
     )
 
 
-def utc_isoformat(value):
+def utc_isoformat(value: object) -> str:
     """Plain 'YYYY-MM-DDTHH:MM:SSZ' string for data-* attributes (no markup)."""
     return utc_iso(value) or ""

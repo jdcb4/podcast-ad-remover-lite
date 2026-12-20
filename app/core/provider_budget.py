@@ -1,6 +1,7 @@
 """One durable request budget shared by analysis, summaries and remote speech."""
 
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -12,11 +13,15 @@ class ProviderBudgetExceeded(RuntimeError):
     pass
 
 
-current_claim = ContextVar("provider_budget_claim", default=None)
+current_claim: ContextVar[tuple[int, str] | None] = ContextVar(
+    "provider_budget_claim", default=None
+)
 
 
 @contextmanager
-def provider_request(provider: str, model: str, *, gemini_free_tier=False, input_tokens=0):
+def provider_request(
+    provider: str, model: str, *, gemini_free_tier: bool = False, input_tokens: int = 0
+) -> Generator[dict[str, int | None]]:
     gemini_free_tier = gemini_free_tier and provider in {"gemini", "gemini_tts"}
     claim = current_claim.get()
     call_id = None
@@ -49,7 +54,7 @@ def provider_request(provider: str, model: str, *, gemini_free_tier=False, input
                     (job_id, provider, model),
                 ).lastrowid
             conn.commit()
-    metrics = {"input_tokens": None, "output_tokens": None}
+    metrics: dict[str, int | None] = {"input_tokens": None, "output_tokens": None}
     outcome = "failed"
     try:
         yield metrics

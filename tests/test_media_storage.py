@@ -336,12 +336,14 @@ def test_pipeline_publishes_to_media_and_keeps_metadata_local(
         )
     )
     ep = EpisodeRepository().get_by_id(90)
+    assert ep is not None
     if failure:
         assert ep.status != "completed"
         assert not list(Path(settings.PODCASTS_DIR).rglob("published.json"))
         assert media.preview()["count"] == 0
         return
     assert ep.status == "completed"
+    assert ep.local_filename is not None
     assert not Path(ep.local_filename).exists()
     output = media.resolve(media.key_for(ep.local_filename))
     assert output.is_file() and output.is_relative_to(storage)

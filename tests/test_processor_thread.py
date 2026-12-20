@@ -3,12 +3,14 @@
 import asyncio
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
+from app.core.models import Episode
 from app.core.processor import Processor
 from app.core.scheduler import ProcessorThread
 from app.core.worker_health import worker_status
@@ -16,7 +18,7 @@ from app.infra.database import get_db_connection, init_db
 from app.infra.repository import JobRepository
 
 
-def wait_for(predicate):
+def wait_for(predicate: Callable[[], bool]) -> None:
     deadline = time.monotonic() + 8
     while not predicate():
         if time.monotonic() > deadline:
@@ -33,16 +35,19 @@ def cloud_worker(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     init_db()
 
 
-def test_thread_lifecycle_and_restart(cloud_worker):
+def test_thread_lifecycle_and_restart(cloud_worker: None) -> None:
     from app.main import app
 
-    prior = None
+    prior: str | None = None
     for _ in range(2):
         with TestClient(app) as client:
             child = app.state.processor_process
             assert isinstance(child, ProcessorThread)
-            wait_for(lambda: worker_status().get("worker_id") not in (None, prior))
-            prior = worker_status()["worker_id"]
+            wait_for(
+                lambda previous=prior: worker_status().get("worker_id") not in (None, previous)
+            )
+            prior = worker_status().get("worker_id")
+            assert prior is not None
             assert child.is_alive()
             assert client.get("/health").status_code == 200
         assert not child.is_alive()
@@ -50,7 +55,9 @@ def test_thread_lifecycle_and_restart(cloud_worker):
         assert not hasattr(app.state, "processor_supervisor")
 
 
-def test_shutdown_releases_claim_and_does_not_refill(cloud_worker, monkeypatch: pytest.MonkeyPatch):
+def test_shutdown_releases_claim_and_does_not_refill(
+    cloud_worker: None, monkeypatch: pytest.MonkeyPatch
+):
     with get_db_connection() as db:
         db.execute(
             "INSERT INTO subscriptions(id,feed_url,title,slug) VALUES(10,'https://example.com/rss','Test','test')"
@@ -66,12 +73,12 @@ def test_shutdown_releases_claim_and_does_not_refill(cloud_worker, monkeypatch: 
         jobs.enqueue(i)
     started = threading.Event()
     ended = threading.Event()
-    launches = []
+    launches: list[int | None] = []
 
-    async def no_fetch(self):
+    async def no_fetch(_self: Processor) -> None:
         return
 
-    async def hold(self, ep, sub, claim):
+    async def hold(_self: Processor, ep: Episode, _sub: object, _claim: object) -> None:
         launches.append(ep.id)
         started.set()
         try:
@@ -93,16 +100,17 @@ def test_shutdown_releases_claim_and_does_not_refill(cloud_worker, monkeypatch: 
     finally:
         worker.request_stop()
         worker.join(8)
-    assert not worker.is_alive() and ended.is_set()
+    assert not worker.is_alive()
+    assert ended.is_set()
     assert len(launches) == 1
     assert jobs.count_running() == 0
     assert len(jobs.claim_due(2)) == 2
 
 
-def test_stop_before_thread_initializes(cloud_worker, monkeypatch: pytest.MonkeyPatch):
+def test_stop_before_thread_initializes(cloud_worker: None, monkeypatch: pytest.MonkeyPatch):
     started = threading.Event()
 
-    async def observe_start(self):
+    async def observe_start(_self: Processor) -> None:
         started.set()
 
     monkeypatch.setattr(Processor, "run_loop", observe_start)

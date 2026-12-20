@@ -16,6 +16,35 @@ The desktop admin sidebar places Processing paused above the color-mode control,
 
 Personal XML is regenerated under the publication lock on every fetch, so changes in membership, publication, deletion and feed presentation are reflected without a separate scheduler. It uses the global feed title/artwork preferences. Unknown users return 404. When feed authentication is enabled, a personal feed requires that user's active feed token or that user's existing Basic/legacy query credentials. Another user's credentials cannot retrieve it. Audio enclosure access uses the same validated credentials. With feed authentication disabled, personal feeds follow the existing public-feed policy. Dashboard sessions alone are not podcast-client authentication.
 
+## Publication and historical identities
+
+Each request to an individual, Library or personal feed builds fresh XML under the
+publication lock, including the first request after an upgrade. The files in the feeds
+directory are derived snapshots. A failed build returns HTTP 503 without serving an
+older snapshot. A private URL copied into a client or external cache before the upgrade
+can still be present there. Rotate affected upstream credentials if necessary.
+
+Merely reading a feed preserves its slug, episode GUIDs and published audio URLs.
+Stable opaque IDs, URNs and safe public permalinks remain valid. If a new episode's
+source ID contains a private URL, Lite assigns an opaque public ID at first publication.
+Historical identities require an explicit decision. For example, when an old GUID
+duplicates the private enclosure URL, Lite withholds each affected feed and logs the
+episode number without printing the GUID. Other feeds remain available.
+
+If a feed returns 503, look for `needs review before publishing its historical GUID`
+in the application log. Check the episode privately and preserve a
+[matching backup](RECOVERY.md) before taking action. Decide whether a new public
+identity is acceptable. Reprocessing a published episode intentionally creates a new
+revision and can cause clients to download it again. If the identity must stay fixed,
+leave the affected feed unavailable and seek a reviewed resolution. Editing the XML
+snapshot cannot repair the underlying record.
+
+Old audio links remain usable for retained published revisions, including during
+reprocessing and after [media migration](STORAGE.md). Keep the matching database,
+legacy directory structure and `published.json` markers together when restoring.
+An ignored or removed episode, an unpublished attempt, input audio, or a report or
+transcript under the audio tree is ineligible for playback.
+
 ## Stats
 
 The page defaults to My Pods and All time. Matching visible button selectors switch between My Pods/Library (Library is admin-only) and Week/Month/Year/All time. All authorized totals are rendered on the initial page response; selector changes reveal preloaded sections without requests. Current holdings follows collection selection; Historical processing and admin-only Resources used follow both selectors and display calendar date ranges. Individual metrics use compact bordered components. Explanations and measurement limits are documented here rather than on the page.

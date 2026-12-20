@@ -4,22 +4,26 @@ import asyncio
 import logging
 import os
 from concurrent.futures import Future
+from contextlib import suppress
 from threading import Thread
 from uuid import uuid4
 
+from typing_extensions import override
+
 from app.core.config import settings
+from app.core.log_privacy import SafeFormatter
 from app.core.processor import Processor
 
 logger = logging.getLogger(__name__)
 
 
-def setup_background_logging():
+def setup_background_logging() -> None:
     """Configure logging for the background process."""
     import logging
     from logging.handlers import RotatingFileHandler
 
     log_file = os.path.join(settings.DATA_DIR, "app.log")
-    log_formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    log_formatter = SafeFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
     fh = RotatingFileHandler(
         log_file, maxBytes=settings.LOG_MAX_BYTES, backupCount=settings.LOG_BACKUP_COUNT
@@ -35,14 +39,14 @@ def setup_background_logging():
     root.addHandler(sh)
 
 
-async def run_worker(stop):
+async def run_worker(stop: asyncio.Future[None]) -> None:
     """Run one scheduler and heartbeat on the worker's private event loop."""
     from app.core.worker_health import record_heartbeat
 
     processor = Processor()
-    processor._is_background_worker = True
+    processor.start_background_worker()
 
-    async def heartbeat():
+    async def heartbeat() -> None:
         worker_id = f"{os.getpid()}:{uuid4().hex}"
         while True:
             await asyncio.to_thread(record_heartbeat, worker_id)
@@ -57,7 +61,7 @@ async def run_worker(stop):
     finally:
         # asyncio.run also cancels in-flight episode tasks. Their finally blocks
         # release fenced claims and must not start more work during shutdown.
-        processor._stopping = True
+        processor.request_stop()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -66,12 +70,13 @@ async def run_worker(stop):
 class ProcessorThread(Thread):
     """Keep blocking SQLite and feed work off Uvicorn's event loop."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(name="PodcastProcessor", daemon=True)
-        self.stop_requested = Future()
+        self.stop_requested: Future[None] = Future()
 
-    def run(self):
-        async def start():
+    @override
+    def run(self) -> None:
+        async def start() -> None:
             if not self.stop_requested.done():
                 await run_worker(asyncio.wrap_future(self.stop_requested))
 
@@ -80,11 +85,11 @@ class ProcessorThread(Thread):
         except Exception:
             logger.exception("In-process scheduler failed")
 
-    def request_stop(self):
+    def request_stop(self) -> None:
         self.stop_requested.cancel()
 
 
-def start_processor_process():
+def start_processor_process() -> None:
     """Standalone worker for the standard image and the isolation option."""
     import signal
 
@@ -94,17 +99,16 @@ def start_processor_process():
     # 1. Lower priority for only this process
     try:
         os.nice(10)
-    except Exception as e:
-        print(f"Failed to set background priority: {e}")
+    except (AttributeError, OSError):
+        logger.info("Background priority adjustment is unavailable")
 
-    async def start():
+    async def start() -> None:
         loop = asyncio.get_running_loop()
-        stop = loop.create_future()
+        stop: asyncio.Future[None] = loop.create_future()
         for sig in (signal.SIGTERM, signal.SIGINT):
-            try:
+            # Windows uses process termination instead.
+            with suppress(NotImplementedError):
                 loop.add_signal_handler(sig, stop.cancel)
-            except NotImplementedError:
-                pass  # Windows uses process termination instead.
         await run_worker(stop)
 
     asyncio.run(start())

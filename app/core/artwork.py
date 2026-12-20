@@ -13,6 +13,7 @@ from PIL import Image, UnidentifiedImageError
 
 from app.core.config import settings
 from app.core.http_downloads import stream_get
+from app.core.network_policy import private_allowed, subscription_access
 from app.core.url_utils import validate_http_url, validate_redirect_target
 from app.infra.database import get_db_connection
 from app.infra.repository import SubscriptionRepository
@@ -34,55 +35,58 @@ LEGACY_OUTPUT_SUFFIX = ".png"
 ENCODE_SALT = f"artwork-v2:jpeg:{OUTPUT_MAX_EDGE}:q{JPEG_QUALITY}".encode()
 
 
-def effective_artwork_url(subscription, base_url: str = "") -> str | None:
+def effective_artwork_url(subscription: object, base_url: str = "") -> str | None:
     """Use same-origin local artwork for the UI; supply a public base URL for RSS."""
     path = getattr(subscription, "watermarked_image_path", None)
     if getattr(subscription, "watermark_artwork", False) and path and Path(path).is_file():
         version = getattr(subscription, "watermarked_image_hash", None) or "current"
         suffix = Path(path).suffix or ".jpg"
-        return f"{base_url.rstrip('/')}/artwork/{subscription.id}{suffix}?v={version[:12]}"
+        identity = getattr(subscription, "id", None)
+        if not isinstance(identity, int):
+            raise ValueError("Invalid artwork identity")
+        return f"{base_url.rstrip('/')}/artwork/{identity}{suffix}?v={version[:12]}"
     return getattr(subscription, "image_url", None)
 
 
 class ArtworkWatermarker:
-    def __init__(self):
+    def __init__(self) -> None:
         self.sub_repo = SubscriptionRepository()
 
     @staticmethod
     def _download(url: str) -> bytes:
-        validate_http_url(url, allow_private=settings.ALLOW_PRIVATE_FEEDS)
-        with httpx.Client(trust_env=settings.ALLOW_PRIVATE_FEEDS, timeout=30.0) as client:
-            with stream_get(client, url) as response:
-                response.raise_for_status()
-                validate_redirect_target(
-                    url,
-                    str(response.url),
-                    allow_private=settings.ALLOW_PRIVATE_FEEDS,
-                )
-                content_type = (
-                    response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                )
-                # Some podcast CDNs serve valid images with a generic binary MIME
-                # type. Reconcile still decodes and validates the bounded bytes
-                # before publishing any replacement artwork.
-                if (
-                    content_type
-                    and content_type != "application/octet-stream"
-                    and not content_type.startswith("image/")
-                ):
-                    raise ValueError("Podcast artwork response is not an image")
-                content_length = int(response.headers.get("content-length") or 0)
-                if content_length > MAX_ARTWORK_BYTES:
-                    raise ValueError("Podcast artwork exceeds the size limit")
+        validate_http_url(url, allow_private=private_allowed())
+        with (
+            httpx.Client(trust_env=private_allowed(), timeout=30.0) as client,
+            stream_get(client, url) as response,
+        ):
+            response.raise_for_status()
+            validate_redirect_target(
+                url,
+                str(response.url),
+                allow_private=private_allowed(),
+            )
+            content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            # Some podcast CDNs serve valid images with a generic binary MIME
+            # type. Reconcile still decodes and validates the bounded bytes
+            # before publishing any replacement artwork.
+            if (
+                content_type
+                and content_type != "application/octet-stream"
+                and not content_type.startswith("image/")
+            ):
+                raise ValueError("Podcast artwork response is not an image")
+            content_length = int(response.headers.get("content-length") or 0)
+            if content_length > MAX_ARTWORK_BYTES:
+                raise ValueError("Podcast artwork exceeds the size limit")
 
-                chunks = []
-                total = 0
-                for chunk in response.iter_bytes():
-                    total += len(chunk)
-                    if total > MAX_ARTWORK_BYTES:
-                        raise ValueError("Podcast artwork exceeds the size limit")
-                    chunks.append(chunk)
-                return b"".join(chunks)
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                if total > MAX_ARTWORK_BYTES:
+                    raise ValueError("Podcast artwork exceeds the size limit")
+                chunks.append(chunk)
+            return b"".join(chunks)
 
     @staticmethod
     def _output_path(subscription_id: int) -> Path:
@@ -125,7 +129,8 @@ class ArtworkWatermarker:
             self.clear(subscription_id)
             return None
 
-        source = self._download(sub.image_url)
+        with subscription_access(sub.network_trusted):
+            source = self._download(sub.image_url)
         badge_bytes = BADGE_PATH.read_bytes()
         digest = hashlib.sha256(source + badge_bytes + ENCODE_SALT).hexdigest()
         output = self._output_path(subscription_id)

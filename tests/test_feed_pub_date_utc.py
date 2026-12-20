@@ -33,7 +33,11 @@ def test_parse_episodes_pub_date_is_utc_under_dst(monkeypatch: pytest.MonkeyPatc
     assert_dst_active() validates is inside DST — so they cannot drift
     apart the way three independently-typed literals could.
     """
-    monkeypatch.setattr(FeedManager, "_fetch_feed", staticmethod(lambda url: RSS))
+
+    def get_fixture(_url: str) -> bytes:
+        return RSS.encode()
+
+    monkeypatch.setattr(FeedManager, "fetch_page", staticmethod(get_fixture))
 
     episodes = FeedManager.parse_episodes("https://example.com/feed.xml")
 
@@ -51,7 +55,11 @@ def test_parse_episodes_pub_date_is_utc_under_large_fixed_offset(
     Kept alongside the DST test above to confirm the fix also behaves
     correctly under a large fixed UTC offset.
     """
-    monkeypatch.setattr(FeedManager, "_fetch_feed", staticmethod(lambda url: RSS))
+
+    def get_fixture(_url: str) -> bytes:
+        return RSS.encode()
+
+    monkeypatch.setattr(FeedManager, "fetch_page", staticmethod(get_fixture))
 
     episodes = FeedManager.parse_episodes("https://example.com/feed.xml")
 

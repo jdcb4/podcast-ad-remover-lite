@@ -1,6 +1,6 @@
 # PAR agent skill
 
-The portable `podcast-ad-remover` skill teaches an HTTP-capable agent to browse PAR, read episode artifacts, import feeds, adjust podcast settings and manage processing using the supported v1 API. It is plain Markdown plus optional agent UI metadata; no MCP server, executable installer, or bundled credentials are required.
+The portable `podcast-ad-remover` skill teaches an HTTP-capable agent to browse PAR, read episode artifacts, import feeds, adjust podcast settings and manage processing using the supported v2 API. It is plain Markdown plus optional agent UI metadata; no MCP server, executable installer, or bundled credentials are required.
 
 ## Get it
 
@@ -22,6 +22,6 @@ The skill checks the live OpenAPI contract, distinguishes global library from ow
 
 ## Maintenance and validation
 
-`Documentation/API.md` is the canonical human reference; the ZIP embeds it at build time to avoid a second maintained copy. The live `/api/v1/openapi.json` supplies installed schemas and `x-required-scopes`. API contract tests compare documented operations with the actual router, check scope metadata, validate the skill package and exercise import behavior without live feeds or paid services.
+`Documentation/API.md` is the canonical human reference; the ZIP embeds it at build time to avoid a second maintained copy. The live `/api/v2/openapi.json` supplies installed schemas and `x-required-scopes`. API contract tests compare documented operations with the actual router, check scope metadata, validate the skill package and exercise import behavior without live feeds or paid services.
 
 When modifying API behavior, update the API guide and skill operation notes in the same change, run `npm run verify`, and regenerate the archive. The package is intended for PAR V2; agents should use the installed schema to detect unsupported operations on older instances. V2 is not declared published by this documentation update. The bundle also carries the linked upgrade/recovery references so local API documentation links remain useful offline.

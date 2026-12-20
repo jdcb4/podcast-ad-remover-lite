@@ -98,6 +98,7 @@ def test_next_retry_next_run_at_is_utc_iso_z(isolated_data_dir: Path):
 
     status = get_operation_status()
 
+    assert status["next_retry"] is not None
     assert status["next_retry"]["next_run_at"] == "2026-03-04T05:06:07Z"
     # The rest of the row must survive the rewrite untouched.
     assert status["next_retry"]["episode_title"] == "Ep"
@@ -111,6 +112,7 @@ def test_active_job_timestamps_are_utc_iso_z(isolated_data_dir: Path):
     status = get_operation_status()
 
     active_job = status["active_job"]
+    assert active_job is not None
     assert active_job["locked_at"] == "2026-03-04T05:06:07Z"
     assert active_job["next_run_at"] == "2026-03-04T05:06:07Z"
     assert active_job["created_at"] == "2026-03-04T05:06:07Z"
@@ -127,6 +129,7 @@ def test_next_retry_keeps_uninterpretable_next_run_at(isolated_data_dir: Path):
 
     status = get_operation_status()
 
+    assert status["next_retry"] is not None
     assert status["next_retry"]["next_run_at"] == "not-a-timestamp"
 
 

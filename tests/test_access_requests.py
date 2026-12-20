@@ -1,28 +1,63 @@
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.middleware.sessions import SessionMiddleware
 
+from app.core.models import User
 from app.infra.database import get_db_connection, init_db
 from app.web.auth_utils import hash_password, verify_password
+from app.web.router import router
 from app.web.users import approve_access_request
 
 
-def test_access_request_submission_hashes_requested_password():
-    router_source = Path("app/web/accounts.py").read_text(encoding="utf-8")
-    request_template = Path("app/web/templates/request_access.html").read_text(encoding="utf-8")
-    admin_template = Path("app/web/templates/admin/access_requests.html").read_text(
-        encoding="utf-8"
-    )
-
-    assert "hash_password(password)" in router_source
-    assert (
-        "INSERT INTO access_requests (username, email, reason, password_hash, ip_address)"
-        in router_source
-    )
-    assert 'name="password"' in request_template
-    assert 'name="confirm_password"' in request_template
-    assert "Temporary Password" not in admin_template
-    assert "password they chose" in admin_template
+def test_access_request_submission_hashes_requested_password(isolated_data_dir: Path) -> None:
+    init_db()
+    server = FastAPI()
+    server.add_middleware(SessionMiddleware, secret_key="fixture")
+    server.include_router(router)
+    with get_db_connection() as conn:
+        conn.execute("UPDATE app_settings SET allow_access_requests=1 WHERE id=1")
+        conn.commit()
+    with TestClient(server) as client:
+        form = client.get("/request-access")
+        assert 'name="password"' in form.text
+        assert 'name="confirm_password"' in form.text
+        payload = {
+            "username": "newuser",
+            "password": "fixture-password",
+            "confirm_password": "fixture-password",
+        }
+        result = client.post("/submit-access-request", data=payload)
+        assert result.status_code == 200
+        assert payload["password"] not in result.text
+        with get_db_connection() as conn:
+            row = conn.execute(
+                "SELECT id,password_hash FROM access_requests WHERE username='newuser'"
+            ).fetchone()
+        assert row is not None
+        assert verify_password(payload["password"], row["password_hash"])
+        page = client.get("/admin/users")
+        assert page.status_code == 200
+        assert "newuser" in page.text
+        assert row["password_hash"] not in page.text
+        assert "Temporary Password" not in page.text
+        path = f"/admin/access-requests/{row['id']}"
+        client.post(path + "/deny", follow_redirects=False)
+        client.post(path + "/username", data={"username": "changed"}, follow_redirects=False)
+        client.post(path + "/approve", follow_redirects=False)
+        with get_db_connection() as conn:
+            reviewed = conn.execute(
+                "SELECT username,status FROM access_requests WHERE id=?", (row["id"],)
+            ).fetchone()
+            assert tuple(reviewed) == ("newuser", "denied")
+            assert (
+                conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE username IN ('newuser','changed')"
+                ).fetchone()[0]
+                == 0
+            )
 
 
 @pytest.mark.asyncio
@@ -40,8 +75,10 @@ async def test_approving_access_request_uses_stored_password_hash(isolated_data_
         ).lastrowid
         conn.commit()
 
+    assert request_id is not None
     response = await approve_access_request(
-        request=None, request_id=request_id, admin_user=object()
+        request_id=request_id,
+        admin_user=User(id=1, username="admin", password_hash="", is_admin=True),
     )
 
     with get_db_connection() as conn:
@@ -74,8 +111,10 @@ async def test_legacy_access_request_without_password_hash_is_not_approved(isola
         ).lastrowid
         conn.commit()
 
+    assert request_id is not None
     response = await approve_access_request(
-        request=None, request_id=request_id, admin_user=object()
+        request_id=request_id,
+        admin_user=User(id=1, username="admin", password_hash="", is_admin=True),
     )
 
     with get_db_connection() as conn:

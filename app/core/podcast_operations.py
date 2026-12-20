@@ -3,21 +3,85 @@
 import hashlib
 import json
 import time
+from contextlib import nullcontext
 from datetime import datetime
+from sqlite3 import Connection
+from typing import Any, Literal
 from urllib.parse import urljoin
 from uuid import uuid4
 
 import feedparser
+from httpx import HTTPError
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from typing_extensions import TypedDict
 
 from app.core.feed import FeedManager
 from app.core.feed_urls import feed_key
+from app.core.network_policy import subscription_access
 from app.infra.database import get_db_connection
 
 DISCOVERY_SECONDS = 120
 
 
-def discover_history(url):
-    entries, seen_pages, seen_guids = [], set(), {}
+class HistoryEntry(TypedDict):
+    guid: str
+    original_url: str
+    title: str
+    description: str
+    duration: int
+    pub_date: str | None
+    file_size: int
+
+
+class PreviewItem(TypedDict):
+    entry: HistoryEntry
+    episode_id: int | None
+    status: Literal["eligible", "completed", "active", "excluded"]
+    candidates: list[int]
+
+
+class PreviewData(TypedDict):
+    url: str
+    items: list[PreviewItem]
+
+
+class Preview(TypedDict):
+    preview_id: str
+    kind: str
+    items: list[PreviewItem]
+    counts: dict[str, int]
+    total: int
+    existing_episodes: list[dict[str, Any]]
+
+
+class Confirmation(TypedDict):
+    status: str
+    batch_id: int | None
+
+
+class FeedLink(BaseModel):
+    rel: str = ""
+    href: str = ""
+
+
+class FeedMetadata(BaseModel):
+    title: str
+    links: list[FeedLink] = []
+
+
+class ParsedFeed(BaseModel):
+    bozo: bool
+    feed: FeedMetadata
+
+
+_entry = TypeAdapter(HistoryEntry)
+_preview = TypeAdapter(PreviewData)
+
+
+def discover_history(url: str) -> list[HistoryEntry]:
+    entries: list[HistoryEntry] = []
+    seen_pages: set[str] = set()
+    seen_guids: dict[str, str] = {}
     size = 0
     started = time.monotonic()
     for _ in range(50):
@@ -26,32 +90,28 @@ def discover_history(url):
         if url in seen_pages:
             raise ValueError("Feed pagination loops; history discovery is incomplete.")
         seen_pages.add(url)
-        raw = FeedManager._fetch_feed(url)
+        raw = FeedManager.fetch_page(url)
         size += len(raw)
         if size > 50 * 1024 * 1024:
             raise ValueError("History exceeds the 50 MiB discovery limit; nothing was queued.")
         parsed = feedparser.parse(raw)
-        if parsed.bozo or not parsed.feed.get("title"):
+        page = ParsedFeed.model_validate(parsed)
+        if page.bozo or not page.feed.title:
             raise ValueError("The source did not return a valid podcast feed.")
-        for item in FeedManager.episodes_from_parsed(parsed):
+        for fields in FeedManager.episodes_from_parsed(parsed):
+            published = fields["pub_date"]
+            fields["pub_date"] = published.isoformat() if isinstance(published, datetime) else None
+            item = _entry.validate_python(fields, strict=True)
             if item["guid"] in seen_guids and seen_guids[item["guid"]] != item["original_url"]:
                 raise ValueError(
                     "Feed contains conflicting duplicate GUIDs; history is incomplete."
                 )
             if item["guid"] not in seen_guids:
                 seen_guids[item["guid"]] = item["original_url"]
-                published = item["pub_date"]
-                item["pub_date"] = (
-                    published.isoformat() if isinstance(published, datetime) else None
-                )
                 entries.append(item)
         if len(entries) > 10000:
             raise ValueError("History exceeds 10,000 episodes; nothing was queued.")
-        links = [
-            x["href"]
-            for x in parsed.feed.get("links", [])
-            if x.get("rel") == "next" and x.get("href")
-        ]
+        links = [x.href for x in page.feed.links if x.rel == "next" and x.href]
         if not links:
             return entries
         if len(set(links)) != 1:
@@ -60,7 +120,7 @@ def discover_history(url):
     raise ValueError("History exceeds 50 pages; nothing was queued.")
 
 
-def _subscription(conn, sub_id):
+def _subscription(conn: Connection, sub_id: int) -> dict[str, Any]:
     row = conn.execute(
         "SELECT * FROM subscriptions WHERE id=? AND deletion_status IS NULL", (sub_id,)
     ).fetchone()
@@ -69,7 +129,7 @@ def _subscription(conn, sub_id):
     return dict(row)
 
 
-def _fingerprint(conn, sub_id):
+def _fingerprint(conn: Connection, sub_id: int) -> str:
     sub = _subscription(conn, sub_id)
     for key in ("last_checked_at", "last_check_error", "last_check_error_at", "source_truncated"):
         sub.pop(key, None)
@@ -93,7 +153,7 @@ def _fingerprint(conn, sub_id):
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _match(conn, sub_id, item):
+def _match(conn: Connection, sub_id: int, item: HistoryEntry) -> dict[str, Any] | None:
     rows = conn.execute(
         """SELECT e.* FROM episodes e WHERE e.subscription_id=? AND
         (e.guid=? OR e.id IN (SELECT episode_id FROM episode_source_aliases WHERE subscription_id=? AND guid=?))""",
@@ -112,13 +172,13 @@ def _match(conn, sub_id, item):
     return dict(rows[0]) if len(rows) == 1 else None
 
 
-def reconcile_batches(conn):
+def reconcile_batches(conn: Connection) -> None:
     conn.execute("""UPDATE archive_batches SET status='completed' WHERE status IN ('active','paused')
         AND NOT EXISTS (SELECT 1 FROM jobs WHERE archive_batch_id=archive_batches.id
         AND status IN ('queued','running','retry_scheduled','rate_limited'))""")
 
 
-def preview(sub_id, kind, url=None):
+def preview(sub_id: int, kind: str, url: str | None = None) -> Preview:
     if kind not in ("archive", "feed"):
         raise ValueError("Unknown podcast operation.")
     with get_db_connection() as conn:
@@ -126,12 +186,17 @@ def preview(sub_id, kind, url=None):
         fingerprint = _fingerprint(conn, sub_id)
     if kind == "feed" and not url:
         raise ValueError("Enter a replacement feed URL.")
-    url = feed_key(url) if kind == "feed" else sub["feed_url"]
+    url = feed_key(url or "") if kind == "feed" else str(sub["feed_url"])
     if kind == "feed" and url == sub["feed_url"]:
         raise ValueError("Choose a different feed URL.")
     try:
-        entries = discover_history(url)
-    except Exception as exc:
+        with (
+            subscription_access(bool(sub["network_trusted"]))
+            if kind == "archive"
+            else nullcontext()
+        ):
+            entries = discover_history(url)
+    except (ValueError, RuntimeError, HTTPError, OSError, OverflowError) as exc:
         # Network exceptions can include credential-bearing source URLs.
         raise ValueError(
             "Could not discover complete available RSS history. Check the URL, feed validity and discovery limits (50 pages / 10,000 episodes / 50 MiB / 120 seconds)."
@@ -142,8 +207,9 @@ def preview(sub_id, kind, url=None):
             raise ValueError("Podcast changed during discovery. Preview again.")
         reconcile_batches(conn)
         _available(conn, sub_id, kind, url)
-        result, used = [], set()
-        existing = (
+        result: list[PreviewItem] = []
+        used: set[int] = set()
+        existing: list[dict[str, Any]] = (
             [
                 dict(r)
                 for r in conn.execute(
@@ -178,7 +244,7 @@ def preview(sub_id, kind, url=None):
                 if old and old["status"] in ("ignored", "deleted", "processing")
                 else "eligible"
             )
-            candidates = []
+            candidates: list[int] = []
             if kind == "feed" and not old:
                 candidates = [
                     r["id"]
@@ -219,7 +285,7 @@ def preview(sub_id, kind, url=None):
     }
 
 
-def _available(conn, sub_id, kind, url):
+def _available(conn: Connection, sub_id: int, kind: str, url: str) -> None:
     if conn.execute(
         "SELECT 1 FROM archive_batches WHERE subscription_id=? AND status IN ('active','paused')",
         (sub_id,),
@@ -244,10 +310,25 @@ def _available(conn, sub_id, kind, url):
                 raise ValueError("Another podcast already uses this feed URL.")
 
 
-def confirm(sub_id, token, choices=None):
-    from app.infra.jobs import _enqueue_job
+def _review_choices(
+    items: list[PreviewItem], kind: str, choices: dict[str, int | None], by_index: bool
+) -> dict[str, int | None]:
+    # Public references are scoped to a single preview. Publisher GUIDs can be private URLs.
+    keys = {
+        (str(index) if by_index else item["entry"]["guid"]): item["entry"]["guid"]
+        for index, item in enumerate(items)
+        if kind == "feed" and item["episode_id"] is None
+    }
+    if choices.keys() != keys.keys():
+        raise ValueError("Review every unmatched entry before changing the feed.")
+    return {guid: choices[key] for key, guid in keys.items()}
 
-    choices = choices or {}
+
+def confirm(
+    sub_id: int, token: str, choices: dict[str, int | None] | None = None, *, by_index: bool = False
+) -> Confirmation:
+    from app.infra.jobs import enqueue_job
+
     with get_db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -259,7 +340,14 @@ def confirm(sub_id, token, choices=None):
             or row["fingerprint"] != _fingerprint(conn, sub_id)
         ):
             raise ValueError("Preview expired or the podcast changed. Preview again.")
-        payload, kind = json.loads(row["payload"]), row["kind"]
+        kind = row["kind"]
+        if kind not in ("archive", "feed"):
+            raise ValueError("Unknown podcast operation.")
+        try:
+            payload = _preview.validate_json(row["payload"], strict=True)
+        except ValidationError as exc:
+            raise ValueError("Invalid preview. Preview again.") from exc
+        choices = _review_choices(payload["items"], kind, choices or {}, by_index)
         reconcile_batches(conn)
         _available(conn, sub_id, kind, payload["url"])
         items = payload["items"]
@@ -286,14 +374,12 @@ def confirm(sub_id, token, choices=None):
                 x["entry"]["guid"],
             )
         )
-        used = set()
+        used: set[int] = set()
         for position, item in enumerate(items):
             data, episode_id = item["entry"], item["episode_id"]
             if kind == "archive" and item["status"] != "eligible":
                 continue
             if kind == "feed" and episode_id is None:
-                if data["guid"] not in choices:
-                    raise ValueError("Review every unmatched entry before changing the feed.")
                 episode_id = choices[data["guid"]]
                 if (
                     episode_id is not None
@@ -320,6 +406,8 @@ def confirm(sub_id, token, choices=None):
                         data["file_size"],
                     ),
                 ).lastrowid
+            if episode_id is None:
+                raise RuntimeError("Failed to insert episode")
             used.add(episode_id)
             if kind == "feed":
                 conn.execute(
@@ -335,14 +423,14 @@ def confirm(sub_id, token, choices=None):
                     "UPDATE episodes SET status='pending',next_retry_at=NULL,retry_count=0 WHERE id=?",
                     (episode_id,),
                 )
-                job_id = _enqueue_job(conn, episode_id, priority=200)
+                job_id = enqueue_job(conn, episode_id, priority=200)
                 conn.execute(
                     "UPDATE jobs SET archive_batch_id=?,archive_position=? WHERE id=?",
                     (batch_id, position, job_id),
                 )
         if kind == "feed":
             conn.execute(
-                "UPDATE subscriptions SET feed_url=?,last_check_error=NULL WHERE id=?",
+                "UPDATE subscriptions SET feed_url=?,network_trusted=0,last_check_error=NULL WHERE id=?",
                 (payload["url"], sub_id),
             )
         conn.execute("DELETE FROM podcast_previews WHERE id=?", (token,))
@@ -350,7 +438,7 @@ def confirm(sub_id, token, choices=None):
     return {"status": "ok", "batch_id": batch_id}
 
 
-def batches(sub_id):
+def batches(sub_id: int) -> list[dict[str, Any]]:
     with get_db_connection() as conn:
         reconcile_batches(conn)
         rows = [
@@ -371,7 +459,7 @@ def batches(sub_id):
         return rows
 
 
-def control(sub_id, batch_id, action):
+def control(sub_id: int, batch_id: int, action: str) -> dict[str, str]:
     if action not in ("pause", "resume", "cancel"):
         raise ValueError("Unknown batch action.")
     with get_db_connection() as conn:

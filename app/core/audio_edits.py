@@ -1,6 +1,8 @@
 """Shared time ranges for both frame editing and legacy rendering."""
 
 import logging
+import math
+from collections.abc import Mapping, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -10,7 +12,7 @@ class EmptyAudioResult(ValueError):
 
 
 def calculate_keep_segments(
-    total_duration: float, remove_segments: list[dict[str, float]]
+    total_duration: float, remove_segments: Sequence[Mapping[str, object]]
 ) -> list[tuple[float, float]]:
     """Convert remove segments into clamped, ordered keep segments."""
     if total_duration <= 0:
@@ -19,17 +21,22 @@ def calculate_keep_segments(
     current_time = 0.0
     keep_segments: list[tuple[float, float]] = []
 
-    normalized_remove_segments = []
+    normalized_remove_segments: list[tuple[float, float]] = []
     for segment in remove_segments:
         try:
-            start = max(0.0, float(segment["start"]))
-            end = min(total_duration, float(segment["end"]))
-        except (KeyError, TypeError, ValueError):
-            logger.warning(f"Skipping invalid remove segment: {segment}")
+            left, right = segment["start"], segment["end"]
+            if not isinstance(left, (int, float, str)) or not isinstance(right, (int, float, str)):
+                raise ValueError
+            start, end = float(left), float(right)
+            if not math.isfinite(start) or not math.isfinite(end):
+                raise ValueError
+            start, end = max(0.0, start), min(total_duration, end)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            logger.warning("Skipping invalid remove segment")
             continue
 
         if end <= start:
-            logger.warning(f"Skipping empty remove segment: {segment}")
+            logger.warning("Skipping empty remove segment")
             continue
 
         normalized_remove_segments.append((start, end))

@@ -2,12 +2,39 @@ import json
 import socket
 import sqlite3
 from datetime import datetime
-from typing import List
 from uuid import uuid4
 
+from pydantic import ConfigDict, TypeAdapter, with_config
+from typing_extensions import TypedDict
+
+from app.core.models import Episode
 from app.core.subscription_settings import resolve_subscription_row
 from app.infra.database import get_db_connection
-from app.infra.subscriptions import SubscriptionRepository
+from app.infra.settings_store import read_settings
+
+
+@with_config(ConfigDict(strict=True, extra="allow", hide_input_in_errors=True))
+class Claim(TypedDict):
+    id: int
+    guid: str
+    title: str
+    status: str
+    original_url: str
+    subscription_id: int
+    job_id: int
+    claim_token: str
+    job_attempts: int
+    claim_attempt: int
+    processing_snapshot: str | None
+    resume_directory: str | None
+    provider_call_count: int
+    retry_count: int
+
+
+def _claimed(row: sqlite3.Row, worker_id: str) -> Claim:
+    data = dict(row, claim_token=worker_id, claim_attempt=row["job_attempts"] + 1)
+    Episode.model_validate(data)
+    return TypeAdapter(Claim).validate_python(data)
 
 
 def _processing_snapshot(conn: sqlite3.Connection, episode_id: int) -> str:
@@ -17,17 +44,17 @@ def _processing_snapshot(conn: sqlite3.Connection, episode_id: int) -> str:
         "SELECT s.* FROM subscriptions s JOIN episodes e ON e.subscription_id=s.id WHERE e.id=?",
         (episode_id,),
     ).fetchone()
-    global_settings = SubscriptionRepository._global_settings(conn)
+    global_settings = read_settings(conn)
     subscription = resolve_subscription_row(dict(row), global_settings) if row else {}
     return json.dumps(make_snapshot(subscription, global_settings))
 
 
-def _enqueue_job(
+def enqueue_job(
     conn: sqlite3.Connection,
     episode_id: int,
     job_type: str = "process_episode",
     priority: int = 100,
-):
+) -> int | None:
     eligible = conn.execute(
         """
         SELECT 1
@@ -92,13 +119,13 @@ def _enqueue_job(
     return cursor.lastrowid
 
 
-def _schedule_retry_job(
+def schedule_retry_job(
     conn: sqlite3.Connection,
     episode_id: int,
     next_run_at: datetime,
     error: str,
     status: str = "retry_scheduled",
-):
+) -> None:
     cancelled = conn.execute(
         "SELECT j.id FROM jobs j JOIN archive_batches b ON b.id=j.archive_batch_id WHERE j.episode_id=? AND j.status='running' AND b.status='cancelled'",
         (episode_id,),
@@ -148,7 +175,7 @@ def _schedule_retry_job(
     )
 
 
-def _settle_cancelled_archives(conn):
+def settle_cancelled_archives(conn: sqlite3.Connection) -> None:
     ids = [
         r[0]
         for r in conn.execute(
@@ -169,7 +196,7 @@ def _settle_cancelled_archives(conn):
 class JobRepository:
     """SQLite-backed jobs with transaction-based claiming and fenced ownership."""
 
-    def heartbeat(self, job_id: int, token: str):
+    def heartbeat(self, job_id: int, token: str) -> None:
         with get_db_connection() as conn:
             conn.execute(
                 "UPDATE jobs SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND locked_by=? AND status='running'",
@@ -177,7 +204,7 @@ class JobRepository:
             )
             conn.commit()
 
-    def acknowledge(self, job_id: int, token: str):
+    def acknowledge(self, job_id: int, token: str) -> None:
         """Release only this claim; cancellation/restart cannot release a successor."""
         with get_db_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -197,14 +224,16 @@ class JobRepository:
                 "UPDATE jobs SET status=?, locked_by=NULL, locked_at=NULL, cancel_requested=0, updated_at=CURRENT_TIMESTAMP WHERE id=? AND locked_by=?",
                 ("queued" if requeue else "cancelled", job_id, token),
             )
-            _settle_cancelled_archives(conn)
+            settle_cancelled_archives(conn)
             conn.commit()
 
     DEFAULT_STALE_AFTER_MINUTES = 180
 
-    def enqueue(self, episode_id: int, job_type: str = "process_episode", priority: int = 100):
+    def enqueue(
+        self, episode_id: int, job_type: str = "process_episode", priority: int = 100
+    ) -> int | None:
         with get_db_connection() as conn:
-            job_id = _enqueue_job(conn, episode_id, job_type, priority)
+            job_id = enqueue_job(conn, episode_id, job_type, priority)
             conn.commit()
             return job_id
 
@@ -278,9 +307,9 @@ class JobRepository:
 
             for row in rows:
                 if row["status"] == "pending":
-                    _enqueue_job(conn, row["id"])
+                    enqueue_job(conn, row["id"])
                 else:
-                    _schedule_retry_job(
+                    schedule_retry_job(
                         conn,
                         row["id"],
                         row["next_retry_at"],
@@ -295,7 +324,7 @@ class JobRepository:
 
     def claim_due(
         self, limit: int, worker_id: str | None = None, *, max_running: int | None = None
-    ) -> List[dict]:
+    ) -> list[Claim]:
         if limit <= 0:
             return []
 
@@ -304,12 +333,7 @@ class JobRepository:
             conn.execute("BEGIN IMMEDIATE")
             from app.core.media_storage import processing_blocked
 
-            if (
-                processing_blocked(conn)
-                or conn.execute("SELECT processing_paused FROM app_settings WHERE id=1").fetchone()[
-                    0
-                ]
-            ):
+            if processing_blocked(conn) or read_settings(conn)["processing_paused"]:
                 return []
             if max_running is not None:
                 running = conn.execute(
@@ -347,7 +371,7 @@ class JobRepository:
             remaining -= conn.execute(
                 "SELECT COALESCE(SUM(reserved_bytes),0) FROM jobs WHERE status='running'"
             ).fetchone()[0]
-            admitted = []
+            admitted: list[sqlite3.Row] = []
             for row in rows:
                 reserve = estimated_scratch(row["duration"])
                 if reserve > remaining:
@@ -391,11 +415,9 @@ class JobRepository:
                     (row["id"],),
                 )
 
+            claims = [_claimed(row, worker_id) for row in rows]
             conn.commit()
-            return [
-                dict(row, claim_token=worker_id, claim_attempt=row["job_attempts"] + 1)
-                for row in rows
-            ]
+            return claims
 
     def recover_stale_running(self, max_age_minutes: int | None = None) -> int:
         """Return stale running jobs to the queue after a worker crash or restart."""
@@ -510,11 +532,11 @@ class JobRepository:
                 [(episode_id,) for episode_id in episode_ids],
             )
 
-            _settle_cancelled_archives(conn)
+            settle_cancelled_archives(conn)
             conn.commit()
             return len(rows) + len(inconsistent_rows) + len(stale_cancellations)
 
-    def complete_for_episode(self, episode_id: int, conn: sqlite3.Connection | None = None):
+    def complete_for_episode(self, episode_id: int, conn: sqlite3.Connection | None = None) -> None:
         if conn is None:
             with get_db_connection() as own_conn:
                 self.complete_for_episode(episode_id, conn=own_conn)
@@ -536,7 +558,9 @@ class JobRepository:
             (episode_id,),
         )
 
-    def cancel_active_for_episode(self, episode_id: int, conn: sqlite3.Connection | None = None):
+    def cancel_active_for_episode(
+        self, episode_id: int, conn: sqlite3.Connection | None = None
+    ) -> None:
         if conn is None:
             with get_db_connection() as own_conn:
                 self.cancel_active_for_episode(episode_id, conn=own_conn)
@@ -560,7 +584,7 @@ class JobRepository:
 
     def fail_running_for_episode(
         self, episode_id: int, error: str, conn: sqlite3.Connection | None = None
-    ):
+    ) -> None:
         if conn is None:
             with get_db_connection() as own_conn:
                 self.fail_running_for_episode(episode_id, error, conn=own_conn)

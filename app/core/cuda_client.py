@@ -5,16 +5,51 @@ import json
 import os
 import queue
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
+from contextlib import suppress
 
-from filelock import Timeout
+from filelock import FileLock, Timeout
+from pydantic import BaseModel, ConfigDict, TypeAdapter
+from typing_extensions import TypedDict
 
 from app.core import cuda_runtime as cuda
+from app.core.processing_contracts import Progress, validated_transcript
+from app.infra.settings_store import SettingsUnavailable, load_settings
 
 OPERATION_TIMEOUT = 7200
+
+
+class _Response(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="forbid", allow_inf_nan=False, hide_input_in_errors=True
+    )
+
+
+class _Progress(_Response):
+    progress: tuple[float, float]
+
+
+class _Failure(_Response):
+    error: str
+
+
+class _Result(_Response):
+    result: dict[str, object]
+
+
+class ProbeResult(TypedDict):
+    precision: str
+    supported: list[str]
+
+
+_Message = _Progress | _Failure | _Result
+_MESSAGE: TypeAdapter[_Message] = TypeAdapter(_Message)
+_PROBE = TypeAdapter(ProbeResult)
 
 
 class GpuFailure(RuntimeError):
@@ -22,58 +57,61 @@ class GpuFailure(RuntimeError):
 
 
 class GpuWorker:
-    def __init__(self):
-        self.process = None
+    def __init__(self) -> None:
+        self.process: subprocess.Popen[str] | None = None
+        self.messages: queue.Queue[_Message] = queue.Queue()
         self.guard = threading.RLock()
-        self.gpu_lock = None
-        self.last_progress = (0, 0)
+        self.gpu_lock: FileLock | None = None
+        self.last_progress: tuple[float, float] = (0, 0)
         self.busy = False
         self.stopped = threading.Event()
         self.watcher = threading.Thread(target=self._idle_watch, daemon=True)
         self.watcher.start()
         atexit.register(self.close)
 
-    def _idle_watch(self):
+    def _idle_watch(self) -> None:
         while not self.stopped.wait(1):
             try:
-                if self.process and not self.busy:
-                    from app.infra.database import load_preferences as preferences
-
-                    if (
+                if (
+                    self.process
+                    and not self.busy
+                    and (
                         cuda.state().get("probe_requested")
-                        or preferences().get("whisper_device") != "cuda"
-                    ):
-                        self.close()
-            except Exception:
+                        or load_settings().get("whisper_device") != "cuda"
+                    )
+                ):
+                    self.close()
+            except (SettingsUnavailable, sqlite3.Error, OSError, subprocess.SubprocessError):
                 pass  # Database may be closing during application shutdown.
 
-    def close(self):
+    @staticmethod
+    def _stop(process: subprocess.Popen[str]) -> None:
+        if sys.platform == "linux":
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+        process.wait(timeout=10)
+        for stream in (process.stdin, process.stdout):
+            if stream is not None:
+                with suppress(OSError):
+                    stream.close()
+
+    def close(self) -> None:
         with self.guard:
             if self.process:
-                if sys.platform == "linux":
-                    try:
-                        os.killpg(self.process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                else:
-                    self.process.kill()
-                self.process.wait(timeout=10)
-                for stream in (self.process.stdin, self.process.stdout):
-                    try:
-                        stream.close()
-                    except OSError:
-                        pass
+                self._stop(self.process)
                 self.process = None
             if self.gpu_lock:
                 self.gpu_lock.release()
                 self.gpu_lock = None
 
-    def dispose(self):
+    def dispose(self) -> None:
         self.close()
         self.stopped.set()
         atexit.unregister(self.close)
 
-    def _start(self, callback):
+    def _start(self, callback: Progress | None) -> None:
         self.gpu_lock = cuda.lock("gpu")
         deadline = time.monotonic() + OPERATION_TIMEOUT
         while True:
@@ -82,7 +120,7 @@ class GpuWorker:
                 break
             except Timeout:
                 if time.monotonic() > deadline:
-                    raise GpuFailure("Timed out waiting for the GPU worker")
+                    raise GpuFailure("Timed out waiting for the GPU worker") from None
                 if callback:
                     callback(0, 0)
                 time.sleep(1)
@@ -103,47 +141,63 @@ class GpuWorker:
         self.messages = queue.Queue()
         process, messages = self.process, self.messages
 
-        def read():
+        def read() -> None:
             try:
+                if process.stdout is None:
+                    return
                 for line in process.stdout:
                     try:
-                        messages.put(json.loads(line))
+                        messages.put(_MESSAGE.validate_json(line))
                     except ValueError:
-                        messages.put({"error": "Invalid response from GPU worker"})
+                        messages.put(_Failure(error="Invalid response from GPU worker"))
             finally:
-                messages.put({"error": "GPU worker exited unexpectedly"})
+                messages.put(_Failure(error="GPU worker exited unexpectedly"))
 
         threading.Thread(target=read, daemon=True).start()
 
-    def request(self, command, callback=None):
+    def _receive(
+        self, command: Mapping[str, object], callback: Progress | None
+    ) -> Mapping[str, object]:
+        deadline = time.monotonic() + OPERATION_TIMEOUT
+        while time.monotonic() < deadline:
+            try:
+                response = self.messages.get(timeout=1)
+            except queue.Empty:
+                response = None
+            if isinstance(response, _Failure):
+                raise GpuFailure(response.error)
+            if isinstance(response, _Result):
+                if command.get("action") == "transcribe":
+                    try:
+                        return validated_transcript(response.result)
+                    except ValueError:
+                        raise GpuFailure("Invalid GPU transcript") from None
+                return response.result
+            if isinstance(response, _Progress):
+                self.last_progress = response.progress
+            if callback:
+                callback(
+                    *self.last_progress
+                )  # Cancellation remains responsive during native inference.
+        raise GpuFailure("GPU operation exceeded the two-hour limit")
+
+    def request(
+        self, command: Mapping[str, object], callback: Progress | None = None
+    ) -> Mapping[str, object]:
         with self.guard:
             self.busy = True
             self.last_progress = (0, 0)
             try:
                 if not self.process:
                     self._start(callback)
+                if self.process is None or self.process.stdin is None:
+                    raise GpuFailure("GPU worker not connected")
                 try:
                     self.process.stdin.write(json.dumps(command) + "\n")
                     self.process.stdin.flush()
                 except (OSError, ValueError) as exc:
                     raise GpuFailure("GPU worker connection failed") from exc
-                deadline = time.monotonic() + OPERATION_TIMEOUT
-                while time.monotonic() < deadline:
-                    try:
-                        response = self.messages.get(timeout=1)
-                    except queue.Empty:
-                        response = {}
-                    if "error" in response:
-                        raise GpuFailure(response["error"])
-                    if "result" in response:
-                        return response["result"]
-                    if "progress" in response:
-                        self.last_progress = response["progress"]
-                    if callback:
-                        callback(
-                            *self.last_progress
-                        )  # Cancellation remains responsive during native inference.
-                raise GpuFailure("GPU operation exceeded the two-hour limit")
+                return self._receive(command, callback)
             except BaseException:
                 self.close()
                 raise
@@ -151,9 +205,16 @@ class GpuWorker:
                 self.busy = False
 
 
-def probe(runtime):
+def probe(runtime: Mapping[str, object]) -> ProbeResult:
     worker = GpuWorker()
     try:
-        return worker.request({"action": "probe", "runtime": dict(runtime)})
+        data = worker.request({"action": "probe", "runtime": dict(runtime)})
+        try:
+            result = _PROBE.validate_python(data, strict=True)
+        except ValueError:
+            raise GpuFailure("Invalid GPU probe response") from None
+        if result["precision"] not in result["supported"]:
+            raise GpuFailure("GPU probe returned unsupported precision")
+        return result
     finally:
         worker.dispose()

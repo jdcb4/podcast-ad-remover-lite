@@ -2,16 +2,24 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, Request
+from fastapi.responses import HTMLResponse
 
 from app.api import subscriptions
-from app.core.models import Subscription, SubscriptionCreate
+from app.core.feed import FeedManager
+from app.core.models import Subscription, SubscriptionCreate, User
 from app.web import library as web_router
 
 
 class FakeSubscriptionRepository:
     def __init__(self):
         self.created = None
+
+    def get_by_source_identity(self, source_type: str, external_id: str | None) -> None:
+        return None
+
+    def available_slug(self, slug: str, external_id: str | None) -> str:
+        return slug
 
     def get_by_url(self, url):
         return None
@@ -66,7 +74,7 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch: p
 
     monkeypatch.setattr(subscriptions, "repo", fake_repo)
     monkeypatch.setattr(
-        subscriptions.FeedManager,
+        FeedManager,
         "parse_feed",
         staticmethod(
             lambda url: ("Example", "example", "https://example.com/art.jpg", "Feed notes")
@@ -77,7 +85,7 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch: p
     created = await subscriptions.create_subscription(
         SubscriptionCreate(feed_url="https://example.com/feed.xml"),
         initial_count=3,
-        user=object(),
+        user=User(username="user", password_hash="unused"),
     )
 
     assert created.description == "Feed notes"
@@ -88,7 +96,7 @@ async def test_create_subscription_accepts_parse_feed_description(monkeypatch: p
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count", [0, 2, 10])
 async def test_create_rss_subscription_persists_requested_limit(
-    monkeypatch: pytest.MonkeyPatch, count
+    monkeypatch: pytest.MonkeyPatch, count: int
 ):
     repo = FakeSubscriptionRepository()
     processor = FakeProcessor()
@@ -108,7 +116,9 @@ async def test_create_rss_subscription_persists_requested_limit(
         ),
     )
     await subscriptions.create_subscription(
-        SubscriptionCreate(feed_url="https://example.org/rss"), initial_count=count, user=object()
+        SubscriptionCreate(feed_url="https://example.org/rss"),
+        initial_count=count,
+        user=User(username="user", password_hash="unused"),
     )
     assert repo.created["retention_limit"] == count
     assert repo.created["inherit_retention"] is False
@@ -120,23 +130,23 @@ async def test_web_add_subscription_validates_feed_url_before_placeholder_insert
     monkeypatch: pytest.MonkeyPatch,
 ):
     fake_repo = FakeSubscriptionRepository()
-    rendered = {}
+    rendered: dict[str, str | None] = {}
 
-    def fake_render_index(request, error=None):
+    def fake_render_index(request: Request, error: str | None = None) -> HTMLResponse:
         rendered["error"] = error
-        return {"error": error}
+        return HTMLResponse(error or "")
 
     monkeypatch.setattr(web_router, "sub_repo", fake_repo)
-    monkeypatch.setattr(web_router, "_render_index", fake_render_index)
+    monkeypatch.setattr(web_router, "render_index", fake_render_index)
 
     response = await web_router.add_subscription(
-        request=object(),
-        background_tasks=object(),
+        request=Request({"type": "http", "headers": []}),
+        background_tasks=BackgroundTasks(),
         feed_url="file:///etc/passwd",
-        initial_count=1,
-        user=object(),
+        initial_count="1",
+        user=User(username="user", password_hash="unused"),
     )
 
-    assert response == {"error": "Only HTTP and HTTPS URLs are supported"}
+    assert bytes(response.body) == b"Only HTTP and HTTPS URLs are supported"
     assert rendered["error"] == "Only HTTP and HTTPS URLs are supported"
     assert fake_repo.created is None

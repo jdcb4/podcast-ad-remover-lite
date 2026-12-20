@@ -1,20 +1,28 @@
 """Validated transcription preferences shared by the UI and processor."""
 
 import logging
+from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 
 
-def supported_compute_types(device="cpu"):
-    import ctranslate2
+def supported_compute_types(device: str = "cpu") -> list[str]:
+    from importlib import import_module
 
-    return sorted(set(ctranslate2.get_supported_compute_types(device, 0)) - {"auto", "default"})
+    from pydantic import TypeAdapter
+
+    ctranslate2 = import_module("ctranslate2")
+
+    return sorted(
+        TypeAdapter(set[str]).validate_python(ctranslate2.get_supported_compute_types(device, 0))
+        - {"auto", "default"}
+    )
 
 
-def cpu_compute_type(runtime):
+def cpu_compute_type(runtime: Mapping[str, object]) -> str:
     requested = runtime.get("whisper_compute_type") or "float32"
     supported = supported_compute_types()
-    if requested in supported:
+    if isinstance(requested, str) and requested in supported:
         return requested
     logger.warning("Unsupported saved CPU precision %s; using float32", requested)
     if "float32" not in supported:
@@ -22,7 +30,7 @@ def cpu_compute_type(runtime):
     return "float32"
 
 
-def provenance_matches(source, runtime):
+def provenance_matches(source: Mapping[str, object], runtime: Mapping[str, object]) -> bool:
     """Legacy transcripts are CPU/float32; explicit reuse is handled by the caller."""
     device = runtime.get("whisper_device", "cpu")
     if device == "cuda":

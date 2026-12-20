@@ -1,10 +1,11 @@
 import ipaddress
 import secrets
 import string
-from typing import Optional
+from collections.abc import Mapping
 from urllib.parse import urlparse
 
 import bcrypt
+from fastapi import Request
 
 from app.core.config import settings
 
@@ -24,7 +25,7 @@ def verify_password(password: str, password_hash: str) -> bool:
     """Verify a password against its hash."""
     try:
         return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
-    except Exception:
+    except (ValueError, TypeError):
         return False
 
 
@@ -54,7 +55,7 @@ def generate_secure_password(length: int = 16) -> str:
     return "".join(password)
 
 
-def get_client_ip(request) -> str:
+def get_client_ip(request: Request) -> str:
     """Extract client IP from request, considering proxies."""
     if settings.TRUST_PROXY_HEADERS:
         # Only trust these when a reverse proxy strips client-supplied copies.
@@ -68,7 +69,7 @@ def get_client_ip(request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _header_value(headers, name: str) -> str | None:
+def _header_value(headers: Mapping[str, str], name: str) -> str | None:
     return headers.get(name) or headers.get(name.lower()) or headers.get(name.upper())
 
 
@@ -76,20 +77,23 @@ def _normalize_origin(value: str | None) -> str | None:
     if not value:
         return None
 
-    parsed = urlparse(value.strip())
+    try:
+        parsed = urlparse(value.strip())
+        port = parsed.port
+    except ValueError:
+        return None
     if not parsed.scheme or not parsed.hostname:
         return None
 
     scheme = parsed.scheme.lower()
     hostname = parsed.hostname.lower()
-    port = parsed.port
 
     if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
         return f"{scheme}://{hostname}:{port}"
     return f"{scheme}://{hostname}"
 
 
-def get_request_base_origin(request) -> str | None:
+def get_request_base_origin(request: Request) -> str | None:
     """Return the effective request origin, optionally honoring trusted proxy headers."""
     scheme = getattr(request.url, "scheme", "http")
     host = _header_value(request.headers, "host") or getattr(request.url, "netloc", None)
@@ -107,7 +111,7 @@ def get_request_base_origin(request) -> str | None:
     return _normalize_origin(f"{scheme}://{host}")
 
 
-def is_same_origin_request(request, app_external_url: str | None = None) -> bool:
+def is_same_origin_request(request: Request, app_external_url: str | None = None) -> bool:
     """
     Validate browser-sent Origin/Referer headers for unsafe management requests.
 
@@ -138,7 +142,7 @@ def is_same_origin_request(request, app_external_url: str | None = None) -> bool
     return supplied_origin in allowed_origins
 
 
-def is_ip_allowed(ip: str, allowlist: Optional[str]) -> bool:
+def is_ip_allowed(ip: str, allowlist: str | None) -> bool:
     """Check if IP is in the allowlist."""
     if not allowlist or not allowlist.strip():
         return True  # No allowlist means all IPs allowed

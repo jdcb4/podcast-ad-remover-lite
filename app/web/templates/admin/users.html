@@ -19,6 +19,10 @@
 </div></details>
 {% else %}<p>No users yet.</p>{% endfor %}
 <details id="access-requests" {% if pending_requests %}open{% endif %}><summary>Access requests ({{ pending_requests|length }})</summary>
+<form method="post" action="/admin/access-requests/policy">
+{{ toggle('enabled','Allow access requests',settings.allow_access_requests) }}
+<p class="settings-intro">When closed, new requests are blocked. Pending requests remain available for review.</p>
+<button class="btn-secondary">Save request policy</button></form>
 {% for req in pending_requests %}<div class="setting-row"><div><strong>{{ req.username }}</strong><p>{{ req.email or '' }}</p><p>{{ req.reason or '' }}</p></div><div class="flex gap-2"><form method="post" action="/admin/access-requests/{{ req.id }}/approve"><button class="btn-secondary">Approve</button></form><form method="post" action="/admin/access-requests/{{ req.id }}/deny"><button class="btn-secondary">Deny</button></form></div></div>{% else %}<p>No pending requests.</p>{% endfor %}</details>
 <details id="authentication"><summary>Dashboard & feed access</summary>
 <form method="post" action="/admin/system/update"><div class="setting-row"><span>Settings</span><button class="btn-primary" type="submit">Save access</button></div><input type="hidden" name="section" value="access"><input type="hidden" name="redirect_to" value="/admin/users">

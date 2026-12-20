@@ -2,7 +2,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from test_processing_recovery import episodes
+from test_processing_recovery import episodes as episodes
 
 from app.core.ai_services import (
     PermanentProviderError,
@@ -13,11 +13,11 @@ from app.core.config import settings
 from app.core.provider_budget import ProviderBudgetExceeded, current_claim, provider_request
 from app.core.resource_budget import require_scratch
 from app.infra.database import get_db_connection
-from app.infra.repository import JobRepository
+from app.infra.repository import EpisodeRepository, JobRepository
 
 
 def test_provider_budget_persists_across_attempts_and_records_usage(
-    episodes, monkeypatch: pytest.MonkeyPatch
+    episodes: tuple[EpisodeRepository, JobRepository], monkeypatch: pytest.MonkeyPatch
 ):
     repo, jobs = episodes
     monkeypatch.setattr(settings, "MAX_PROVIDER_CALLS_PER_JOB", 1)
@@ -57,7 +57,7 @@ def test_retry_after_and_daily_limits_are_provider_specific():
 
 
 def test_scratch_reservations_stop_claims_and_stage_before_disk_exhaustion(
-    episodes, monkeypatch: pytest.MonkeyPatch
+    episodes: tuple[EpisodeRepository, JobRepository], monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(
         "shutil.disk_usage", lambda _: SimpleNamespace(free=settings.MIN_FREE_SPACE_BYTES + 10)

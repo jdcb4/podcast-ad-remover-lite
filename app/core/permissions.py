@@ -1,7 +1,7 @@
 """Shared ownership policy; transport-specific authentication stays at the edge."""
 
 
-def can_manage_subscription(user, sub) -> bool:
+def can_manage_subscription(user: object, sub: object) -> bool:
     if not user or not sub:
         return False
     user_id = getattr(user, "id", None)

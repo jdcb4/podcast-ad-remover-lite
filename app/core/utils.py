@@ -1,11 +1,19 @@
 import os
 import re
+from collections.abc import Mapping
+from typing import Any, Protocol
+
+
+class BaseRequest(Protocol):
+    @property
+    def base_url(self) -> object: ...
+
 
 DEFAULT_BASE_URL = "http://localhost:8000"
 
 
 def is_running_in_container() -> bool:
-    return os.path.exists("/.dockerenv") or os.environ.get("container") is not None
+    return os.path.exists("/.dockerenv") or "container" in os.environ
 
 
 def sanitize_filename(filename: str) -> str:
@@ -54,21 +62,19 @@ def sanitize_path_segment(segment: str) -> str:
     return sanitized
 
 
-def get_lan_ip():
+def get_lan_ip() -> str:
     import socket
 
     try:
         # Use a dummy connection to a public IP to find the preferred interface
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return str(s.getsockname()[0])
+    except OSError:
         return "localhost"
 
 
-def get_app_base_url(global_settings: dict, request=None) -> str:
+def get_app_base_url(global_settings: Mapping[str, Any], request: BaseRequest | None = None) -> str:
     """Consolidated logic for getting the application base URL."""
     from app.core.config import settings
 
@@ -95,15 +101,7 @@ def get_app_base_url(global_settings: dict, request=None) -> str:
     return settings.BASE_URL.rstrip("/")
 
 
-def get_global_settings():
-    from app.infra.database import get_db_connection
+def get_global_settings() -> dict[str, Any]:
+    from app.infra.settings_store import load_settings
 
-    with get_db_connection() as conn:
-        # Check if table exists first (bootstrap safety)
-        try:
-            row = conn.execute("SELECT * FROM app_settings WHERE id = 1").fetchone()
-            if row:
-                return dict(row)
-        except Exception:
-            pass
-    return {}
+    return load_settings()

@@ -16,8 +16,6 @@
     ]
   },
   "include": [
-    "app/web/static/js/**/*.js",
-    "app/web/static/js/**/*.d.ts",
     "tests/**/*.cjs",
     "scripts/**/*.cjs",
     "tailwind.config.js"

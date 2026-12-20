@@ -1,7 +1,37 @@
 import re
+from typing import NotRequired, TypedDict
 from urllib.parse import quote
 
-SUBSCRIBE_CLIENTS = {
+
+class SubscribeClient(TypedDict):
+    label: str
+    title: str
+    intro: str
+    steps_title: str
+    steps: list[str]
+    app_url: NotRequired[str]
+    app_link_label: NotRequired[str]
+
+
+class SubscribeInstruction(SubscribeClient):
+    key: str
+    feed_url: str
+    best_effort_url: str | None
+
+
+class SubscriptionLinks(TypedDict):
+    rss: str
+    direct: str
+    apps: str
+    apple: str
+    pocket_casts: str
+    overcast: str
+    castbox: str
+    podcast_addict: str
+    app_links: list[dict[str, str]]
+
+
+SUBSCRIBE_CLIENTS: dict[str, SubscribeClient] = {
     "apps": {
         "label": "Use your favourite app",
         "title": "Use your favourite podcast app",
@@ -92,26 +122,28 @@ def subscribe_instruction_url(client_key: str, rss_url: str) -> str:
     return f"/subscribe/{client_key}?url={_encoded_url(rss_url)}"
 
 
-def build_subscription_links(rss_url: str) -> dict:
+def build_subscription_links(rss_url: str) -> SubscriptionLinks:
     encoded_rss_url = _encoded_url(rss_url)
-    links = {
+    apps = subscribe_instruction_url("apps", rss_url)
+    return {
         "rss": rss_url,
         "direct": rss_url,
-        "apps": subscribe_instruction_url("apps", rss_url),
+        "apps": apps,
         "apple": subscribe_instruction_url("apple", rss_url),
         "pocket_casts": subscribe_instruction_url("pocket_casts", rss_url),
         "overcast": f"overcast://x-callback-url/add?url={encoded_rss_url}",
         "castbox": subscribe_instruction_url("castbox", rss_url),
         "podcast_addict": subscribe_instruction_url("podcast_addict", rss_url),
+        "app_links": [
+            {"key": "direct", "label": "Direct link", "url": rss_url, "target": "_blank"},
+            {"key": "apps", "label": "Use your favourite app", "url": apps},
+        ],
     }
-    links["app_links"] = [
-        {"key": "direct", "label": "Direct link", "url": links["direct"], "target": "_blank"},
-        {"key": "apps", "label": "Use your favourite app", "url": links["apps"]},
-    ]
-    return links
 
 
-def build_subscribe_instruction_context(client_key: str, feed_url: str) -> dict | None:
+def build_subscribe_instruction_context(
+    client_key: str, feed_url: str
+) -> SubscribeInstruction | None:
     client = SUBSCRIBE_CLIENTS.get(client_key)
     if not client:
         return None

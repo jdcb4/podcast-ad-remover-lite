@@ -12,48 +12,102 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from typing import Annotated, Literal
 
 import httpx
 from filelock import FileLock
+from pydantic import ConfigDict, Field, TypeAdapter, with_config
+from typing_extensions import TypedDict
 
 from app.core.config import settings
 from app.infra.database import get_db_connection
 
-MANIFEST = json.loads(Path(__file__).with_name("cuda_bundle.json").read_text())
+
+class FileSpec(TypedDict):
+    size: Annotated[int, Field(ge=0)]
+    sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
-def root():
+class Package(FileSpec):
+    name: str
+    version: str
+    url: str
+
+
+class Manifest(TypedDict):
+    id: Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]+$")]
+    ctranslate2: str
+    packages: Annotated[list[Package], Field(min_length=1)]
+
+
+@with_config(ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True))
+class Status(TypedDict, total=False):
+    phase: Literal["idle", "checking", "downloading", "validating", "ready", "failed"]
+    message: str
+    effective_device: Literal["cpu", "cuda"]
+    effective_compute_type: str | None
+    validated_config: dict[str, str | int | None]
+    downloaded: int
+    bundle: str
+    probe_requested: bool
+    disabled: bool
+    supported: list[str]
+
+
+_STATUS = TypeAdapter(Status)
+_INVENTORY = TypeAdapter(dict[str, FileSpec])
+MANIFEST = TypeAdapter(Manifest).validate_json(
+    Path(__file__).with_name("cuda_bundle.json").read_bytes(), strict=True
+)
+
+
+def root() -> Path:
     return Path(settings.DATA_DIR) / "runtimes" / "cuda"
 
 
-def bundle():
+def bundle() -> Path:
     return root() / MANIFEST["id"]
 
 
-def lock(name, timeout=0):
+def lock(name: str, timeout: float = 0) -> FileLock:
     root().mkdir(parents=True, exist_ok=True)
     return FileLock(str(root() / (name + ".lock")), timeout=timeout, thread_local=False)
 
 
-def state():
+def _status(serialized: object) -> dict[str, object]:
+    if isinstance(serialized, str):
+        try:
+            return dict(_STATUS.validate_json(serialized))
+        except ValueError:
+            pass
+    # A damaged derived status must never advertise working hardware.
+    return {
+        "disabled": True,
+        "phase": "failed",
+        "message": "GPU status unavailable. Run GPU setup again.",
+    }
+
+
+def state() -> dict[str, object]:
     with get_db_connection() as conn:
         row = conn.execute("SELECT state_json FROM cuda_runtime WHERE id=1").fetchone()
-    return json.loads(row[0]) if row else {}
+    return _status(row[0]) if row else {}
 
 
-def update_state(**changes):
+def update_state(**changes: object) -> None:
     with get_db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT state_json FROM cuda_runtime WHERE id=1").fetchone()
-        value = json.loads(row[0]) if row else {}
+        value = _status(row[0]) if row else {}
         value.update(changes)
+        _STATUS.validate_python(value)
         conn.execute(
             "INSERT OR REPLACE INTO cuda_runtime(id,state_json) VALUES(1,?)", (json.dumps(value),)
         )
         conn.commit()
 
 
-def prerequisites():
+def prerequisites() -> None:
     if platform.system() != "Linux" or platform.machine().lower() not in {"x86_64", "amd64"}:
         raise RuntimeError(
             "GPU setup requires a Linux x86-64 container (Linux Docker or Windows Docker Desktop with WSL2)."
@@ -75,14 +129,21 @@ def prerequisites():
         )
 
 
-def installed(verify=False):
+def _matches_digest(path: Path, digest: str) -> bool:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+
+
+def installed(verify: bool = False) -> bool:
     try:
-        marker = json.loads((bundle() / "installed.json").read_text())
+        marker: object = json.loads((bundle() / "installed.json").read_text())
         if marker != MANIFEST or not all(
             (bundle() / "nvidia" / name / "lib").is_dir() for name in ("cublas", "cudnn")
         ):
             return False
-        inventory = json.loads((bundle() / "inventory.json").read_text())
+        inventory = _INVENTORY.validate_json(
+            (bundle() / "inventory.json").read_bytes(), strict=True
+        )
         if not inventory:
             return False
         for name, expected in inventory.items():
@@ -92,16 +153,14 @@ def installed(verify=False):
                 or file.stat().st_size != expected["size"]
             ):
                 return False
-            if verify:
-                with file.open("rb") as stream:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected["sha256"]:
-                        return False
+            if verify and not _matches_digest(file, expected["sha256"]):
+                return False
         return True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 
 
-def worker_environment():
+def worker_environment() -> dict[str, str]:
     env = os.environ.copy()
     libraries = [str(bundle() / "nvidia" / name / "lib") for name in ("cublas", "cudnn")]
     env["LD_LIBRARY_PATH"] = os.pathsep.join(libraries + [env.get("LD_LIBRARY_PATH", "")])
@@ -109,7 +168,7 @@ def worker_environment():
     return env
 
 
-def extract_wheel(wheel, destination):
+def extract_wheel(wheel: Path, destination: Path) -> None:
     """Extract only inert wheel files; no setup scripts or arbitrary pip resolution."""
     with zipfile.ZipFile(wheel) as archive:
         total = 0
@@ -125,7 +184,41 @@ def extract_wheel(wheel, destination):
         archive.extractall(destination)
 
 
-def install_bundle():
+def _download_package(
+    client: httpx.Client,
+    package: Package,
+    stage: Path,
+    payload: Path,
+    deadline: float,
+    downloaded: int,
+) -> int:
+    if not package["url"].startswith("https://files.pythonhosted.org/"):
+        raise ValueError("Untrusted CUDA package location")
+    wheel = stage / "package.whl"
+    digest = hashlib.sha256()
+    size = 0
+    with client.stream("GET", package["url"]) as response, wheel.open("wb") as output:
+        response.raise_for_status()
+        last_update = 0
+        for data in response.iter_bytes(1024 * 1024):
+            if time.monotonic() > deadline:
+                raise TimeoutError("CUDA download exceeded one hour; retry setup.")
+            size += len(data)
+            if size > package["size"]:
+                raise ValueError("CUDA download exceeds expected size")
+            output.write(data)
+            digest.update(data)
+            if time.monotonic() - last_update > 1:
+                update_state(downloaded=downloaded + size)
+                last_update = time.monotonic()
+    if size != package["size"] or digest.hexdigest() != package["sha256"]:
+        raise ValueError("CUDA package checksum mismatch; download discarded")
+    extract_wheel(wheel, payload)
+    wheel.unlink()
+    return size
+
+
+def install_bundle() -> None:
     """Caller owns setup.lock. A failed download cannot replace a working bundle."""
     prerequisites()
     if installed(verify=True):
@@ -153,31 +246,10 @@ def install_bundle():
         payload.mkdir()
         with httpx.Client(timeout=60, follow_redirects=False) as client:
             for package in MANIFEST["packages"]:
-                if not package["url"].startswith("https://files.pythonhosted.org/"):
-                    raise ValueError("Untrusted CUDA package location")
-                wheel = stage / "package.whl"
-                digest = hashlib.sha256()
-                size = 0
-                with client.stream("GET", package["url"]) as response, wheel.open("wb") as output:
-                    response.raise_for_status()
-                    last_update = 0
-                    for data in response.iter_bytes(1024 * 1024):
-                        if time.monotonic() > deadline:
-                            raise TimeoutError("CUDA download exceeded one hour; retry setup.")
-                        size += len(data)
-                        if size > package["size"]:
-                            raise ValueError("CUDA download exceeds expected size")
-                        output.write(data)
-                        digest.update(data)
-                        if time.monotonic() - last_update > 1:
-                            update_state(downloaded=downloaded + size)
-                            last_update = time.monotonic()
-                if size != package["size"] or digest.hexdigest() != package["sha256"]:
-                    raise ValueError("CUDA package checksum mismatch; download discarded")
-                extract_wheel(wheel, payload)
-                wheel.unlink()
-                downloaded += size
-        inventory = {}
+                downloaded += _download_package(
+                    client, package, stage, payload, deadline, downloaded
+                )
+        inventory: dict[str, FileSpec] = {}
         for file in payload.rglob("*"):
             if file.is_file():
                 with file.open("rb") as stream:

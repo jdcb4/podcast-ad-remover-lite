@@ -333,6 +333,11 @@ def fixture_analysis(units, ad_id=None):
         "segments": rows,
         "summary": summary,
         "response": response,
-        "provider": "fixture",
+        "provider": "gemini",
+        "summary_error": None,
+        "summary_retry_at": None,
+        "schema_version": timeline.SCHEMA_VERSION,
+        "prompt_version": timeline.PROMPT_VERSION,
+        "output_mode": "json_schema",
         "model": "fixture",
     }

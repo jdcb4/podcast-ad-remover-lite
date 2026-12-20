@@ -6,7 +6,21 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Mapping, Sequence
+from typing import Never, TypeGuard
 
+from pydantic import TypeAdapter
+
+from app.core.processing_contracts import (
+    Classification,
+    Cut,
+    EditPolicy,
+    ModelSettings,
+    Snapshot,
+    TimedText,
+    validate_snapshot,
+    validated_transcript,
+)
 from app.core.transcript_segments import combine_segments, overlap_groups
 
 WORKFLOWS = {"complete_timeline"}
@@ -59,7 +73,7 @@ OUTPUT
 Return only a JSON object with segments and summary. Each segment has first_id, last_id, label and reason. No markdown or surrounding prose.
 """
 
-SCHEMA = {
+SCHEMA: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
@@ -81,7 +95,7 @@ SCHEMA = {
     },
     "required": ["segments", "summary"],
 }
-SUMMARY_SCHEMA = {
+SUMMARY_SCHEMA: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {"summary": {"type": "string"}},
@@ -110,18 +124,19 @@ class TimelineError(ValueError):
     """An incomplete or unusable timeline must never be treated as no cuts."""
 
 
-def definitions(settings: dict) -> dict:
-    overrides = settings.get("timeline_definitions") or {}
+def definitions(settings: Mapping[str, object]) -> dict[str, str]:
+    overrides: object = settings.get("timeline_definitions") or dict[str, str]()
     if isinstance(overrides, str):
         overrides = json.loads(overrides)
-    if not isinstance(overrides, dict) or set(overrides) - set(DEFINITIONS):
+    overrides = TypeAdapter(dict[str, str]).validate_python(overrides, strict=True)
+    if set(overrides) - set(DEFINITIONS):
         raise ValueError("Unknown classification category")
-    if any(not isinstance(v, str) or len(v) > 10000 for v in overrides.values()):
+    if any(len(v) > 10000 for v in overrides.values()):
         raise ValueError("Each category definition must be text of at most 10000 characters")
     return {k: overrides.get(k, "").strip() or default for k, default in DEFINITIONS.items()}
 
 
-def build_prompt(settings: dict, custom_instructions: str | None = None) -> str:
+def build_prompt(settings: Mapping[str, object], custom_instructions: str | None = None) -> str:
     custom = ""
     if custom_instructions:
         custom = (
@@ -135,33 +150,49 @@ def build_prompt(settings: dict, custom_instructions: str | None = None) -> str:
     )
 
 
-def make_snapshot(subscription: dict, settings: dict) -> dict:
+def make_snapshot(subscription: Mapping[str, object], settings: Mapping[str, object]) -> Snapshot:
     """Freeze the single supported classification workflow without credentials."""
     workflow = "complete_timeline"
-    options = {
-        field: bool(subscription.get(field, label in {"Ad", "Promo", "NonEditorialNonSpeech"}))
-        for label, field in CUT_FIELDS.items()
-    }
+    options: dict[str, bool | int] = {}
+    for label, field in CUT_FIELDS.items():
+        value = subscription.get(field, label in {"Ad", "Promo", "NonEditorialNonSpeech"})
+        if not isinstance(value, int) or value not in (0, 1):
+            raise ValueError("Invalid cut preference")
+        options[field] = bool(value)
+    custom = subscription.get("custom_instructions")
+    if custom is not None and not isinstance(custom, str):
+        raise ValueError("Invalid podcast instructions")
     options["minimum_retained_seconds"] = 10
-    return {
-        "version": 1,
-        "workflow": workflow,
-        "prompt_version": PROMPT_VERSION,
-        "schema_version": SCHEMA_VERSION,
-        "prompt": build_prompt(settings, subscription.get("custom_instructions")),
-        "summary_instructions": settings.get("timeline_summary_instructions") or SUMMARY_DEFAULT,
-        "settings": model_settings(settings),
-        "options": options,
-    }
+    return validate_snapshot(
+        {
+            "version": 1,
+            "workflow": workflow,
+            "prompt_version": PROMPT_VERSION,
+            "schema_version": SCHEMA_VERSION,
+            "prompt": build_prompt(settings, custom),
+            "summary_instructions": settings.get("timeline_summary_instructions")
+            or SUMMARY_DEFAULT,
+            "settings": model_settings(settings),
+            "options": options,
+        }
+    )
 
 
-def model_settings(settings: dict) -> dict:
+def model_settings(settings: Mapping[str, object]) -> ModelSettings:
     """Resolve model defaults now, without creating a client or copying credentials."""
     from app.core.model_defaults import MODEL_DEFAULTS
     from app.core.provider_settings import model_selection
 
     result = {k: settings[k] for k in MODEL_SETTINGS if k in settings}
     provider = result.get("active_ai_provider") or "gemini"
+    if not isinstance(provider, str) or provider not in {
+        "gemini",
+        "openai",
+        "openrouter",
+        "anthropic",
+        "custom",
+    }:
+        raise ValueError("Unknown classification provider")
     field, default = {
         "gemini": ("ai_model_cascade", MODEL_DEFAULTS["gemini"]),
         "openai": ("openai_model", ["gpt-4o"]),
@@ -172,11 +203,11 @@ def model_settings(settings: dict) -> dict:
     result["active_ai_provider"] = provider
     result[field] = json.dumps(model_selection(result.get(field), default))
     result["timeline_output_mode"] = "strict"
-    return result
+    return TypeAdapter(ModelSettings).validate_python(result)
 
 
-def threshold(value) -> float:
-    if isinstance(value, bool):
+def threshold(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise ValueError("Short-island threshold must be a number of seconds")
     number = float(value)
     if not math.isfinite(number) or not 0 <= number <= 600:
@@ -184,12 +215,19 @@ def threshold(value) -> float:
     return number
 
 
-def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], list[dict]]:
+def prepare_timeline(
+    transcript: object, duration: float
+) -> tuple[list[TimedText], list[dict[str, object]]]:
     """Partition the actual audio duration; retain original transcript separately."""
     if not math.isfinite(duration) or duration <= 0:
         raise TimelineError("A positive measured audio duration is required")
-    segments, notes = [], []
-    for i, source in enumerate(transcript.get("segments", [])):
+    segments: list[TimedText] = []
+    notes: list[dict[str, object]] = []
+    try:
+        checked = validated_transcript(transcript)
+    except ValueError as error:
+        raise TimelineError("Invalid transcript timestamps or text") from error
+    for i, source in enumerate(checked["segments"]):
         try:
             start, end = float(source["start"]), float(source["end"])
         except (KeyError, TypeError, ValueError) as error:
@@ -214,13 +252,14 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
                 "source_index": i,
             }
         )
-    for previous, current in zip(segments, segments[1:]):
+    for previous, current in zip(segments, segments[1:], strict=False):
         if current["start"] < previous["start"]:
             raise TimelineError("Transcript items are out of chronological order")
-    normalized = []
+    normalized: list[TimedText] = []
     for group in overlap_groups(segments):
-        candidates, adjustments = [dict(s) for s in group], []
-        for previous, current in zip(candidates, candidates[1:]):
+        candidates = [s.copy() for s in group]
+        adjustments: list[dict[str, object]] = []
+        for previous, current in zip(candidates, candidates[1:], strict=False):
             if current["start"] < previous["end"] - 1e-7:
                 boundary = (current["start"] + previous["end"]) / 2
                 if boundary >= current["end"] or boundary <= previous["start"]:
@@ -228,7 +267,7 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
                     # midpoint would erase an item or move it beyond its timing.
                     # Preserve this entire connected span as one item instead.
                     combined = combine_segments(group)
-                    indices = [s["source_index"] for s in group]
+                    indices = [s.get("source_index", 0) for s in group]
                     combined["source_indices"] = indices
                     normalized.append(combined)
                     notes.append(
@@ -242,7 +281,7 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
                     break
                 adjustments.append(
                     {
-                        "source_index": current["source_index"],
+                        "source_index": current.get("source_index"),
                         "reason": "Overlapping segment seam split at midpoint; text unchanged",
                         "boundary": boundary,
                     }
@@ -252,7 +291,8 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
             normalized.extend(candidates)
             notes.extend(adjustments)
     segments = normalized
-    units, cursor = [], 0.0
+    units: list[TimedText] = []
+    cursor = 0.0
     for segment in segments:
         if segment["start"] > cursor + 1e-7:
             units.append({"kind": "GAP", "start": cursor, "end": segment["start"], "text": ""})
@@ -271,7 +311,7 @@ def prepare_timeline(transcript: dict, duration: float) -> tuple[list[dict], lis
     return units, notes
 
 
-def source_message(units: list[dict], duration: float, metadata: dict) -> str:
+def source_message(units: list[TimedText], duration: float, metadata: Mapping[str, object]) -> str:
     from app.core.config import settings
 
     if settings.CLOUD_AUDIO:
@@ -281,7 +321,7 @@ def source_message(units: list[dict], duration: float, metadata: dict) -> str:
                 "duration_seconds": round(duration, 2),
                 "columns": ["id", "start_seconds", "end_seconds", "text (null = GAP)"],
                 "timeline": [
-                    [u["id"], round(u["start"], 2), round(u["end"], 2), u["text"] or None]
+                    [u.get("id"), round(u["start"], 2), round(u["end"], 2), u["text"] or None]
                     for u in units
                 ],
             },
@@ -307,18 +347,18 @@ def source_message(units: list[dict], duration: float, metadata: dict) -> str:
     )
 
 
-def decode_json(text):
+def decode_json(text: str) -> dict[str, object]:
     """Unwrap one valid object, without repairing JSON syntax or guessing fields."""
 
-    def pairs(items):
-        result = {}
+    def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
         for key, value in items:
             if key in result:
                 raise ValueError("Duplicate JSON key")
             result[key] = value
         return result
 
-    def invalid_constant(value):
+    def invalid_constant(_value: str) -> Never:
         raise ValueError("Non-finite JSON number")
 
     decoder = json.JSONDecoder(object_pairs_hook=pairs, parse_constant=invalid_constant)
@@ -334,49 +374,43 @@ def decode_json(text):
         raise ValueError("Ambiguous JSON objects")
     if not isinstance(payload, dict):
         raise ValueError("Expected JSON object")
-    return payload
+    return TypeAdapter(dict[str, object]).validate_python(payload, strict=True)
 
 
-def parse_response(text: str, units: list[dict]) -> tuple[list[dict], str | None]:
+def parse_response(text: str, units: list[TimedText]) -> tuple[list[Cut], str | None]:
     try:
         payload = decode_json(text)
     except (ValueError, TypeError) as error:
         raise TimelineError("Classification did not contain a complete JSON object") from error
-    if (
-        not isinstance(payload, dict)
-        or set(payload) - {"segments", "summary"}
-        or not isinstance(payload.get("segments"), list)
-    ):
+    if set(payload) - {"segments", "summary"}:
         raise TimelineError("Classification must contain segments and summary")
-    cursor, result = 1, []
-    for row in payload["segments"]:
-        if not isinstance(row, dict) or set(row) != {"first_id", "last_id", "label", "reason"}:
-            raise TimelineError("Each range must have exactly first_id, last_id, label and reason")
+    try:
+        rows = TypeAdapter(list[Classification]).validate_python(
+            payload.get("segments"), strict=True
+        )
+    except ValueError as error:
+        raise TimelineError(
+            "Each range must have exactly first_id, last_id, label and reason"
+        ) from error
+    cursor = 1
+    result: list[Cut] = []
+    for row in rows:
         first, last = row["first_id"], row["last_id"]
-        if (
-            type(first) is not int
-            or type(last) is not int
-            or first != cursor
-            or last < first
-            or last > len(units)
-        ):
+        if first != cursor or last < first or last > len(units):
             raise TimelineError(
                 f"Expected an ordered range starting at ID {cursor}, ending no later than {len(units)}"
             )
-        if (
-            not isinstance(row["label"], str)
-            or row["label"] not in DEFINITIONS
-            or not isinstance(row["reason"], str)
-        ):
+        if row["label"] not in DEFINITIONS:
             raise TimelineError("Unknown category or invalid reason")
         result.append({**row, "start": units[first - 1]["start"], "end": units[last - 1]["end"]})
         cursor = last + 1
     if cursor != len(units) + 1:
         raise TimelineError(f"Incomplete timeline: expected coverage through ID {len(units)}")
-    return result, payload.get("summary")
+    summary = payload.get("summary")
+    return result, summary if isinstance(summary, str) else None
 
 
-def valid_summary(value) -> bool:
+def valid_summary(value: object) -> TypeGuard[str]:
     if not isinstance(value, str) or not value.startswith("This episode includes"):
         return False
     # Avoid treating common names/initialisms as sentence boundaries.
@@ -386,7 +420,7 @@ def valid_summary(value) -> bool:
     return 2 <= len(sentences) <= 3
 
 
-def cache_key(fingerprint: str, transcript: dict, duration: float, snapshot: dict) -> str:
+def cache_key(fingerprint: str, transcript: object, duration: float, snapshot: Snapshot) -> str:
     # Deliberately exclude cut preferences and the short-island threshold.
     value = [
         fingerprint,
@@ -402,8 +436,8 @@ def cache_key(fingerprint: str, transcript: dict, duration: float, snapshot: dic
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def union(intervals: list[dict]) -> list[dict]:
-    result = []
+def union(intervals: Sequence[Cut]) -> list[Cut]:
+    result: list[Cut] = []
     for interval in sorted(intervals, key=lambda r: r["start"]):
         start, end = interval["start"], interval["end"]
         if end <= start:
@@ -416,19 +450,21 @@ def union(intervals: list[dict]) -> list[dict]:
 
 
 def apply_preferences(
-    classifications: list[dict], options: dict, external_cuts: list[dict] | None = None
-) -> dict:
+    classifications: list[Cut],
+    options: Mapping[str, object],
+    external_cuts: list[Cut] | None = None,
+) -> EditPolicy:
     selected = [label for label, field in CUT_FIELDS.items() if options.get(field)]
-    model_cuts = [
+    model_cuts: list[Cut] = [
         {**r, "source": "llm", "sources": ["llm"]}
         for r in classifications
-        if r["label"] in selected
+        if r.get("label") in selected
     ]
     external = external_cuts or []
     base = union(model_cuts + external)
     minimum = threshold(options.get("minimum_retained_seconds", 10))
-    islands = []
-    for left, right in zip(base, base[1:]):
+    islands: list[Cut] = []
+    for left, right in zip(base, base[1:], strict=False):
         gap = right["start"] - left["end"]
         if minimum and 0 < round(gap, 6) < minimum:
             islands.append(
@@ -442,7 +478,7 @@ def apply_preferences(
                 }
             )
     evidence = model_cuts + external + islands
-    final = []
+    final: list[Cut] = []
     for r in union(base + islands):
         overlapping = [e for e in evidence if e["start"] < r["end"] and e["end"] > r["start"]]
         sources = sorted(

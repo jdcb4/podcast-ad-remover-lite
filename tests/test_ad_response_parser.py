@@ -1,8 +1,11 @@
 import pytest
 
 from app.core import timeline
+from app.core.processing_contracts import TimedText
 
-UNITS = [{"id": 1, "start": 0, "end": 5, "kind": "TRANSCRIBED", "text": "Discussion"}]
+UNITS: list[TimedText] = [
+    {"id": 1, "start": 0, "end": 5, "kind": "TRANSCRIBED", "text": "Discussion"}
+]
 VALID = '{"segments":[{"first_id":1,"last_id":1,"label":"Content","reason":"Discussion"}],"summary":null}'
 
 

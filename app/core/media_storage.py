@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import os
 import shutil
+import sqlite3
 import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
@@ -26,11 +27,11 @@ class StorageUnavailable(RuntimeError):
 ACTIVE = {"waiting", "copying", "cleaning", "paused", "error", "cancelling"}
 
 
-def lock():
+def lock() -> FileLock:
     return FileLock(str(Path(settings.DATA_DIR) / ".media-storage.lock"), timeout=1)
 
 
-def safe_path(root, key):
+def safe_path(root: str | Path, key: str) -> Path:
     parts = PurePosixPath(key).parts
     # Colons are valid in legacy RSS GUID directories on Linux (BBC/SoundCloud).
     # Reject Windows drives on every platform, and ADS syntax on Windows only.
@@ -50,7 +51,7 @@ def safe_path(root, key):
     return path
 
 
-def key_for(path):
+def key_for(path: str | Path) -> str:
     root = Path(settings.PODCASTS_DIR).resolve()
     path = Path(path).absolute()
     if path.resolve() != path:
@@ -58,7 +59,7 @@ def key_for(path):
     return path.relative_to(root).as_posix()
 
 
-def state(conn=None):
+def state(conn: sqlite3.Connection | None = None) -> dict[str, object]:
     if conn is None:
         with get_db_connection() as db:
             return state(db)
@@ -74,7 +75,7 @@ def state(conn=None):
     return dict(row)
 
 
-def volume(check_write=False):
+def volume(check_write: bool = False) -> Path:
     if not settings.MEDIA_DIR:
         raise StorageUnavailable(
             "Set MEDIA_DIR and mount the destination before enabling separate audio storage."
@@ -95,15 +96,14 @@ def volume(check_write=False):
         )
     current = state()
     marker = root / ".par-media-volume"
-    if current["volume_id"]:
-        if (
-            not marker.is_file()
-            or marker.is_symlink()
-            or marker.read_text().strip() != current["volume_id"]
-        ):
-            raise StorageUnavailable(
-                "Media volume identity does not match. Restore the correct mount; no local fallback is used."
-            )
+    if current["volume_id"] and (
+        not marker.is_file()
+        or marker.is_symlink()
+        or marker.read_text().strip() != current["volume_id"]
+    ):
+        raise StorageUnavailable(
+            "Media volume identity does not match. Restore the correct mount; no local fallback is used."
+        )
     if check_write:
         fd, name = tempfile.mkstemp(prefix=".par-probe-", dir=root)
         try:
@@ -115,7 +115,7 @@ def volume(check_write=False):
     return root
 
 
-def enable():
+def enable() -> None:
     with lock():
         root = volume(check_write=True)
         current = state()
@@ -136,7 +136,7 @@ def enable():
             conn.commit()
 
 
-def processing_blocked(conn):
+def processing_blocked(conn: sqlite3.Connection) -> bool:
     current = state(conn)
     if current["status"] in ACTIVE:
         return True
@@ -150,7 +150,7 @@ def processing_blocked(conn):
     return False
 
 
-def resolve(key):
+def resolve(key: str) -> Path:
     legacy = safe_path(settings.PODCASTS_DIR, key)
     # Some lightweight route tests use an empty database. Never create schema here.
     if not Path(settings.DB_PATH).is_file():
@@ -162,7 +162,7 @@ def resolve(key):
     return safe_path(volume() / "audio", key) if row else legacy
 
 
-def digest(path):
+def digest(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
         for block in iter(lambda: f.read(1024 * 1024), b""):
@@ -170,7 +170,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def copy_audio(source, *, retain=True):
+def copy_audio(source: Path, *, retain: bool = True) -> str:
     """Caller holds the storage lock. Commit mapping only after verified final copy."""
     root = volume()
     key = key_for(source)
@@ -211,7 +211,7 @@ def copy_audio(source, *, retain=True):
     return key
 
 
-def stage_publication(path):
+def stage_publication(path: str | Path) -> bool:
     """Keep the working output until the episode's normal fenced commit succeeds."""
     current = state()
     if not settings.MEDIA_DIR and not current["volume_id"]:
@@ -223,7 +223,7 @@ def stage_publication(path):
     return True
 
 
-def remove_original(key):
+def remove_original(key: str) -> None:
     with get_db_connection() as conn:
         row = conn.execute("SELECT * FROM media_files WHERE path=?", (key,)).fetchone()
     if not row:
@@ -245,7 +245,7 @@ def remove_original(key):
         conn.commit()
 
 
-def inventory():
+def inventory() -> list[tuple[str, int]]:
     """Published current audio and immutable older revisions, never retry inputs."""
     with get_db_connection() as conn:
         rows = conn.execute(
@@ -258,7 +258,7 @@ def inventory():
         candidates.add(marker.parent / "processed.mp3")
     # Pre-attempt layouts published processed.mp3 directly in the episode directory.
     candidates.update(root.glob("*/*/processed.mp3"))
-    result = []
+    result: list[tuple[str, int]] = []
     for path in sorted(candidates):
         key = key_for(path)
         if key in known:
@@ -271,7 +271,7 @@ def inventory():
     return result
 
 
-def preview():
+def preview() -> dict[str, int | bool]:
     root = volume(check_write=True)
     files = inventory()
     total = sum(size for _, size in files)
@@ -284,7 +284,7 @@ def preview():
     }
 
 
-def start(operation="copy"):
+def start(operation: str = "copy") -> None:
     if operation not in {"copy", "cleanup"}:
         raise ValueError("Unknown storage operation")
     with lock(), get_db_connection() as conn:
@@ -303,7 +303,7 @@ def start(operation="copy"):
         conn.commit()
 
 
-def control(action):
+def control(action: str) -> None:
     with get_db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = state(conn)
@@ -324,7 +324,7 @@ def control(action):
         conn.commit()
 
 
-def status():
+def status() -> dict[str, object]:
     current = state()
     with get_db_connection() as conn:
         rows = conn.execute(
@@ -351,7 +351,62 @@ def status():
     return current
 
 
-def step():
+def _prepare_manifest(operation: object) -> None:
+    with get_db_connection() as conn:
+        if conn.execute("SELECT 1 FROM jobs WHERE status='running'").fetchone():
+            return
+    from app.infra.backup import backup_database
+
+    backup = Path(settings.DATA_DIR) / "backups" / f"before-media-{uuid4().hex}.db"
+    backup_database(settings.DB_PATH, backup)
+    if operation == "copy":
+        files = inventory()
+        if (
+            shutil.disk_usage(volume()).free
+            < sum(s for _, s in files) + settings.MIN_FREE_SPACE_BYTES
+        ):
+            raise StorageUnavailable("Insufficient space for the complete migration.")
+    else:
+        with get_db_connection() as conn:
+            files = [
+                (r["path"], r["size"])
+                for r in conn.execute("SELECT * FROM media_files WHERE original_retained=1")
+            ]
+    with get_db_connection() as conn:
+        conn.executemany("INSERT INTO media_migration_items(path,size) VALUES (?,?)", files)
+        # A concurrent Pause/Cancel must not be overwritten.
+        conn.execute(
+            "UPDATE media_storage SET backup_path=?, status=CASE WHEN status='waiting' THEN ? ELSE status END WHERE id=1",
+            (
+                str(backup),
+                "copying" if operation == "copy" else "cleaning",
+            ),
+        )
+        conn.commit()
+
+
+def _process_item(operation: object) -> None:
+    with get_db_connection() as conn:
+        item = conn.execute(
+            "SELECT * FROM media_migration_items WHERE done=0 ORDER BY path LIMIT 1"
+        ).fetchone()
+    if item:
+        if operation == "copy":
+            copy_audio(safe_path(settings.PODCASTS_DIR, item["path"]))
+        else:
+            remove_original(item["path"])
+        with get_db_connection() as conn:
+            conn.execute("UPDATE media_migration_items SET done=1 WHERE path=?", (item["path"],))
+            conn.commit()
+    else:
+        with get_db_connection() as conn:
+            conn.execute(
+                "UPDATE media_storage SET status='complete' WHERE id=1 AND status IN ('copying','cleaning')"
+            )
+            conn.commit()
+
+
+def step() -> None:
     """One durable item per tick. File lock serializes CLI and all web workers."""
     try:
         with lock():
@@ -368,64 +423,9 @@ def step():
             try:
                 volume(check_write=True)
                 if current["status"] == "waiting":
-                    with get_db_connection() as conn:
-                        if conn.execute("SELECT 1 FROM jobs WHERE status='running'").fetchone():
-                            return
-                    from app.infra.backup import backup_database
-
-                    backup = Path(settings.DATA_DIR) / "backups" / f"before-media-{uuid4().hex}.db"
-                    backup_database(settings.DB_PATH, backup)
-                    if current["operation"] == "copy":
-                        files = inventory()
-                        if (
-                            shutil.disk_usage(volume()).free
-                            < sum(s for _, s in files) + settings.MIN_FREE_SPACE_BYTES
-                        ):
-                            raise StorageUnavailable(
-                                "Insufficient space for the complete migration."
-                            )
-                    else:
-                        with get_db_connection() as conn:
-                            files = [
-                                (r["path"], r["size"])
-                                for r in conn.execute(
-                                    "SELECT * FROM media_files WHERE original_retained=1"
-                                )
-                            ]
-                    with get_db_connection() as conn:
-                        conn.executemany(
-                            "INSERT INTO media_migration_items(path,size) VALUES (?,?)", files
-                        )
-                        # A concurrent Pause/Cancel must not be overwritten.
-                        conn.execute(
-                            "UPDATE media_storage SET backup_path=?, status=CASE WHEN status='waiting' THEN ? ELSE status END WHERE id=1",
-                            (
-                                str(backup),
-                                "copying" if current["operation"] == "copy" else "cleaning",
-                            ),
-                        )
-                        conn.commit()
-                    return
-                with get_db_connection() as conn:
-                    item = conn.execute(
-                        "SELECT * FROM media_migration_items WHERE done=0 ORDER BY path LIMIT 1"
-                    ).fetchone()
-                if item:
-                    if current["operation"] == "copy":
-                        copy_audio(safe_path(settings.PODCASTS_DIR, item["path"]))
-                    else:
-                        remove_original(item["path"])
-                    with get_db_connection() as conn:
-                        conn.execute(
-                            "UPDATE media_migration_items SET done=1 WHERE path=?", (item["path"],)
-                        )
-                        conn.commit()
+                    _prepare_manifest(current["operation"])
                 else:
-                    with get_db_connection() as conn:
-                        conn.execute(
-                            "UPDATE media_storage SET status='complete' WHERE id=1 AND status IN ('copying','cleaning')"
-                        )
-                        conn.commit()
+                    _process_item(current["operation"])
             except (OSError, ValueError, StorageUnavailable) as exc:
                 with get_db_connection() as conn:
                     conn.execute(
@@ -437,18 +437,18 @@ def step():
         return
 
 
-async def worker():
+async def worker() -> None:
     while True:
         try:
             await asyncio.to_thread(step)
-        except Exception:
+        except (OSError, sqlite3.Error, StorageUnavailable, ValueError):
             import logging
 
             logging.getLogger(__name__).exception("Storage maintenance tick failed; will retry")
         await asyncio.sleep(1)
 
 
-def delete_media(prefix, conn, *, cancelled_attempt=False):
+def delete_media(prefix: str, conn: sqlite3.Connection, *, cancelled_attempt: bool = False) -> None:
     """Called under the episode deletion transaction. No nested write connection."""
     if state(conn)["status"] in ACTIVE and not cancelled_attempt:
         raise StorageUnavailable("Audio deletion is paused during storage migration.")

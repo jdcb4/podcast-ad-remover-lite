@@ -1,20 +1,36 @@
 import asyncio
 import logging
 import os
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager, suppress
 
 # Configure logging
 from logging.handlers import RotatingFileHandler
+from multiprocessing.process import BaseProcess
+from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
 
+from app.api import audio_routes, subscriptions
+from app.api.v2.router import router as ai_api_router
 from app.core.config import is_default_session_secret, settings
+from app.core.log_privacy import SafeFormatter
 from app.core.scheduler import ProcessorThread
+from app.core.url_utils import validate_http_url
+from app.core.utils import DEFAULT_BASE_URL, get_app_base_url
+from app.infra.admin_settings import initialize_public_url
 from app.infra.database import init_db
+from app.infra.settings_store import load_settings
+from app.web import router as web_router
+from app.web.auth import auth_middleware
+from app.web.error_handlers import configure_error_handlers
+from app.web.middleware import feed_auth_middleware
+from app.web.security_headers import SecurityHeadersMiddleware
 
-log_formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+log_formatter = SafeFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 log_file = os.path.join(settings.DATA_DIR, "app.log")
 
 file_handler = RotatingFileHandler(
@@ -33,38 +49,44 @@ root_logger.addHandler(stream_handler)
 
 # Capture uvicorn logs
 for logger_name in ["uvicorn", "uvicorn.error", "uvicorn.access"]:
-    l = logging.getLogger(logger_name)
-    l.handlers = [file_handler, stream_handler]
-    l.propagate = False
+    server_logger = logging.getLogger(logger_name)
+    server_logger.handlers = [file_handler, stream_handler]
+    server_logger.propagate = False
 
 logger = logging.getLogger(__name__)
 
 
 def validate_startup_security_settings() -> None:
     """Fail closed when optional auth is enabled without a real session secret."""
-    from app.infra.database import get_db_connection
 
-    with get_db_connection() as conn:
-        security_row = conn.execute(
-            "SELECT auth_enabled, enable_feed_auth FROM app_settings WHERE id = 1"
-        ).fetchone()
-
-    if (
-        security_row
-        and is_default_session_secret()
-        and (security_row["auth_enabled"] or security_row["enable_feed_auth"])
+    security_row = load_settings()
+    if is_default_session_secret() and (
+        security_row["auth_enabled"] or security_row["enable_feed_auth"]
     ):
         raise RuntimeError(
             "Set SESSION_SECRET_KEY before enabling dashboard or feed authentication"
         )
 
 
-async def supervise_processor(app, factory):
+Worker = ProcessorThread | BaseProcess
+
+
+def _spawn_worker() -> BaseProcess:
+    import multiprocessing
+
+    from app.core.scheduler import start_processor_process
+
+    return multiprocessing.get_context("spawn").Process(
+        target=start_processor_process, name="PodcastProcessor", daemon=True
+    )
+
+
+async def supervise_processor(app: FastAPI, factory: Callable[[], Worker]) -> None:
     """Restart a failed child with bounded backoff; the container remains observable."""
     delay = 5
     while True:
         await asyncio.sleep(delay)
-        child = app.state.processor_process
+        child: Worker = app.state.processor_process
         if child.is_alive():
             delay = 5
             continue
@@ -76,69 +98,28 @@ async def supervise_processor(app, factory):
         delay = min(60, delay * 2)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Startup
-    logger.info("Starting Podcast Ad Remover Lite...")
+def _initialize_application() -> None:
     init_db()
-    logger.info(f"Database initialized at {settings.DB_PATH}")
-    try:
-        validate_startup_security_settings()
-    except RuntimeError:
-        raise
-    except Exception as e:
-        logger.error(f"Error validating security settings on startup: {e}")
-    import os
+    logger.info("Database initialized (%s bytes)", Path(settings.DB_PATH).stat().st_size)
+    validate_startup_security_settings()
+    saved = load_settings()
+    if saved["app_external_url"]:
+        return
+    detected = get_app_base_url(saved)
+    if not detected or detected == DEFAULT_BASE_URL:
+        logger.info(
+            "Public application URL is unset. Configure it in System Settings or set BASE_URL."
+        )
+        return
+    validate_http_url(detected, allow_private=True)
+    initialize_public_url(detected)
+    logger.info("Configured public application URL")
 
-    if os.path.exists(settings.DB_PATH):
-        size = os.path.getsize(settings.DB_PATH)
-        logger.info(f"Database size: {size} bytes")
-    else:
-        logger.warning("Database file not found!")
 
-    # Auto-populate Public Application URL only when the detected value is useful
-    # outside the process. Docker containers otherwise store an internal 172.x URL.
-    try:
-        import socket
-
-        from app.core.utils import DEFAULT_BASE_URL, is_running_in_container
-        from app.infra.database import get_db_connection
-
-        with get_db_connection() as conn:
-            row = conn.execute("SELECT app_external_url FROM app_settings WHERE id = 1").fetchone()
-            current_url = row["app_external_url"] if row else None
-
-            if not current_url:
-                if settings.BASE_URL and settings.BASE_URL != DEFAULT_BASE_URL:
-                    final_url = settings.BASE_URL.rstrip("/")
-                    logger.info(f"Configuring Public Application URL from BASE_URL: {final_url}")
-                    conn.execute(
-                        "UPDATE app_settings SET app_external_url = ? WHERE id = 1", (final_url,)
-                    )
-                    conn.commit()
-                elif is_running_in_container():
-                    logger.info(
-                        "Public Application URL is not set; configure it in System Settings or set BASE_URL."
-                    )
-                else:
-                    try:
-                        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                        s.connect(("8.8.8.8", 80))
-                        lan_ip = s.getsockname()[0]
-                        s.close()
-
-                        if lan_ip:
-                            final_url = f"http://{lan_ip}:{settings.PORT}"
-                            logger.info(f"Auto-configuring Public Application URL to: {final_url}")
-                            conn.execute(
-                                "UPDATE app_settings SET app_external_url = ? WHERE id = 1",
-                                (final_url,),
-                            )
-                            conn.commit()
-                    except Exception as e:
-                        logger.warning(f"Could not auto-detect LAN IP: {e}")
-    except Exception as e:
-        logger.error(f"Error checking/updating app settings on startup: {e}")
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    logger.info("Starting Podcast Ad Remover Lite...")
+    await asyncio.to_thread(_initialize_application)
 
     from app.core.cuda_setup import startup as cuda_startup
 
@@ -146,18 +127,11 @@ async def lifespan(app: FastAPI):
         cuda_startup()
 
     if settings.PROCESSOR_ENABLED:
-        if settings.PROCESSOR_IN_PROCESS and settings.CLOUD_AUDIO:
-            processor_factory = ProcessorThread
-        else:
-            import multiprocessing
-
-            from app.core.scheduler import start_processor_process
-
-            def processor_factory():
-                return multiprocessing.get_context("spawn").Process(
-                    target=start_processor_process, name="PodcastProcessor", daemon=True
-                )
-
+        processor_factory: Callable[[], Worker] = (
+            ProcessorThread
+            if settings.PROCESSOR_IN_PROCESS and settings.CLOUD_AUDIO
+            else _spawn_worker
+        )
         p = processor_factory()
         p.start()
         app.state.processor_process = p
@@ -175,10 +149,8 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         storage_task.cancel()
-        try:
+        with suppress(asyncio.CancelledError):
             await storage_task
-        except asyncio.CancelledError:
-            pass
         # Clear lifespan-owned state so a later startup cannot inherit a dead child.
         supervisor = getattr(app.state, "processor_supervisor", None)
         if supervisor is not None:
@@ -200,18 +172,9 @@ async def lifespan(app: FastAPI):
                     logger.warning("Worker is still draining pending I/O at shutdown")
             else:
                 child.terminate()
-                child.join(timeout=5)
+                await asyncio.to_thread(child.join, timeout=5)
             del app.state.processor_process
 
-
-from starlette.middleware.sessions import SessionMiddleware
-
-from app.api import audio_routes, subscriptions
-from app.api.v1.router import router as ai_api_router
-from app.web import router as web_router
-from app.web.auth import auth_middleware
-from app.web.middleware import feed_auth_middleware
-from app.web.security_headers import SecurityHeadersMiddleware
 
 app = FastAPI(
     title="Podcast Ad Remover Lite",
@@ -240,17 +203,16 @@ app.add_middleware(
 app.add_middleware(SecurityHeadersMiddleware)
 
 # Configure custom error handlers to prevent information disclosure
-from app.web.error_handlers import configure_error_handlers
 
 configure_error_handlers(app)
 
 app.include_router(subscriptions.router, prefix="/api")
-app.include_router(ai_api_router, prefix="/api/v1")
+app.include_router(ai_api_router, prefix="/api/v2")
 app.include_router(audio_routes.router)  # Dynamic audio serving with listen tracking
 app.include_router(web_router.router)
 
 # Mount static files
-app.mount("/feeds", StaticFiles(directory=settings.FEEDS_DIR), name="feeds")
+# Serve only regenerated feeds through the authenticated feed routes.
 # Audio is served dynamically via audio_routes for listen tracking
 # Mount general static files (css, js, images)
 app.mount("/static", StaticFiles(directory="app/web/static"), name="static")
@@ -262,15 +224,11 @@ def crawler_policy() -> str:
 
 
 @app.get("/health")
-async def health():
-    from fastapi.responses import JSONResponse
-
+def health() -> JSONResponse:
+    """The global settings check already verifies SQLite before this handler runs."""
     from app.core.worker_health import worker_status
-    from app.infra.database import get_db_connection
 
     try:
-        with get_db_connection() as conn:
-            conn.execute("SELECT 1").fetchone()
         worker = worker_status()
         child = getattr(app.state, "processor_process", None)
         healthy = worker["state"] == "disabled" or (

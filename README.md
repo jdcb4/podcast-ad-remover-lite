@@ -29,6 +29,8 @@ Open [the dashboard](http://127.0.0.1:18177). The preview uses loopback and a fr
 
 Audio leaves your server for transcription. Analysis receives transcript and episode context. Speech providers receive text to narrate. Check permissions and pricing before adding private feeds. Preview Compose blocks private destinations by default.
 
+The opt-in [HTTP API v2](Documentation/API.md) replaces v1. Update [agent integrations](Documentation/Agent_Skill.md) and other clients to use `/api/v2` and its response schemas before upgrading. Published podcast feed URLs stay the same.
+
 ## Moving an existing installation
 
 **Read the [cutover guide](Documentation/Deployment.md) before mounting existing data.** Never run two instances against one library. Preserve the public URL, session secret, database and any separate media volume.

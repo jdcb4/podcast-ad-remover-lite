@@ -24,6 +24,31 @@ These are overlapping observations. The original scope, source, rule and multipl
 are recoverable from quality-debt.txt at this commit. The original draft migration
 did not preserve the earlier individual observations. See [the trial](QUALITY_MIGRATION.md).
 
+## After the production migration
+
+The same Windows environment and the original accepted ledger produced the following
+results after pruning. Browser analysis now targets strict TypeScript source. A separate
+build check compares all generated JavaScript with the tracked files.
+
+| Scope | Remaining diagnostics | Entries removed |
+|---|---:|---:|
+| Production Python | 0 | 4,275 |
+| Browser source | 0 | 1,466 |
+| Tests | 3,523 | 1,136 |
+| Scripts and lab | 130 | 14 |
+| **Total** | **3,653** | **6,891** |
+
+All 835 application functions have parameter and return annotations, excluding implicit
+receivers. The 27 TypeScript entry points replace 18 browser scripts and nine blocks of
+template logic. These counts describe the migration revision. They are not permanent
+targets or a measure of test coverage.
+
+The remaining findings are in tests, utilities and the cloud audio lab. Some internal
+SQLite settings, template contexts and third-party metadata still have dynamic fields.
+The access flags, queued processing inputs and data used to edit audio are checked at
+runtime. Keep narrowing the remaining mappings as their consumers change. Review inline
+event attributes separately before tightening the UI content security policy.
+
 ## Reviewing changes
 
 Never replace the accepted ledger with an analyser dump. Pull requests compare its
@@ -34,3 +59,11 @@ the native diagnostic column and message digest, so a changed type on unchanged
 source is visible. Use matching dependencies and the same operating system.
 Review relocations and improvements individually. Protect CI configuration, gate
 scripts, locks and ignore lists in review. Test and release checks are independent.
+
+## Implementation choices
+
+- Keep Python, FastAPI, SQLite, Jinja, Tailwind and npm. The existing Pydantic dependency validates inbound requests, settings, stored records, queued work and provider output. The service deliberately accepts unknown SDK metadata while the fields used for editing are validated. The application rejects unknown request properties, malformed processing flags and unsupported snapshot versions.
+- Browser code lives under `frontend`. The TypeScript compiler checks code without emission. The locked esbuild development dependency produces standalone scripts for the existing templates. Its in-memory build also checks the tracked assets. This keeps TypeScript imports and shared runtime parsers without adding a browser framework or a production Node process. Tests execute the compiled assets, including invalid refresh and recovery with a server-produced payload.
+- Keep SQL in persistence services and repositories. Handlers obtain validated models or projections. A manual download owns one immediate transaction covering episode eligibility, retention state and the job. Claim validation precedes commit. A worker can only publish while its claim is current.
+- A failed settings read stops the operation. A legacy out-of-range redirect limit is bounded to 0–50, with an explicit warning and the previous default for malformed legacy values. An existing but invalid transcription cache stops processing before another upload. Unversioned valid slices and historical Python-literal transcripts remain readable.
+- Do not expose source URLs through generated feeds or report metadata. The public feed and media routes are separate from the versioned management API. See [security](../SECURITY.md) and [migration](Deployment.md).

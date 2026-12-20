@@ -52,6 +52,7 @@ def sample(isolated_data_dir: Path):
             for sid, name in zip(shows, ["one", "two"])
         ]
         for eid in episodes:
+            assert eid is not None
             record_completion(conn, eid, 12)
         conn.commit()
     app = FastAPI()
@@ -245,6 +246,7 @@ def test_history_periods_and_usage_coverage(sample):
     for period in ["week", "month", "year"]:
         stats = get_statistics(historical=True, period=period)
         assert stats["episodes"] == 1
+        assert "usage" in stats
         assert stats["usage"]["calls"] == 2
         assert stats["usage"]["input_tokens"] == 12
         assert stats["usage"]["known_input"] == 1
@@ -355,7 +357,9 @@ def test_stats_preloads_all_periods_and_scopes_without_leaking_admin_data(sample
     )
 
 
-def test_personal_resource_totals_retain_completion_membership_after_removal(sample):
+def test_personal_resource_totals_retain_completion_membership_after_removal(
+    sample: tuple[TestClient, FastAPI, list[int], list[int], list[int]],
+):
     client, app, users, shows, episodes = sample
     with get_db_connection() as conn:
         job = conn.execute(
@@ -366,12 +370,9 @@ def test_personal_resource_totals_retain_completion_membership_after_removal(sam
         )
         conn.execute("DELETE FROM user_subscriptions WHERE user_id=?", (users[1],))
         conn.commit()
-    assert (
-        get_statistics(user_id=users[1], historical=True, include_usage=True)["usage"][
-            "input_tokens"
-        ]
-        == 30
-    )
-    assert (
-        get_statistics(user_id=users[2], historical=True, include_usage=True)["usage"]["calls"] == 0
-    )
+    first = get_statistics(user_id=users[1], historical=True, include_usage=True)
+    other = get_statistics(user_id=users[2], historical=True, include_usage=True)
+    assert "usage" in first
+    assert "usage" in other
+    assert first["usage"]["input_tokens"] == 30
+    assert other["usage"]["calls"] == 0

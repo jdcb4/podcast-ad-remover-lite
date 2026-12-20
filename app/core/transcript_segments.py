@@ -2,10 +2,13 @@
 
 from collections.abc import Iterator
 
+from app.core.processing_contracts import TimedText
 
-def overlap_groups(segments: list[dict]) -> Iterator[list[dict]]:
+
+def overlap_groups(segments: list[TimedText]) -> Iterator[list[TimedText]]:
     """Yield connected overlap groups from segments in chronological order."""
-    group, end = [], 0.0
+    group: list[TimedText] = []
+    end = 0.0
     for segment in segments:
         if group and segment["start"] >= end - 1e-7:
             yield group
@@ -17,7 +20,7 @@ def overlap_groups(segments: list[dict]) -> Iterator[list[dict]]:
         yield group
 
 
-def combine_segments(segments: list[dict]) -> dict:
+def combine_segments(segments: list[TimedText]) -> TimedText:
     """Keep the full interval and every text alternative as one indivisible item."""
     return {
         **segments[0],
@@ -27,18 +30,18 @@ def combine_segments(segments: list[dict]) -> dict:
     }
 
 
-def merge_chunk_segments(segments: list[dict]) -> list[dict]:
+def merge_chunk_segments(segments: list[TimedText]) -> list[TimedText]:
     """Coalesce cross-chunk overlaps; keep same-chunk segment boundaries intact."""
-    merged = []
+    merged: list[TimedText] = []
     for group in overlap_groups(sorted(segments, key=lambda s: s["start"])):
-        if len({s["chunk_index"] for s in group}) > 1:
+        if len({s.get("chunk_index") for s in group}) > 1:
             combined = combine_segments(group)
             # Retain the actual timestamps/text for diagnostics. Do not invent
             # word-level boundaries or discard a shorter alternative as a duplicate.
-            combined["source_segments"] = [dict(s) for s in group]
+            combined["source_segments"] = [s.copy() for s in group]
             merged.append(combined)
         else:
-            merged.extend(dict(s) for s in group)
+            merged.extend(s.copy() for s in group)
     for i, segment in enumerate(merged):
         segment["id"] = i
     return merged

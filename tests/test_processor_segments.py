@@ -1,3 +1,4 @@
+from app.core.processing_contracts import Cut
 from app.core.timeline import apply_preferences, union
 
 
@@ -9,7 +10,7 @@ def test_union_sorts_and_does_not_shrink_contained_intervals():
 
 
 def test_only_selected_categories_are_removed():
-    rows = [
+    rows: list[Cut] = [
         {"start": 0, "end": 5, "label": "Ad"},
         {"start": 5, "end": 10, "label": "Content"},
         {"start": 10, "end": 15, "label": "Promo"},
@@ -30,7 +31,7 @@ def test_editorial_category_cannot_be_directly_selected():
 
 
 def test_short_island_policy_is_explicit_and_can_be_disabled():
-    rows = [
+    rows: list[Cut] = [
         {"start": 0, "end": 5, "label": "Ad"},
         {"start": 5, "end": 8, "label": "Content"},
         {"start": 8, "end": 15, "label": "Ad"},
@@ -43,4 +44,4 @@ def test_short_island_policy_is_explicit_and_can_be_disabled():
     )
     result = apply_preferences(rows, {"remove_ads": True})
     assert [(r["start"], r["end"]) for r in result["segments"]] == [(0, 15)]
-    assert "short_island" in result["segments"][0]["sources"]
+    assert "short_island" in result["segments"][0].get("sources", [])

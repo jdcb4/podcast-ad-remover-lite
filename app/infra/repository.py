@@ -1,13 +1,13 @@
 import sqlite3
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import List, Optional
 
 from app.core.models import Episode
 from app.core.time_utils import now_utc
 from app.infra.database import get_db_connection
 from app.infra.jobs import JobRepository as JobRepository
-from app.infra.jobs import _enqueue_job, _schedule_retry_job, _settle_cancelled_archives
+from app.infra.jobs import enqueue_job, schedule_retry_job, settle_cancelled_archives
 from app.infra.subscriptions import SubscriptionRepository as SubscriptionRepository
 from app.infra.tokens import ApiRateLimitRepository as ApiRateLimitRepository
 from app.infra.tokens import ApiTokenRepository as ApiTokenRepository
@@ -19,9 +19,9 @@ class StaleAttempt(RuntimeError):
 
 
 class EpisodeRepository:
-    def __init__(self, attempt: tuple[int, str] | None = None):
+    def __init__(self, attempt: tuple[int, str] | None = None) -> None:
         self.attempt = attempt
-        self.pending_metadata = {}
+        self.pending_metadata: dict[str, float | int | str | None] = {}
         self.transcription_seconds: float | None = None
 
     def record_work_directory(self, episode_id: int, directory: str) -> None:
@@ -40,7 +40,9 @@ class EpisodeRepository:
         with get_db_connection() as conn:
             return self._owns_attempt(conn, episode_id)
 
-    def _owns_attempt(self, conn, episode_id):
+    def _owns_attempt(self, conn: sqlite3.Connection, episode_id: int) -> bool:
+        if self.attempt is None:
+            return False
         job_id, token = self.attempt
         return (
             conn.execute(
@@ -57,14 +59,14 @@ class EpisodeRepository:
         )
 
     @contextmanager
-    def _write_connection(self, episode_id):
+    def _write_connection(self, episode_id: int) -> Generator[sqlite3.Connection]:
         with get_db_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if self.attempt and not self._owns_attempt(conn, episode_id):
                 raise StaleAttempt("Processing attempt was cancelled or replaced")
             yield conn
 
-    def create_or_ignore(self, episode: dict) -> bool:
+    def create_or_ignore(self, episode: dict[str, object]) -> bool:
         """Returns True if created, False if already exists."""
         with get_db_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -97,14 +99,50 @@ class EpisodeRepository:
                 )
                 if cursor.rowcount == 0:
                     return False
-                if episode.get("status") == "pending":
-                    _enqueue_job(conn, cursor.lastrowid)
+                if episode.get("status") == "pending" and (
+                    cursor.lastrowid is None or enqueue_job(conn, cursor.lastrowid) is None
+                ):
+                    raise RuntimeError("New episode could not be scheduled")
                 conn.commit()
                 return True
             except sqlite3.IntegrityError:
                 return False
 
-    def get_queue(self) -> List[dict]:
+    def queue_manual(self, episode_id: int) -> bool:
+        """Keep the retention flag, pending state and job snapshot in one transaction."""
+        with self._write_connection(episode_id) as conn:
+            # Repeated clicks must not advance a retry or reset a provider cooldown.
+            existing = conn.execute(
+                """SELECT j.status,e.is_manual_download FROM jobs j
+                JOIN episodes e ON e.id=j.episode_id JOIN subscriptions s ON s.id=e.subscription_id
+                WHERE e.id=? AND e.status IN ('pending','rate_limited','failed') AND j.status IN ('queued','rate_limited','retry_scheduled')
+                AND s.is_active=1 AND s.deletion_status IS NULL AND j.archive_batch_id IS NULL""",
+                (episode_id,),
+            ).fetchone()
+            if existing and existing["is_manual_download"]:
+                return True
+            if existing:
+                conn.execute("UPDATE episodes SET is_manual_download=1 WHERE id=?", (episode_id,))
+                conn.commit()
+                return True
+            updated = conn.execute(
+                """UPDATE episodes
+                SET is_manual_download=1,status='pending',error_message=NULL,next_retry_at=NULL
+                WHERE id=? AND status!='processing'
+                AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.id=episodes.subscription_id
+                    AND s.is_active=1 AND s.deletion_status IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.episode_id=episodes.id
+                    AND (j.status='running' OR (j.archive_batch_id IS NOT NULL
+                      AND EXISTS(SELECT 1 FROM archive_batches b WHERE b.id=j.archive_batch_id
+                        AND b.status IN ('active','paused')))))""",
+                (episode_id,),
+            )
+            if updated.rowcount != 1 or enqueue_job(conn, episode_id) is None:
+                return False
+            conn.commit()
+            return True
+
+    def get_queue(self) -> list[dict[str, object]]:
         with get_db_connection() as conn:
             # Get full processing queue with details (including rate_limited)
             rows = conn.execute("""
@@ -141,7 +179,7 @@ class EpisodeRepository:
             """).fetchall()
             return [dict(row) for row in rows]
 
-    def get_recently_processed(self, days: int = 3) -> List[dict]:
+    def get_recently_processed(self, days: int = 3) -> list[dict[str, object]]:
         """Get episodes completed or failed in the last N days for audit trail."""
         with get_db_connection() as conn:
             rows = conn.execute(
@@ -159,21 +197,21 @@ class EpisodeRepository:
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def get_by_id(self, id: int) -> Optional[Episode]:
+    def get_by_id(self, episode_id: int) -> Episode | None:
         with get_db_connection() as conn:
-            row = conn.execute("SELECT * FROM episodes WHERE id = ?", (id,)).fetchone()
+            row = conn.execute("SELECT * FROM episodes WHERE id = ?", (episode_id,)).fetchone()
             if row:
                 return Episode.model_validate(dict(row))
             return None
 
-    def get_by_subscription(self, subscription_id: int) -> List[Episode]:
+    def get_by_subscription(self, subscription_id: int) -> list[Episode]:
         with get_db_connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM episodes WHERE subscription_id = ?", (subscription_id,)
             ).fetchall()
             return [Episode.model_validate(dict(row)) for row in rows]
 
-    def get_completed_by_subscription(self, subscription_id: int) -> List[dict]:
+    def get_completed_by_subscription(self, subscription_id: int) -> list[dict[str, object]]:
         with get_db_connection() as conn:
             rows = conn.execute(
                 """
@@ -187,7 +225,9 @@ class EpisodeRepository:
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def get_completed_with_subscription_info(self, user_id: int | None = None) -> List[dict]:
+    def get_completed_with_subscription_info(
+        self, user_id: int | None = None
+    ) -> list[dict[str, object]]:
         with get_db_connection() as conn:
             rows = conn.execute(
                 """
@@ -206,8 +246,11 @@ class EpisodeRepository:
             return [dict(row) for row in rows]
 
     @staticmethod
-    def _episode_filter(subscription_id, search=None, filter="all"):
-        clauses, params = ["subscription_id = ?"], [subscription_id]
+    def _episode_filter(
+        subscription_id: int, search: str | None = None, category: str = "all"
+    ) -> tuple[str, list[int | str]]:
+        clauses = ["subscription_id = ?"]
+        params: list[int | str] = [subscription_id]
         if search:
             clauses.append("title LIKE ? ESCAPE '\\'")
             params.append(
@@ -221,9 +264,9 @@ class EpisodeRepository:
             "ignored": "status='ignored'",
             "played": "COALESCE(listen_count,0)>0",
         }
-        if filter not in filters:
+        if category not in filters:
             raise ValueError("Unknown episode filter")
-        clauses.append(filters[filter])
+        clauses.append(filters[category])
         return " AND ".join(clauses), params
 
     def get_by_subscription_paginated(
@@ -231,10 +274,10 @@ class EpisodeRepository:
         subscription_id: int,
         limit: int = 20,
         offset: int = 0,
-        search: str = None,
-        filter: str = "all",
-    ) -> list:
-        where, params = self._episode_filter(subscription_id, search, filter)
+        search: str | None = None,
+        category: str = "all",
+    ) -> list[sqlite3.Row]:
+        where, params = self._episode_filter(subscription_id, search, category)
         with get_db_connection() as conn:
             return conn.execute(
                 f"SELECT * FROM episodes WHERE {where} ORDER BY pub_date DESC, id DESC LIMIT ? OFFSET ?",
@@ -242,22 +285,22 @@ class EpisodeRepository:
             ).fetchall()
 
     def count_by_subscription(
-        self, subscription_id: int, search: str = None, filter: str = "all"
+        self, subscription_id: int, search: str | None = None, category: str = "all"
     ) -> int:
-        where, params = self._episode_filter(subscription_id, search, filter)
+        where, params = self._episode_filter(subscription_id, search, category)
         with get_db_connection() as conn:
             return conn.execute(f"SELECT COUNT(*) FROM episodes WHERE {where}", params).fetchone()[
                 0
             ]
 
-    def get_status(self, id: int) -> Optional[str]:
+    def get_status(self, episode_id: int) -> str | None:
         with get_db_connection() as conn:
-            row = conn.execute("SELECT status FROM episodes WHERE id = ?", (id,)).fetchone()
+            row = conn.execute("SELECT status FROM episodes WHERE id = ?", (episode_id,)).fetchone()
             if row:
                 return row["status"]
             return None
 
-    def reset_status(self, id: int, processing_flags: str = None):
+    def reset_status(self, episode_id: int, processing_flags: str | None = None) -> None:
         """Reset episode status to unprocessed."""
         with get_db_connection() as conn:
             conn.execute(
@@ -279,12 +322,12 @@ class EpisodeRepository:
                         AND s.deletion_status IS NULL
                   )
             """,
-                (processing_flags, id),
+                (processing_flags, episode_id),
             )
-            JobRepository().cancel_active_for_episode(id, conn=conn)
+            JobRepository().cancel_active_for_episode(episode_id, conn=conn)
             conn.commit()
 
-    def requeue_stuck(self):
+    def requeue_stuck(self) -> None:
         """Reset all 'processing' episodes to 'failed' on startup."""
         with get_db_connection() as conn:
             conn.execute("""
@@ -314,11 +357,13 @@ class EpisodeRepository:
                     updated_at = CURRENT_TIMESTAMP
                 WHERE status = 'running'
             """)
-            _settle_cancelled_archives(conn)
+            settle_cancelled_archives(conn)
             conn.commit()
 
-    def update_retry(self, id: int, retry_count: int, next_retry_at: datetime, error: str):
-        with self._write_connection(id) as conn:
+    def update_retry(
+        self, episode_id: int, retry_count: int, next_retry_at: datetime, error: str
+    ) -> None:
+        with self._write_connection(episode_id) as conn:
             cursor = conn.execute(
                 """
                 UPDATE episodes
@@ -335,17 +380,17 @@ class EpisodeRepository:
                         AND s.deletion_status IS NULL
                   )
             """,
-                (retry_count, next_retry_at, error, id),
+                (retry_count, next_retry_at, error, episode_id),
             )
             if cursor.rowcount:
-                _schedule_retry_job(conn, id, next_retry_at, error)
+                schedule_retry_job(conn, episode_id, next_retry_at, error)
             else:
-                JobRepository().cancel_active_for_episode(id, conn=conn)
+                JobRepository().cancel_active_for_episode(episode_id, conn=conn)
             conn.commit()
 
-    def update_rate_limited(self, id: int, next_retry_at: datetime, error: str):
+    def update_rate_limited(self, episode_id: int, next_retry_at: datetime, error: str) -> None:
         """Set episode to rate_limited status with scheduled retry at API quota reset."""
-        with self._write_connection(id) as conn:
+        with self._write_connection(episode_id) as conn:
             cursor = conn.execute(
                 """
                 UPDATE episodes
@@ -362,31 +407,36 @@ class EpisodeRepository:
                         AND s.deletion_status IS NULL
                   )
             """,
-                (next_retry_at, error, id),
+                (next_retry_at, error, episode_id),
             )
             if cursor.rowcount:
-                _schedule_retry_job(conn, id, next_retry_at, error, status="rate_limited")
+                schedule_retry_job(conn, episode_id, next_retry_at, error, status="rate_limited")
             else:
-                JobRepository().cancel_active_for_episode(id, conn=conn)
+                JobRepository().cancel_active_for_episode(episode_id, conn=conn)
             conn.commit()
 
-    def mark_non_episode(self, id: int, reason: str):
+    def mark_non_episode(self, episode_id: int, reason: str) -> None:
         """Finish an owned attempt without publishing or scheduling another attempt."""
-        with self._write_connection(id) as conn:
+        with self._write_connection(episode_id) as conn:
             cursor = conn.execute(
                 """UPDATE episodes SET status='ignored',
                 processing_step='skipped/non-episode', error_message=?, next_retry_at=NULL,
                 progress=100, publication_pending=1 WHERE id=? AND status='processing'""",
-                (reason, id),
+                (reason, episode_id),
             )
             if cursor.rowcount:
-                JobRepository().complete_for_episode(id, conn=conn)
+                JobRepository().complete_for_episode(episode_id, conn=conn)
             conn.commit()
 
     def update_status(
-        self, id: int, status: str, error: str = None, filename: str = None, file_size: int = None
-    ):
-        with self._write_connection(id) as conn:
+        self,
+        episode_id: int,
+        status: str,
+        error: str | None = None,
+        filename: str | None = None,
+        file_size: int | None = None,
+    ) -> None:
+        with self._write_connection(episode_id) as conn:
             eligibility = ""
             if status in {"pending", "completed", "failed"}:
                 eligibility = """
@@ -415,50 +465,61 @@ class EpisodeRepository:
                     file_size,
                     now_utc() if status == "completed" else None,
                     status,
-                    id,
+                    episode_id,
                 ),
             )
             if status == "completed" and cursor.rowcount:
                 if self.pending_metadata:
+                    if self.pending_metadata.keys() - {
+                        "transcript_path",
+                        "ad_report_path",
+                        "report_path",
+                        "published_guid",
+                        "duration",
+                        "output_duration",
+                        "description",
+                        "ai_summary",
+                    }:
+                        raise ValueError("Unexpected publication field")
                     columns = ", ".join(f"{key}=?" for key in self.pending_metadata)
                     conn.execute(
                         f"UPDATE episodes SET {columns} WHERE id=?",
-                        (*self.pending_metadata.values(), id),
+                        (*self.pending_metadata.values(), episode_id),
                     )
                 conn.execute(
                     "UPDATE episodes SET publication_pending=1, processing_step='completed', progress=100 WHERE id=?",
-                    (id,),
+                    (episode_id,),
                 )
                 from app.core.statistics import record_completion
 
-                record_completion(conn, id, self.transcription_seconds)
+                record_completion(conn, episode_id, self.transcription_seconds)
 
             if status == "pending":
                 if cursor.rowcount:
-                    _enqueue_job(conn, id)
+                    enqueue_job(conn, episode_id)
             elif status == "completed":
                 if cursor.rowcount:
-                    JobRepository().complete_for_episode(id, conn=conn)
+                    JobRepository().complete_for_episode(episode_id, conn=conn)
                 else:
-                    JobRepository().cancel_active_for_episode(id, conn=conn)
+                    JobRepository().cancel_active_for_episode(episode_id, conn=conn)
             elif status == "failed":
                 if cursor.rowcount:
                     JobRepository().fail_running_for_episode(
-                        id, error or "Processing failed", conn=conn
+                        episode_id, error or "Processing failed", conn=conn
                     )
                 else:
-                    JobRepository().cancel_active_for_episode(id, conn=conn)
+                    JobRepository().cancel_active_for_episode(episode_id, conn=conn)
             conn.commit()
 
     def update_progress(
         self,
-        id: int,
+        episode_id: int,
         step: str,
         progress: int,
-        transcript_path: str = None,
-        ad_report_path: str = None,
-        report_path: str = None,
-    ):
+        transcript_path: str | None = None,
+        ad_report_path: str | None = None,
+        report_path: str | None = None,
+    ) -> None:
         if self.attempt:
             for key, value in [
                 ("transcript_path", transcript_path),
@@ -468,7 +529,7 @@ class EpisodeRepository:
                 if value:
                     self.pending_metadata[key] = value
             transcript_path = ad_report_path = report_path = None
-        with self._write_connection(id) as conn:
+        with self._write_connection(episode_id) as conn:
             updates = ["processing_step = ?", "progress = ?"]
             params = [step, progress]
 
@@ -484,7 +545,7 @@ class EpisodeRepository:
                 updates.append("report_path = ?")
                 params.append(report_path)
 
-            params.append(id)
+            params.append(episode_id)
 
             sql = f"UPDATE episodes SET {', '.join(updates)} WHERE id = ? AND status = 'processing'"
             conn.execute(sql, params)
@@ -496,32 +557,34 @@ class EpisodeRepository:
                   AND type = 'process_episode'
                   AND status = 'running'
             """,
-                (id,),
+                (episode_id,),
             )
             conn.commit()
 
-    def update_description(self, id: int, description: str):
+    def update_description(self, episode_id: int, description: str) -> None:
         if self.attempt:
             self.pending_metadata["description"] = description
             return
-        with self._write_connection(id) as conn:
-            conn.execute("UPDATE episodes SET description = ? WHERE id = ?", (description, id))
-            conn.commit()
-
-    def update_source_media_path(self, id: int, source_media_path: str) -> None:
-        with self._write_connection(id) as conn:
+        with self._write_connection(episode_id) as conn:
             conn.execute(
-                "UPDATE episodes SET source_media_path = ? WHERE id = ?",
-                (source_media_path, id),
+                "UPDATE episodes SET description = ? WHERE id = ?", (description, episode_id)
             )
             conn.commit()
 
-    def update_ai_summary(self, id: int, summary: str):
+    def update_source_media_path(self, episode_id: int, source_media_path: str) -> None:
+        with self._write_connection(episode_id) as conn:
+            conn.execute(
+                "UPDATE episodes SET source_media_path = ? WHERE id = ?",
+                (source_media_path, episode_id),
+            )
+            conn.commit()
+
+    def update_ai_summary(self, episode_id: int, summary: str | None) -> None:
         if self.attempt:
             self.pending_metadata["ai_summary"] = summary
             return
-        with self._write_connection(id) as conn:
-            conn.execute("UPDATE episodes SET ai_summary = ? WHERE id = ?", (summary, id))
+        with self._write_connection(episode_id) as conn:
+            conn.execute("UPDATE episodes SET ai_summary = ? WHERE id = ?", (summary, episode_id))
             conn.commit()
 
     def update_status_by_guid(
@@ -529,9 +592,9 @@ class EpisodeRepository:
         subscription_id: int,
         guid: str,
         status: str,
-        condition_status: str = None,
+        condition_status: str | None = None,
         expected_feed_url: str | None = None,
-    ):
+    ) -> None:
         """Update status of an episode by GUID, optionally only if current status matches condition."""
         with get_db_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -585,18 +648,20 @@ class EpisodeRepository:
                     (subscription_id, guid),
                 ).fetchone()
                 if row:
-                    _enqueue_job(conn, row["id"])
+                    enqueue_job(conn, row["id"])
             conn.commit()
 
-    def delete(self, id: int):
+    def delete(self, episode_id: int) -> None:
         with get_db_connection() as conn:
-            conn.execute("DELETE FROM episodes WHERE id = ?", (id,))
+            conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
             conn.commit()
 
-    def increment_listen_count(self, id: int):
+    def increment_listen_count(self, episode_id: int) -> None:
         """Increment the listen count for an episode."""
         with get_db_connection() as conn:
-            conn.execute("UPDATE episodes SET listen_count = listen_count + 1 WHERE id = ?", (id,))
+            conn.execute(
+                "UPDATE episodes SET listen_count = listen_count + 1 WHERE id = ?", (episode_id,)
+            )
             conn.commit()
 
     def get_subscription_listen_count(self, subscription_id: int) -> int:
@@ -610,7 +675,7 @@ class EpisodeRepository:
 
     def get_by_subscription_and_filename(
         self, subscription_id: int, filename: str
-    ) -> Optional[Episode]:
+    ) -> Episode | None:
         """Find episode by subscription and local filename (for audio tracking)."""
         with get_db_connection() as conn:
             # Try exact match first
@@ -622,7 +687,7 @@ class EpisodeRepository:
                 return Episode.model_validate(dict(row))
             return None
 
-    def request_deletion(self, id: int, *, automatic: bool = False) -> bool:
+    def request_deletion(self, episode_id: int, *, automatic: bool = False) -> bool:
         """Mark an episode ignored and cancel queued work while retaining running-job ownership."""
         with get_db_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -630,7 +695,7 @@ class EpisodeRepository:
                 automatic
                 and conn.execute(
                     "SELECT 1 FROM subscriptions s JOIN episodes e ON e.subscription_id=s.id WHERE e.id=? AND (s.keep_whole_show=1 OR s.processing_paused=1 OR (SELECT processing_paused FROM app_settings WHERE id=1)=1)",
-                    (id,),
+                    (episode_id,),
                 ).fetchone()
             ):
                 return False
@@ -647,7 +712,7 @@ class EpisodeRepository:
                     next_retry_at = NULL
                 WHERE id = ?
             """,
-                (id,),
+                (episode_id,),
             )
             conn.execute(
                 """
@@ -661,7 +726,7 @@ class EpisodeRepository:
                   AND type = 'process_episode'
                   AND status IN ('queued', 'retry_scheduled', 'rate_limited')
             """,
-                (id,),
+                (episode_id,),
             )
             conn.execute(
                 """
@@ -672,11 +737,11 @@ class EpisodeRepository:
                   AND type = 'process_episode'
                   AND status = 'running'
             """,
-                (id,),
+                (episode_id,),
             )
             conn.commit()
             return cursor.rowcount > 0
 
-    def soft_delete(self, id: int):
+    def soft_delete(self, episode_id: int) -> bool:
         """Backward-compatible alias for requesting safe episode deletion."""
-        return self.request_deletion(id)
+        return self.request_deletion(episode_id)

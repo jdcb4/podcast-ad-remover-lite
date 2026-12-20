@@ -17,10 +17,42 @@ on a network you intend to trust. One Uvicorn worker per data directory is the s
 - Owners/admins manage podcast settings and episode processing/removal. Other members have
   read/library/discovery access; deleting the global podcast is admin-only. Pure ownership
   rules live in `app/core/permissions.py` and are exercised through real HTTP routes.
-- Feed and optional v1 API tokens are stored as hashes. Feed links are bearer secrets;
-  revoke compromised tokens in Settings → Users & access. Session-key rotation does not revoke those tokens.
-- The v1 API is disabled by default and uses separate scoped credentials and SQLite request
+- Feed and optional [HTTP API v2](Documentation/API.md) tokens are stored as hashes.
+  The API is disabled by default and uses separate scoped credentials and SQLite request
   counters. Login throttling is process-local (5 failed attempts per IP over 15 minutes).
+- New installations start with access requests closed. Existing installations retain
+  the previous open behaviour. Administrators can change this in Settings → Users & access.
+- Deleting an account revokes its feed and API tokens, removes its collection membership
+  and leaves its subscriptions unowned. Other members, shared episodes and processing
+  history are retained. The upgrade also revokes orphaned credentials. Deliberately
+  unlinked installation tokens remain active until explicitly revoked.
+
+## Podcast clients and publication
+
+With feed authentication off, individual, Library and personal feeds and published audio
+are public to clients that pass the IP allowlist. Dashboard login alone does not protect
+them. With feed authentication on, a personal feed requires credentials belonging to
+that account. An installation token can access the Library, individual feeds and audio.
+Personal feeds filter a collection and do not grant exclusive access to its audio.
+
+Treat feed and enclosure URLs as credentials. Lite attaches validated tokens or legacy
+Basic credentials to audio URLs only when serving a protected feed. Keep query strings
+out of proxy logs and shared caches. Revoke compromised tokens in Settings → Users &
+access. Rotating the session key leaves these tokens valid. Change the corresponding
+password if a legacy Basic link was exposed.
+
+Lite rebuilds RSS from current records on each request. It omits source feed and enclosure
+links, removes HTTP links from supplied descriptions and titles, and uses locally served
+podcast artwork. Treat a manually configured unified artwork URL as public. Text supplied
+by publishers and providers can still contain sensitive information. See
+[publication and historical identities](Documentation/PROCESSING_CONTROLS.md#publication-and-historical-identities)
+for recovery when an existing GUID cannot be published safely.
+
+Only published audio is eligible for `/audio/`. The server checks the episode and
+subscription plus the current file pointer, a matching publication marker or a verified
+legacy layout. An audio extension or a completed transfer to separate media storage
+alone does not grant access. Keep appdata, working files, snapshots and the media
+volume outside any separate public web root.
 
 ## Network and browser boundaries
 
@@ -28,8 +60,11 @@ on a network you intend to trust. One Uvicorn worker per data directory is the s
 client-supplied forwarding headers. The global IP allowlist runs before public-route bypasses;
 include the container loopback address if Docker health checks must pass an allowlist.
 
-`ALLOW_PRIVATE_FEEDS=true` intentionally permits trusted LAN/self-hosted sources. Restricted
-mode validates every feed/artwork/RSS media redirect before connecting, rejects non-public DNS
+`ALLOW_PRIVATE_FEEDS=true` lets administrators use trusted LAN sources. Scheduled
+requests also need an explicit grant for that podcast. Replacing its source clears the
+grant. Non-admin requests remain restricted, even on a trusted podcast. Set this option
+to false to restrict administrators and background work too. Restricted mode validates
+every feed, artwork and RSS media redirect before connecting, rejects non-public DNS
 answers and pins the validated address while preserving TLS hostname verification. Environment
 proxies are disabled in that mode. Explicitly configured provider endpoints
 are separate integrations; this is not a general network sandbox.

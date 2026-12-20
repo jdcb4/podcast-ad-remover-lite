@@ -18,6 +18,7 @@ for line in sys.stdin:
  request=json.loads(line)
  if request['action']=='crash': os._exit(2)
  if request['action']=='hang': time.sleep(60)
+ if request['action']=='invalid': print(json.dumps({'progress': ['bad', 2]}),flush=True)
  print(json.dumps({'result': {'pid': os.getpid()}}),flush=True)
 """
     monkeypatch.setattr(
@@ -39,6 +40,14 @@ def test_worker_reused_then_crash_releases_gpu(worker):
     assert worker.process is None
     assert worker.gpu_lock is None
     assert worker.request({"action": "ok"}) != a
+
+
+@pytest.mark.parametrize("action", ["invalid", "transcribe"])
+def test_invalid_worker_message_releases_worker(worker: client.GpuWorker, action: str) -> None:
+    with pytest.raises(client.GpuFailure, match="Invalid"):
+        worker.request({"action": action})
+    assert worker.process is None
+    assert worker.gpu_lock is None
 
 
 def test_native_hang_can_be_cancelled(worker):

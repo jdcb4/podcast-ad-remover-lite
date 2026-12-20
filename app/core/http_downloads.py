@@ -6,15 +6,15 @@ when connecting to a pinned IP: https://www.python-httpx.org/advanced/extensions
 
 import asyncio
 import ipaddress
+import logging
 import socket
-import sqlite3
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from urllib.parse import urljoin
 
 import httpx
 
-from app.core.config import settings
+from app.core.network_policy import private_allowed
 from app.core.url_utils import validate_http_url
 
 MAX_REDIRECTS = 8
@@ -22,24 +22,21 @@ MAX_REDIRECTS = 8
 
 def max_download_redirects() -> int:
     """Snapshot the shared RSS/audio/artwork limit once per download."""
-    from app.infra.database import get_db_connection
+    from app.infra.settings_store import load_settings
 
-    try:
-        with get_db_connection() as conn:
-            row = conn.execute(
-                "SELECT download_max_redirects FROM app_settings WHERE id = 1"
-            ).fetchone()
-        value = row[0] if row else None
-        return max(0, min(50, int(value))) if value is not None else MAX_REDIRECTS
-    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError):
-        # Bootstrap/older databases and invalid stored values retain the stable default.
+    value = load_settings().get("download_max_redirects")
+    if type(value) is not int:
+        logging.getLogger(__name__).warning(
+            "Invalid saved redirect limit. Using the legacy limit of %d.", MAX_REDIRECTS
+        )
         return MAX_REDIRECTS
+    return max(0, min(50, value))
 
 
-def request_target(url: str):
+def request_target(url: str) -> tuple[str | httpx.URL, dict[str, str], dict[str, str]]:
     validate_http_url(url, allow_private=True)
     parsed = httpx.URL(url)
-    if settings.ALLOW_PRIVATE_FEEDS:
+    if private_allowed():
         return url, {}, {}
     if parsed.username or parsed.password:
         raise ValueError("URL credentials are not supported in restricted network mode")
@@ -49,7 +46,9 @@ def request_target(url: str):
         type=socket.SOCK_STREAM,
     )
     ips = list(dict.fromkeys(address[4][0] for address in addresses))
-    if not ips or any(not ipaddress.ip_address(ip).is_global for ip in ips):
+    if not ips or any(
+        not address.is_global or address.is_multicast for address in map(ipaddress.ip_address, ips)
+    ):
         raise ValueError("Private or non-public network target is not allowed")
     return (
         parsed.copy_with(host=ips[0]),
@@ -59,9 +58,11 @@ def request_target(url: str):
 
 
 @contextmanager
-def stream_get(client, url: str, *, timeout=30.0):
+def stream_get(
+    client: httpx.Client, url: str, *, timeout: float = 30.0
+) -> Generator[httpx.Response]:
     redirect_limit = max_download_redirects()
-    visited = set()
+    visited: set[str] = set()
     for hop in range(redirect_limit + 1):
         if url in visited:
             raise ValueError("Redirect loop detected")
@@ -76,6 +77,8 @@ def stream_get(client, url: str, *, timeout=30.0):
             timeout=timeout,
         ) as response:
             if not response.is_redirect:
+                # Relative feed links resolve against the final origin, not the pinned IP.
+                response.extensions["logical_url"] = url
                 yield response
                 return
             location = response.headers.get("location")
@@ -89,7 +92,7 @@ async def async_stream_get(
     client: httpx.AsyncClient, url: str, *, request_timeout: float = 300.0
 ) -> AsyncGenerator[httpx.Response]:
     redirect_limit = await asyncio.to_thread(max_download_redirects)
-    visited = set()
+    visited: set[str] = set()
     for hop in range(redirect_limit + 1):
         if url in visited:
             raise ValueError("Redirect loop detected")

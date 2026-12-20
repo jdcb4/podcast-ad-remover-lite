@@ -1,4 +1,5 @@
 import re
+import subprocess
 from pathlib import Path
 
 from app.web.template_filters import clean_description, simple_markdown
@@ -27,17 +28,8 @@ def test_simple_markdown_escapes_bullet_content():
     assert '<li class="mb-1">' in rendered
 
 
-def test_podcast_search_template_escapes_dynamic_result_fields():
-    template_source = Path("app/web/templates/index.html").read_text(encoding="utf-8")
-
-    assert "function escapeHtml(value)" in template_source
-    assert "const image = escapeHtml(pod.image || '')" in template_source
-    assert "const title = escapeHtml(pod.title || 'Untitled podcast')" in template_source
-    assert "const description = escapeHtml(pod.description || '')" in template_source
-    assert "const feedUrl = escapeHtml(pod.feed_url || '')" in template_source
-    assert "${pod.title}" not in template_source
-    assert "${pod.description}" not in template_source
-    assert "${pod.feed_url}" not in template_source
+def test_dashboard_search_dialog_and_log_text_are_safe() -> None:
+    subprocess.run(["node", "tests/browser_dom.cjs"], check=True, timeout=20)
 
 
 def test_admin_ai_template_escapes_dynamic_model_names():
@@ -53,18 +45,9 @@ def test_admin_ai_template_escapes_dynamic_model_names():
     )
 
 
-def test_admin_logs_template_escapes_lines_before_highlighting():
-    template_source = Path("app/web/templates/admin/logs.html").read_text(encoding="utf-8")
-
-    assert "function escapeHtml(value)" in template_source
-    assert "const escapedLine = escapeHtml(line)" in template_source
-    assert "${line}</span>" not in template_source
-    assert "return escapedLine;" in template_source
-
-
 def test_admin_prompts_alerts_use_text_content():
-    source = Path("app/web/static/js/v2.js").read_text(encoding="utf-8")
-    assert "status.textContent = error.message" in source
+    source = Path("frontend/v2.ts").read_text(encoding="utf-8")
+    assert "status.textContent = reason(error)" in source
     assert "innerHTML" not in source
 
 
@@ -73,10 +56,7 @@ def test_templates_use_app_notifications_instead_of_browser_popups():
         path.read_text(encoding="utf-8") for path in Path("app/web/templates").rglob("*.html")
     )
 
-    assert "function (message, options = {})" in template_sources
-    assert "window.appToast" in template_sources
-    assert "window.appConfirm" in template_sources
-    assert "window.appPrompt" in template_sources
+    assert "/static/js/notifications.js" in template_sources
     assert "alert(" not in template_sources
     assert "confirm(" not in template_sources
     assert "prompt(" not in template_sources

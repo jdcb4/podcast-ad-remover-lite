@@ -3,7 +3,6 @@ localized via local_time, and the dashboard's data-recent attribute (fed
 from router.py's latest_episode_date) is Z-suffixed UTC.
 """
 
-import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -291,53 +290,46 @@ async def test_dashboard_data_recent_attribute_empty_for_zero_episode_subscripti
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_recent_filter_excludes_empty_data_recent_and_catches_the_none_bug():
-    """Extract the dashboard's actual 'recently updated' filter guard from
-    index.html verbatim and run it in node against the value the router now
-    emits for a zero-episode subscription ("") and the literal value it used
-    to emit ("None"), plus real stale/fresh timestamps for sanity.
-
-    The "None" case is fault injection: it proves this test would have
-    failed against the pre-fix router (which is exactly what happened when
-    this test was written and run before the router.py change below), so
-    the "" assertion below is not passing vacuously.
-    """
-    source = _source(INDEX_TEMPLATE)
-    recent_date_line = _find_line(source, "const recentDate = card.dataset.recent").strip()
-    guard_line = _find_line(source, "if (!recentDate || recentDate < sevenDaysAgo)").strip()
-    guard_line = guard_line.replace("return false;", "result = true;")
-
-    script = f"""
-    function excluded(datasetRecent) {{
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-        const card = {{ dataset: {{ recent: datasetRecent }} }};
-        {recent_date_line}
-        let result = false;
-        {guard_line}
-        return result;
-    }}
-
-    console.log(JSON.stringify({{
-        empty: excluded(""),
-        none: excluded("None"),
-        staleZ: excluded("2020-01-01T00:00:00Z"),
-        freshZ: excluded(new Date().toISOString()),
-    }}));
-    """
-
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    result = json.loads(proc.stdout)
-
-    # The fix: the empty string the router now emits for a zero-episode
-    # subscription is correctly excluded from "recently updated".
-    assert result["empty"] is True, result
-    # Fault injection: the pre-fix literal string "None" is NOT excluded by
-    # this same guard -- new Date("None") is a truthy Invalid Date and NaN
-    # comparisons are always false. This confirms the guard genuinely
-    # discriminates between the fixed and buggy attribute values.
-    assert result["none"] is False, result
-    # Sanity: a genuinely stale timestamp is still excluded, and a genuinely
-    # fresh one is still included -- the fix doesn't break real dates.
-    assert result["staleZ"] is True, result
-    assert result["freshZ"] is False, result
+def test_recent_filter_excludes_empty_data_recent_and_catches_the_none_bug() -> None:
+    """Exercise the shipped dashboard on all three views, including malformed legacy dates."""
+    script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const {JSDOM} = require('jsdom');
+const dom = new JSDOM(`<input id="search-input"><button id="search-podcasts"></button>
+<div id="search-results"></div><select id="podcast-filter"><option>all</option><option>recent</option></select>
+<div id="podcast-grid"></div><table><tbody id="podcast-table-body"></tbody></table>
+<div class="mobile-podcasts"></div>`, { url: 'http://testserver/', runScripts:'outside-only' });
+const w = dom.window, d = w.document;
+try {
+    const groups = [
+        ['#podcast-grid', 'article', 'podcast-card'],
+        ['#podcast-table-body', 'tr', 'podcast-table-row'],
+        ['.mobile-podcasts', 'article', 'mobile-podcast'],
+    ];
+    const dates = ['', 'None', '2020-01-01T00:00:00Z', new Date().toISOString()];
+    for (const [container, tag, name] of groups) {
+        for (const date of dates) {
+            const node = d.createElement(tag);
+            node.className = name;
+            node.dataset.recent = date;
+            d.querySelector(container).append(node);
+        }
+    }
+    w.eval(fs.readFileSync('app/web/static/js/dashboard.js', 'utf8'));
+    const filter = d.getElementById('podcast-filter');
+    for (const mode of ['recent','all']) {
+        filter.value = mode;
+        filter.dispatchEvent(new w.Event('change', { bubbles:true }));
+        for (const [container] of groups) {
+            const visible = Array.from(d.querySelector(container).children)
+                .filter(row => row.style.display !== 'none' && !row.hidden)
+                .map(row => row.dataset.recent);
+            assert.deepEqual(visible, mode === 'recent' ? [dates[3]] : dates, container);
+        }
+    }
+} finally {
+    w.close();
+}
+"""
+    subprocess.run(["node", "-e", script], check=True, timeout=20)

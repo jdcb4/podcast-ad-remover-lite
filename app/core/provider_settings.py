@@ -1,7 +1,10 @@
 """Single-model configuration and credential resolution shared by UI and workers."""
 
 import json
+from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
+
+from pydantic import TypeAdapter
 
 from app.core.config import settings
 
@@ -23,11 +26,15 @@ def first_value(value: object, default: str = "") -> str:
             decoded = value
     else:
         decoded = value
-    values = decoded if isinstance(decoded, list) else [decoded]
+    values = (
+        TypeAdapter(list[object]).validate_python(decoded)
+        if isinstance(decoded, list)
+        else [decoded]
+    )
     return next((v.strip() for v in values if isinstance(v, str) and v.strip()), default)
 
 
-def credential(provider, values):
+def credential(provider: str, values: Mapping[str, object]) -> str:
     """Environment wins; a custom endpoint never inherits a cloud credential."""
     if provider == "custom":
         return first_value(values.get("custom_llm_api_key"))
@@ -62,7 +69,7 @@ def normalize_openai_base_url(value: str) -> str:
     if parsed.query or parsed.fragment:
         raise ValueError("Custom API base URL must not contain a query string or fragment.")
     try:
-        parsed.port
+        _ = parsed.port
     except ValueError as exc:
         raise ValueError("Custom API base URL contains an invalid port.") from exc
 
