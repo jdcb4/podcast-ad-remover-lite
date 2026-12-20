@@ -4,6 +4,7 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -39,6 +40,7 @@ class Issue(NamedTuple):
     row: int
     rule: str
     message: str
+    column: int = 0
 
 
 def run(name: str, *args: str, diagnostic: bool = False) -> str:
@@ -68,7 +70,9 @@ def js_files() -> list[str]:
 def diagnostics() -> Iterator[Issue]:
     lint = json.loads(run("ruff", "check", "--output-format=json", *PY, diagnostic=True))
     for d in lint:
-        yield Issue(d["filename"], d["location"]["row"], d["code"], d["message"])
+        yield Issue(
+            d["filename"], d["location"]["row"], d["code"], d["message"], d["location"]["column"]
+        )
     types = json.loads(
         run("pyright", "--pythonpath", sys.executable, "--outputjson", diagnostic=True)
     )
@@ -78,17 +82,24 @@ def diagnostics() -> Iterator[Issue]:
             d["range"]["start"]["line"] + 1 if "range" in d else 0,
             d.get("rule", "pyright"),
             d["message"],
+            d["range"]["start"]["character"] + 1 if "range" in d else 0,
         )
     ox = json.loads(run("oxlint", "--type-aware", "--format", "json", *JS, diagnostic=True))
     for d in ox["diagnostics"]:
-        yield Issue(d["filename"], d["labels"][0]["span"]["line"], d["code"], d["message"])
+        yield Issue(
+            d["filename"],
+            d["labels"][0]["span"]["line"],
+            d["code"],
+            d["message"],
+            d["labels"][0]["span"]["column"],
+        )
     for line in run("tsc", "--noEmit", "--pretty", "false", diagnostic=True).splitlines():
         if line.startswith(" ") or not line:
             continue
-        match = re.fullmatch(r"(.+)\((\d+),\d+\): error (TS\d+): (.*)", line)
+        match = re.fullmatch(r"(.+)\((\d+),(\d+)\): error (TS\d+): (.*)", line)
         if not match:
             raise ValueError(line)
-        yield Issue(match[1], int(match[2]), match[3], match[4])
+        yield Issue(match[1], int(match[2]), match[4], match[5], int(match[3]))
 
 
 @cache
@@ -128,11 +139,38 @@ def key(issue: Issue) -> str:
     return f"{path} {scope or '<module>'} {issue.rule} {digest}"
 
 
+def evidence(issue: Issue) -> str:
+    # Keep the reviewed legacy key intact. Compare native messages separately across revisions.
+    native = f"{issue.column} {issue.message}"
+    return f"{key(issue)} {hashlib.sha256(native.encode()).hexdigest()}"
+
+
+def check_roots() -> None:
+    for name in [*PY, *JS]:
+        root = Path(name)
+        if not root.exists() or (
+            root.is_dir()
+            and not any(
+                p.is_file() and p.suffix in ({".py"} if name in PY else {".js", ".cjs", ".ts"})
+                for p in root.rglob("*")
+            )
+        ):
+            raise ValueError(f"Missing or empty source root: {root}")
+
+
+def check_base(debt: Counter[str], trusted: Path) -> None:
+    additions = debt - Counter(trusted.read_text(encoding="utf8").splitlines())
+    if additions:
+        raise ValueError(f"Debt grew relative to the trusted base by {additions.total()} entries")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--prune", action="store_true")
     parser.add_argument("--measure", type=Path)
+    parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
+    check_roots()
     if not args.measure:
         print(run(sys.executable, "scripts/check_lengths.py", *PY))
         print(run("ruff", "format", "--check", *PY))
@@ -144,6 +182,14 @@ def main() -> int:
         Path(args.measure).write_text(json.dumps(stats, indent=2))
         return 0
     debt = Counter(BASE.read_text(encoding="utf8").splitlines())
+    if base := os.environ.get("QUALITY_BASE"):
+        check_base(debt, Path(base))
+    if args.evidence:
+        args.evidence.write_text(
+            "".join(k + "\n" for k in sorted(map(evidence, issues))), encoding="utf8"
+        )
+    if previous := os.environ.get("QUALITY_EVIDENCE"):
+        check_base(Counter(map(evidence, issues)), Path(previous))
     remaining = debt.copy()
     failures = 0
     for issue in issues:

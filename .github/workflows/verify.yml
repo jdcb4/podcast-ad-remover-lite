@@ -41,6 +41,15 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
+      - name: Compare with the approved debt from the target branch
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$BASE_SHA:quality-debt.txt" > "$RUNNER_TEMP/quality-base"
+          chmod 444 "$RUNNER_TEMP/quality-base"
+          echo "QUALITY_BASE=$RUNNER_TEMP/quality-base" >> "$GITHUB_ENV"
+
       - name: Check quality debt, tests, CSS, audits and isolated image
         # The pinned Python base image is public. Ignore stale runner registry credentials.
         env:
