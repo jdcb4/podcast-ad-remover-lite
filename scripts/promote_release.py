@@ -1,10 +1,29 @@
 """Validate and copy a qualified Dev image to release tags without rebuilding."""
 
-import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+
+class Manifest(BaseModel):
+    digest: str
+
+
+class ImageConfig(BaseModel):
+    Labels: dict[str, str]
+
+
+class Image(BaseModel):
+    Config: ImageConfig
+    RepoDigests: list[str]
+    Os: str
+    Architecture: str
+
+
+IMAGES = TypeAdapter(list[Image])
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,42 +43,41 @@ def descriptor(docker: str, reference: str, *, missing_ok: bool = False) -> str 
             return None
         raise SystemExit(f"Cannot inspect registry image {reference}; check Docker access.")
     try:
-        value = json.loads(result.stdout)["digest"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise SystemExit("Registry did not return an image digest.") from exc
-    if not isinstance(value, str) or not DIGEST.fullmatch(value):
+        value = Manifest.model_validate_json(result.stdout, strict=True).digest
+    except ValidationError:
+        raise SystemExit("Registry did not return an image digest.") from None
+    if not DIGEST.fullmatch(value):
         raise SystemExit("Registry returned an invalid image digest.")
     return value
 
 
-def validate_ci(gh: str, revision: str) -> None:
-    repo = capture([gh, "repo", "view", "--json", "nameWithOwner"])
-    if repo.returncode:
-        raise SystemExit("Cannot resolve the GitHub repository for release verification.")
+def require_clean_revision(git: str, revision: str) -> None:
+    head = capture([git, "rev-parse", "HEAD"])
+    state = capture([git, "status", "--porcelain", "--untracked-files=all"])
+    if head.returncode or head.stdout.strip() != revision or state.returncode or state.stdout:
+        raise SystemExit("Local verification requires the clean, exact release commit.")
+
+
+def validate_image(docker: str, source: str, revision: str, version: str) -> None:
+    inspected = capture([docker, "image", "inspect", source])
+    if inspected.returncode:
+        raise SystemExit("Cannot inspect the pulled release image.")
     try:
-        name = json.loads(repo.stdout)["nameWithOwner"]
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", name):
-            raise ValueError("Invalid repository")
-        checks = capture([gh, "api", f"repos/{name}/commits/{revision}/check-runs?per_page=100"])
-        if checks.returncode:
-            raise ValueError("Cannot read checks")
-        runs = [
-            r
-            for r in json.loads(checks.stdout)["check_runs"]
-            if isinstance(r, dict)
-            and r.get("name") == "verify"
-            and isinstance(r.get("app"), dict)
-            and r["app"].get("slug") == "github-actions"
-        ]
-        if not runs or any(
-            r.get("head_sha") != revision
-            or r.get("status") != "completed"
-            or r.get("conclusion") != "success"
-            for r in runs
-        ):
-            raise ValueError("Verification incomplete or failed")
-    except (ValueError, TypeError, KeyError) as exc:
-        raise SystemExit("The exact release commit needs successful GitHub verify checks.") from exc
+        (image,) = IMAGES.validate_json(inspected.stdout, strict=True)
+    except ValueError:
+        raise SystemExit("Expected a single valid Docker image inspection result.") from None
+    labels = image.Config.Labels
+    if (
+        source not in image.RepoDigests
+        or image.Os != "linux"
+        or image.Architecture != "amd64"
+        or labels.get("org.opencontainers.image.revision") != revision
+        or labels.get("org.opencontainers.image.version") != version
+        or labels.get("io.par.channel") != "dev"
+    ):
+        raise SystemExit(
+            "Qualified Dev image must match the exact commit, package version and Linux AMD64 platform."
+        )
 
 
 def promote(
@@ -70,7 +88,6 @@ def promote(
     *,
     docker: str,
     git: str,
-    gh: str,
     push: bool = False,
 ) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*", repository) or not re.fullmatch(
@@ -90,31 +107,17 @@ def promote(
     ancestor = capture([git, "merge-base", "--is-ancestor", revision, "origin/dev"])
     if remote_main.returncode or remote_main.stdout.strip() != revision or ancestor.returncode:
         raise SystemExit("main must match the exact promoted Dev commit on origin.")
-    validate_ci(gh, revision)
+    require_clean_revision(git, revision)
     if descriptor(docker, source) != digest:
         raise SystemExit("Source image digest mismatch.")
     subprocess.run([docker, "pull", "--platform", "linux/amd64", source], cwd=ROOT, check=True)
-    inspected = capture([docker, "image", "inspect", source])
-    try:
-        if inspected.returncode:
-            raise ValueError("Inspection failed")
-        image = json.loads(inspected.stdout)[0]
-        labels = image["Config"]["Labels"] or {}
-        if not isinstance(labels, dict):
-            raise ValueError("Invalid image labels")
-        if (
-            source not in image["RepoDigests"]
-            or image["Os"] != "linux"
-            or image["Architecture"] != "amd64"
-            or labels.get("org.opencontainers.image.revision") != revision
-            or labels.get("org.opencontainers.image.version") != version
-            or labels.get("io.par.channel") != "dev"
-        ):
-            raise ValueError("Image provenance mismatch")
-    except (ValueError, KeyError, TypeError, IndexError) as exc:
-        raise SystemExit(
-            "Qualified Dev image must match the exact commit, package version and Linux AMD64 platform."
-        ) from exc
+    validate_image(docker, source, revision, version)
+    subprocess.run(
+        [sys.executable, "scripts/verify.py", "--full", "--image", source],
+        cwd=ROOT,
+        check=True,
+    )
+    require_clean_revision(git, revision)
     version_tag, latest_tag = f"{repository}:{version}", f"{repository}:latest"
     existing = descriptor(docker, version_tag, missing_ok=True)
     if existing is not None and existing != digest:
@@ -144,6 +147,6 @@ def promote(
         for tag in (version_tag, latest_tag):
             if descriptor(docker, tag) != digest:
                 raise SystemExit(
-                    f"Publication digest mismatch for {tag}; installer dispatch blocked. Inspect registry tags before retrying."
+                    f"Publication digest mismatch for {tag}. Inspect registry tags before retrying."
                 )
     return version_tag

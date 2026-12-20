@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-def main():
+def main() -> int:
     from app.core.config import settings
 
     if not Path(settings.DB_PATH).is_file():

@@ -17,6 +17,7 @@ def copy_ranges(source: Path, output: Path, intervals: list[tuple[int, int]]) ->
     index = written = joins = refs = 0
     tail = b""
     keeping = False
+    xing_header: bytes | None = None
     with source.open("rb") as src, output.open("xb") as dst:
         # Reserve a 128 kbps Xing frame. Set actual length after copying.
         dst.write(bytes(417))
@@ -61,7 +62,7 @@ def copy_ranges(source: Path, output: Path, intervals: list[tuple[int, int]]) ->
             keeping = keep
             tail = (tail + payload[32:])[-511:]
             index += 1
-        if not written:
+        if xing_header is None or not written:
             raise ValueError("Empty fixture selection")
         length = dst.tell()
         dst.seek(0)
@@ -78,7 +79,7 @@ def copy_ranges(source: Path, output: Path, intervals: list[tuple[int, int]]) ->
     )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     parser.add_argument("destination", type=Path, help="New directory for disposable results")

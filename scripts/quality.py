@@ -175,7 +175,7 @@ def main() -> int:
         print(run("npm", "run", "check:browser"))
         print(run(sys.executable, "scripts/check_lengths.py", *PY))
         print(run("ruff", "format", "--check", *PY))
-        print(run("ruff", "check", "--select", "ANN", "app", "tests"))
+        print(run("ruff", "check", "--select", "ANN", *PY))
         print(run("oxfmt", "--check", *js_files()))
     issues = list(diagnostics())
     stats = Counter(i.rule for i in issues)
@@ -184,6 +184,8 @@ def main() -> int:
         Path(args.measure).write_text(json.dumps(stats, indent=2))
         return 0
     debt = Counter(BASE.read_text(encoding="utf8").splitlines())
+    if debt and not args.prune:
+        raise SystemExit("The quality ledger must stay empty. Fix findings and run quality:prune.")
     if base := os.environ.get("QUALITY_BASE"):
         check_base(debt, Path(base))
     if args.evidence:

@@ -1,6 +1,12 @@
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
+
+from app.core.config import settings
+from scripts import migration_dry_run
 from scripts.migration_dry_run import run_migration_dry_run
 
 
@@ -85,3 +91,37 @@ def test_migration_dry_run_migrates_copy_without_touching_source(tmp_path: Path)
 
     assert dict(subscription) == {"title": "Legacy Show", "slug": "legacy-show"}
     assert job_count == 1
+
+
+def test_dry_run_cli_runs_outside_project(tmp_path: Path) -> None:
+    source = tmp_path / "legacy.db"
+    create_legacy_database(source)
+    before = source.read_bytes()
+    subprocess.run(
+        [sys.executable, str(Path(migration_dry_run.__file__).resolve()), "--db-path", str(source)],
+        cwd=tmp_path,
+        check=True,
+    )
+    assert source.read_bytes() == before
+
+
+def test_failed_migration_restores_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "legacy.db"
+    create_legacy_database(source)
+    before = source.read_bytes()
+    monkeypatch.setattr(settings, "MEDIA_DIR", str(tmp_path / "media"))
+    original = settings.DATA_DIR, settings.MEDIA_DIR
+    destination = tmp_path / "dry"
+
+    def fail_migration() -> None:
+        assert Path(settings.DATA_DIR) == destination.resolve()
+        assert settings.MEDIA_DIR is None
+        raise RuntimeError("Fixture migration failed")
+
+    monkeypatch.setattr("app.infra.database.init_db", fail_migration)
+    with pytest.raises(RuntimeError, match="Fixture migration failed"):
+        run_migration_dry_run(source, destination)
+    assert original == (settings.DATA_DIR, settings.MEDIA_DIR)
+    assert source.read_bytes() == before

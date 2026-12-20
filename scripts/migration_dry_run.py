@@ -11,14 +11,6 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from app.core.config import settings
-from app.infra.backup import backup_database
-from app.infra.database import init_db
-
 
 @dataclass(frozen=True)
 class MigrationDryRunResult:
@@ -30,10 +22,7 @@ class MigrationDryRunResult:
 
 def _read_schema_versions(db_path: Path) -> list[str]:
     with closing(sqlite3.connect(db_path)) as conn:
-        try:
-            rows = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
-        except sqlite3.OperationalError:
-            return []
+        rows = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
     return [row[0] for row in rows]
 
 
@@ -46,6 +35,10 @@ def _read_table_names(db_path: Path) -> list[str]:
 
 
 def run_migration_dry_run(source_db: Path, data_dir: Path) -> MigrationDryRunResult:
+    from app.core.config import settings
+    from app.infra.backup import backup_database
+    from app.infra.database import init_db
+
     source_db = source_db.resolve()
     data_dir = data_dir.resolve()
 
@@ -58,15 +51,16 @@ def run_migration_dry_run(source_db: Path, data_dir: Path) -> MigrationDryRunRes
     copied_db.parent.mkdir(parents=True, exist_ok=True)
     backup_database(source_db, copied_db)
 
-    original_data_dir = settings.DATA_DIR
+    original_data_dir, original_media_dir = settings.DATA_DIR, settings.MEDIA_DIR
     try:
         settings.DATA_DIR = str(data_dir)
+        settings.MEDIA_DIR = None
         Path(settings.PODCASTS_DIR).mkdir(parents=True, exist_ok=True)
         Path(settings.FEEDS_DIR).mkdir(parents=True, exist_ok=True)
         Path(settings.MODELS_DIR).mkdir(parents=True, exist_ok=True)
         init_db()
     finally:
-        settings.DATA_DIR = original_data_dir
+        settings.DATA_DIR, settings.MEDIA_DIR = original_data_dir, original_media_dir
 
     return MigrationDryRunResult(
         source_db=source_db,
@@ -77,6 +71,8 @@ def run_migration_dry_run(source_db: Path, data_dir: Path) -> MigrationDryRunRes
 
 
 def main(argv: list[str] | None = None) -> int:
+    from app.core.config import settings
+
     parser = argparse.ArgumentParser(
         description="Copy a podcasts.db file to a temporary data directory and run startup migrations there."
     )
@@ -112,4 +108,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     raise SystemExit(main())

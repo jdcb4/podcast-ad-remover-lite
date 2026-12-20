@@ -77,7 +77,7 @@ def main() -> int:
     )
     parser.add_argument("--push", action="store_true", help="Push tags to Docker Hub.")
     parser.add_argument(
-        "--skip-verify", action="store_true", help="Skip the local verification checks."
+        "--skip-verify", action="store_true", help="Skip verification for a local build only."
     )
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY, help="Docker image repository.")
     parser.add_argument("--platform", default="linux/amd64", help="Docker build platform.")
@@ -92,6 +92,8 @@ def main() -> int:
 
     version = package_version()
     repository = args.repository
+    if repository != DEFAULT_REPOSITORY:
+        raise SystemExit(f"Lite releases use {DEFAULT_REPOSITORY} exclusively.")
     version_tag = f"{repository}:{version}"
     latest_tag = f"{repository}:latest"
 
@@ -102,8 +104,8 @@ def main() -> int:
     if args.source_image and args.platform != "linux/amd64":
         raise SystemExit("Release promotion currently requires linux/amd64.")
 
-    if not args.skip_verify:
-        run([sys.executable, "scripts/verify.py"], "Pre-build verification")
+    if args.source_image and args.skip_verify:
+        raise SystemExit("Release promotion requires full local verification.")
 
     if args.source_image:
         try:
@@ -117,10 +119,11 @@ def main() -> int:
             git_output("rev-parse", "HEAD"),
             docker=executable("docker"),
             git=executable("git"),
-            gh=executable("gh"),
             push=args.push,
         )
     else:
+        if not args.skip_verify:
+            run([sys.executable, "scripts/verify.py"], "Pre-build verification")
         build_image(args.platform, [version_tag, latest_tag], [], False)
     print(
         f"\n{'Promoted' if args.push else 'Validated promotion for' if args.source_image else 'Built locally'}: {version_tag}, {latest_tag}"

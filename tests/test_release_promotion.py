@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Never, TypedDict
 
@@ -17,7 +18,10 @@ class Registry(TypedDict):
     calls: list[list[str]]
     published: bool
     version: str | None
-    checks: str | None
+    local_head: str
+    dirty: bool
+    verify_failure: bool
+    inspection: str | None
     main: str
     ancestor: int
     labels: dict[str, str]
@@ -32,7 +36,10 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> Registry:
         "calls": [],
         "published": False,
         "version": None,
-        "checks": "success",
+        "local_head": REVISION,
+        "dirty": False,
+        "verify_failure": False,
+        "inspection": None,
         "main": REVISION,
         "ancestor": 0,
         "labels": {
@@ -49,27 +56,16 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> Registry:
         state["calls"].append(command)
         output, error, code = "", "", 0
         if command[:2] == ["git", "rev-parse"]:
-            output = state["main"]
+            output = state["main"] if command[2] == "origin/main" else state["local_head"]
+        elif command[:2] == ["git", "status"]:
+            output = " M package.json" if state["dirty"] else ""
         elif command[:2] == ["git", "merge-base"]:
             code = state["ancestor"]
-        elif command[:3] == ["gh", "repo", "view"]:
-            output = json.dumps({"nameWithOwner": REPOSITORY})
-        elif command[:2] == ["gh", "api"]:
-            output = json.dumps(
-                {
-                    "check_runs": [
-                        {
-                            "name": "verify",
-                            "app": {"slug": "github-actions"},
-                            "head_sha": REVISION,
-                            "status": "completed",
-                            "conclusion": state["checks"],
-                        }
-                    ]
-                }
-            )
+        elif command[1] == "scripts/verify.py":
+            if state["verify_failure"]:
+                raise subprocess.CalledProcessError(1, command)
         elif command[:3] == ["docker", "image", "inspect"]:
-            output = json.dumps(
+            output = state["inspection"] or json.dumps(
                 [
                     {
                         "Config": {"Labels": state["labels"]},
@@ -104,7 +100,7 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> Registry:
 
 def promote(push: bool = True, source: str = SOURCE) -> str:
     return promotion.promote(
-        source, REPOSITORY, "2.0.1", REVISION, docker="docker", git="git", gh="gh", push=push
+        source, REPOSITORY, "2.0.1", REVISION, docker="docker", git="git", push=push
     )
 
 
@@ -125,7 +121,13 @@ def test_promotion_copies_exact_digest_without_building(registry: Registry) -> N
             SOURCE,
         ]
     ]
-    assert not any("build" in c for c in registry["calls"])
+    calls = registry["calls"]
+    assert not any("build" in c or c[0] == "gh" for c in calls)
+    verification = [c for c in calls if "scripts/verify.py" in c]
+    assert len(verification) == 1
+    assert verification[0][2:] == ["--full", "--image", SOURCE]
+    assert calls.index(verification[0]) < calls.index(creates[0])
+    assert calls.count(["git", "rev-parse", "HEAD"]) == 2
     assert any(
         c[4] == REPOSITORY + ":latest"
         for c in registry["calls"]
@@ -167,8 +169,8 @@ def test_image_provenance_mismatch_blocks_publication(
 @pytest.mark.parametrize(
     "key,value",
     [
-        ("checks", "failure"),
-        ("checks", None),
+        ("local_head", "c" * 40),
+        ("dirty", True),
         ("main", "c" * 40),
         ("ancestor", 1),
         ("registry_error", True),
@@ -179,9 +181,12 @@ def test_unsafe_release_conditions_fail_before_tagging(
     registry: Registry, key: str, value: str | int | None
 ) -> None:
     match key:
-        case "checks":
-            assert value is None or isinstance(value, str)
-            registry["checks"] = value
+        case "local_head":
+            assert isinstance(value, str)
+            registry["local_head"] = value
+        case "dirty":
+            assert isinstance(value, bool)
+            registry["dirty"] = value
         case "main":
             assert isinstance(value, str)
             registry["main"] = value
@@ -242,7 +247,7 @@ def test_failed_promotion_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         release.sys,
         "argv",
-        ["publish_docker.py", "--push", "--skip-verify", "--source-image", SOURCE],
+        ["publish_docker.py", "--push", "--source-image", SOURCE],
     )
 
     def git_output(command: str, *args: str) -> str:
@@ -256,3 +261,66 @@ def test_failed_promotion_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(promotion, "promote", fail)
     with pytest.raises(SystemExit, match="Mismatch"):
         release.main()
+
+
+def test_failed_local_verification_blocks_release(registry: Registry) -> None:
+    registry["verify_failure"] = True
+    with pytest.raises(subprocess.CalledProcessError):
+        promote()
+    assert not registry["published"]
+
+
+@pytest.mark.parametrize("output", ["invalid", "[]", "[{},{}]", '[{"Config":{"Labels":null}}]'])
+def test_malformed_image_inspection_blocks_release(registry: Registry, output: str) -> None:
+    registry["inspection"] = output
+    with pytest.raises(SystemExit, match="inspection result"):
+        promote()
+    assert not registry["published"]
+
+
+def test_promotion_cannot_skip_verification(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts import publish_docker as release
+
+    monkeypatch.setattr(
+        release.sys,
+        "argv",
+        ["publish_docker.py", "--push", "--skip-verify", "--source-image", SOURCE],
+    )
+
+    def git_output(command: str, *args: str) -> str:
+        return "main" if command == "branch" else ""
+
+    monkeypatch.setattr(release, "git_output", git_output)
+    with pytest.raises(SystemExit, match="full local verification"):
+        release.main()
+
+
+def test_local_promotion_smokes_the_exact_image_and_rehearses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import verify
+
+    commands: list[list[str]] = []
+
+    def record(command: list[str], label: str) -> None:
+        commands.append(command)
+        if label == "Tailwind CSS build":
+            Path(command[command.index("-o") + 1]).write_bytes(
+                (verify.ROOT / "app/web/static/css/output.css").read_bytes()
+            )
+
+    monkeypatch.setattr(verify, "run", record)
+    monkeypatch.setattr(verify, "executable", str)
+    verify.verify(docker=True, image=SOURCE, rehearse=True)
+    assert not any("build" in c for c in commands)
+    assert [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        SOURCE,
+        "python",
+        "scripts/container_smoke.py",
+    ] in commands
+    assert commands[-1][1:] == ["scripts/rehearse_lite.py"]

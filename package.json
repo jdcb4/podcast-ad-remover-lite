@@ -13,6 +13,7 @@
     "watch:css": "tailwindcss -i ./app/web/static/css/input.css -o ./app/web/static/css/output.css --watch",
     "verify": "python scripts/verify.py",
     "verify:docker": "python scripts/verify.py --docker",
+    "verify:full": "python scripts/verify.py --full",
     "db:migration-dry-run": "python scripts/migration_dry_run.py",
     "docker:build": "python scripts/publish_docker.py",
     "docker:publish": "python scripts/publish_docker.py --push",

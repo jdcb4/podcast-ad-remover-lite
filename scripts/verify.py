@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,7 +36,36 @@ def main() -> int:
         action="store_true",
         help="Also build the Docker image locally as podcast-ad-remover-lite:verify.",
     )
+    parser.add_argument(
+        "--full", action="store_true", help="Include Docker and the upgrade and rollback rehearsal."
+    )
+    parser.add_argument("--image", help="Smoke-test this existing image during full verification.")
     args = parser.parse_args()
+    if args.image is not None and not re.fullmatch(
+        r"jdcb4/podcast-ad-remover-lite@sha256:[0-9a-f]{64}", args.image
+    ):
+        parser.error("--image requires an immutable Lite image digest")
+    if args.image and (not args.full or args.docker):
+        parser.error("--image requires --full without --docker")
+    if args.full and not shutil.which("ffmpeg"):
+        parser.error("Full verification requires FFmpeg for audio regression tests.")
+
+    with tempfile.TemporaryDirectory(prefix="lite-verify-") as data:
+        os.environ.update(
+            DATA_DIR=data,
+            MEDIA_DIR="",
+            SESSION_SECRET_KEY="synthetic-local-verification",
+            PYTHON_DOTENV_DISABLED="1",
+            OPENAI_API_KEY="",
+            OPENROUTER_API_KEY="",
+            ANTHROPIC_API_KEY="",
+            GEMINI_API_KEY="",
+        )
+        verify(docker=args.docker or args.full, image=args.image, rehearse=args.full)
+    return 0
+
+
+def verify(*, docker: bool, image: str | None, rehearse: bool) -> None:
 
     run([executable("npm"), "run", "quality"], "Quality checks")
     run([sys.executable, "-m", "compileall", "-q", "app", "scripts"], "Python syntax check")
@@ -58,28 +88,30 @@ def main() -> int:
     run([sys.executable, "scripts/audit_frontend.py"], "Frontend dependency audit")
     run([sys.executable, "-m", "pip_audit", "--progress-spinner", "off"], "Python dependency audit")
 
-    if args.docker:
+    if docker and not image:
         run(
             [executable("docker"), "build", "-t", "podcast-ad-remover-lite:verify", "."],
             "Docker image build",
         )
 
+    if docker:
         run(
             [
-                "docker",
+                executable("docker"),
                 "run",
                 "--rm",
                 "--network",
                 "none",
-                "podcast-ad-remover-lite:verify",
+                image or "podcast-ad-remover-lite:verify",
                 "python",
                 "scripts/container_smoke.py",
             ],
             "Offline Lite smoke test",
         )
 
+    if rehearse:
+        run([sys.executable, "scripts/rehearse_lite.py"], "Upgrade and rollback rehearsal")
     print("\nVerification completed.")
-    return 0
 
 
 if __name__ == "__main__":

@@ -58,9 +58,16 @@ helpers, fixtures, methods and nested functions that did not appear in that ledg
 | Scripts and lab | 19 | 111 |
 | **Total** | **19** | **3,634** |
 
-The remaining entries concern CLI output types in `scripts/promote_release.py`,
-imports in `scripts/migration_dry_run.py` and an initialisation warning in the
-cloud audio lab. No additional entries were accepted. Some internal
+## After the tooling migration
+
+The final 19 entries at `7401c43` were resolved. The release tool validates
+Docker output and verifies the release locally (13 findings). The dry-run CLI
+loads the application after resolving the project path (three). The offline audio
+lab checks the frame header before writing its seek table (three). Four additional
+CLI return annotations brought the entire maintained Python tree under the same rule.
+
+**All four scopes now have zero recorded diagnostics.** The gate rejects a
+nonempty ledger. This measures the configured checks. Some internal
 SQLite settings, template contexts and third-party metadata still have dynamic fields.
 The access flags, queued processing inputs and data used to edit audio are checked at
 runtime. Keep narrowing the remaining mappings as their consumers change. Review inline
@@ -68,14 +75,15 @@ event attributes separately before tightening the UI content security policy.
 
 ## Reviewing changes
 
-Never replace the accepted ledger with an analyser dump. Pull requests compare its
-multiset to the base revision via QUALITY_BASE. Prune only resolved keys. For a
+Run [full local verification](VERIFICATION.md) before merging. GitHub Actions is
+disabled. For historical comparisons, set QUALITY_BASE to a trusted copy of the
+earlier ledger. Never replace the ledger with an analyser dump. For a
 like-for-like comparison, run `npm run quality -- --evidence PATH` on the clean base
 and set QUALITY_EVIDENCE to that file on the candidate. This additionally compares
 the native diagnostic column and message digest, so a changed type on unchanged
 source is visible. Use matching dependencies and the same operating system.
-Review relocations and improvements individually. Protect CI configuration, gate
-scripts, locks and ignore lists in review. Test and release checks are independent.
+Review relocations and improvements individually. Review verification scripts, locks and
+ignore lists alongside the code changes.
 
 ## Implementation choices
 
