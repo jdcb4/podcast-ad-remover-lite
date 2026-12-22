@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Preserve zero-duration words at the start of a transcription slice when adjacent speech supplies valid timestamps.
+- Preserve zero-duration words at the start of a transcription slice when adjacent speech supplies valid timestamps. Exclude leading point timestamps that belong to the preceding slice's overlap.
 
 - Update the CSS build parser and the HTML parser used by browser tests after dependency audit findings.
 

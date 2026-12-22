@@ -306,6 +306,52 @@ def test_leading_instant_word_requires_adjacent_ordered_speech(next_start: float
         stt.normalize({"words": words}, 15)
 
 
+def test_zero_duration_context_obeys_overlap_ownership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    audio = fixture(tmp_path / "source.mp3", 6000)
+    overlap = round(20 / audio.frame_time)
+    calls: list[float] = []
+
+    def windows(self: MP3) -> Iterator[tuple[int, int]]:
+        yield 0, 3000 + overlap
+        yield 3000, self.count
+
+    def send(client: httpx.Client, clip: Path, key: str, meta: stt.Identity) -> dict[str, object]:
+        duration = MP3(clip).duration
+        calls.append(duration)
+        if duration > audio.frame_time * 3000:
+            return {
+                "segments": [
+                    {"start": 0, "end": 3, "text": "opening"},
+                    {"start": duration - 13, "end": duration - 11, "text": "context"},
+                ]
+            }
+        return {
+            "words": [
+                {"start": 8.48, "end": 8.48, "word": "private-context"},
+                {"start": 15, "end": 16, "word": "speech"},
+                {"start": duration - 2, "end": duration, "word": "closing"},
+            ]
+        }
+
+    monkeypatch.setattr(stt, "request", send)
+    monkeypatch.setattr(MP3, "windows", windows)
+    for _ in range(2):
+        out = stt.transcribe(audio.path, {"openrouter_api_key": "test"}, fingerprint="test")
+        assert out.get("text") == "opening context speech closing"
+        assert out["segments"][-1]["end"] == pytest.approx(audio.duration)
+    assert len(calls) == 2
+    assert "private-context" not in caplog.text
+    assert "private-context" not in (tmp_path / "stt-cache.json").read_text()
+
+    # The cached result cannot be reused if the same window owns more of the overlap.
+    overlap = round(12 / audio.frame_time)
+    with pytest.raises(stt.PermanentProviderError, match="Invalid transcription timestamps"):
+        stt.transcribe(audio.path, {"openrouter_api_key": "test"}, fingerprint="test")
+    assert len(calls) > 3
+
+
 @pytest.mark.parametrize(
     ("start", "end", "rule"),
     [(4, 3, "nonpositive"), (3, 12, "outside"), (10, 10.5, "outside"), (1, 3, "backwards")],

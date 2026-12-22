@@ -360,6 +360,33 @@ def normalize(result: object, duration: float) -> list[_Phrase]:
     return segments
 
 
+def _window_rows(result: _Response, duration: float, context_end: float) -> list[_Phrase]:
+    """Ignore only leading point tokens strictly inside the previous slice's half."""
+    words = result.words
+    if not words or context_end <= 0:
+        return normalize(result, duration)
+    for index, word in enumerate(words):
+        if index and word.start < words[index - 1].start:
+            _check_timing(word, index, duration, words[index - 1].start)
+        if word.start != word.end or word.start >= context_end:
+            if index:
+                logger.info(
+                    "Excluded %d leading zero-duration tokens at %.3fs before overlap "
+                    "boundary %.3fs",
+                    index,
+                    words[0].start,
+                    context_end,
+                )
+                return normalize(
+                    _Response(words=words[index:], usage=result.usage, duration=result.duration),
+                    duration,
+                )
+            break
+        if not word.word.strip():
+            raise ValueError("Empty timed transcription text")
+    return normalize(result, duration)
+
+
 def _gap_phrases(
     result: _Response, offset: float, bounds: tuple[float, float], duration: float
 ) -> list[_Phrase]:
@@ -445,6 +472,9 @@ def transcribe(
             uid = hashlib.sha256(
                 json.dumps([fingerprint, meta, start, stop, repair]).encode()
             ).hexdigest()
+            # Older entries validated the whole window. New ones can depend on its left edge.
+            if not repair and previous > start and uid not in cache:
+                uid = hashlib.sha256(f"{uid}:{previous}".encode()).hexdigest()
             if uid in cache:
                 return _cached_slice(
                     cache[uid], (stop - start) * audio.frame_time, repair, start * audio.frame_time
@@ -459,7 +489,10 @@ def transcribe(
                 if repair:
                     rows = _gap_phrases(result, start * audio.frame_time - delay, repair, duration)
                 else:
-                    rows = normalize(result, duration)
+                    context_end = (
+                        (previous - start) * audio.frame_time / 2 + delay if previous else 0
+                    )
+                    rows = _window_rows(result, duration, context_end)
             usage = result.usage or _Usage()
             cache[uid] = _Slice(
                 rows=rows,

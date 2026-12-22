@@ -28,6 +28,8 @@ Before a real change, take an online backup using the [recovery guide](RECOVERY.
 
 If a timed word or phrase runs backwards, has no positive duration or falls outside the accepted slice bounds, Lite retries that slice as two overlapping sections. Zero-duration words can attach to a preceding phrase. At the start of a slice they can instead join the first positive-duration word if ordered and less than 0.7 seconds apart. This preserves text without inventing a cut point. The warning for rejected timings identifies the rule, zero-based word or segment index, slice-relative times, source frame range and source seconds. The rejected result is never cached.
 
+When slices overlap, the earlier slice owns the first half of the shared audio. A later slice excludes leading zero-duration words strictly before that midpoint if more speech follows. It still validates speech that crosses the boundary. New overlapping cache entries include the preceding end frame so moving the midpoint cannot hide a timing error.
+
 This fallback also covers short final slices. Below 40 seconds a repeated timing violation stops the job for review instead of scheduling another identical upload. Timeouts and incomplete responses retain their two-minute split threshold. The 48-call job limit applies across retries. Cached results and malformed response schemas still undergo their separate strict checks.
 
 ## Full-episode trials · 17 December 2026
