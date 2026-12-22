@@ -26,7 +26,7 @@ Before a real change, take an online backup using the [recovery guide](RECOVERY.
 
 ### Invalid timestamps
 
-If a timed word or phrase runs backwards, has no positive duration or falls outside the accepted slice bounds, Lite retries that slice as two overlapping sections. The existing exception for zero-duration words attached to a preceding phrase still applies. The warning identifies the rule, zero-based word or segment index, slice-relative times, source frame range and source seconds. The rejected result is never cached.
+If a timed word or phrase runs backwards, has no positive duration or falls outside the accepted slice bounds, Lite retries that slice as two overlapping sections. Zero-duration words can attach to a preceding phrase. At the start of a slice they can instead join the first positive-duration word if ordered and less than 0.7 seconds apart. This preserves text without inventing a cut point. The warning for rejected timings identifies the rule, zero-based word or segment index, slice-relative times, source frame range and source seconds. The rejected result is never cached.
 
 This fallback also covers short final slices. Below 40 seconds a repeated timing violation stops the job for review instead of scheduling another identical upload. Timeouts and incomplete responses retain their two-minute split threshold. The 48-call job limit applies across retries. Cached results and malformed response schemas still undergo their separate strict checks.
 

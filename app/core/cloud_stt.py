@@ -285,6 +285,41 @@ def request(client: httpx.Client, clip: Path, key: str, meta: Identity) -> _Resp
         )
 
 
+def _timed_items(parsed: _Response, duration: float) -> Iterator[tuple[int, _Word | _PhraseWire]]:
+    """Keep leading untimed tokens with adjacent speech, never as separate edit points."""
+    words = parsed.words
+    if not words or words[0].start != words[0].end:
+        yield from enumerate(words or parsed.segments or [])
+        return
+
+    first = words[0]
+    prefix: list[str] = []
+    previous = first.start
+    for index, word in enumerate(words):
+        if not word.word.strip():
+            raise ValueError("Empty timed transcription text")
+        if word.start < previous or word.start - first.start >= 0.7:
+            break
+        if word.start != word.end:
+            _check_timing(word, index, duration, previous)
+            logger.info(
+                "Attached %d leading zero-duration words at %.3fs to speech at %.3fs",
+                index,
+                first.start,
+                word.start,
+            )
+            yield (
+                index,
+                _Word(start=word.start, end=word.end, word=" ".join([*prefix, word.word.strip()])),
+            )
+            yield from enumerate(words[index + 1 :], index + 1)
+            return
+        prefix.append(word.word.strip())
+        previous = word.start
+    # No usable anchor. Report the original violation through the normal split policy.
+    yield from enumerate(words)
+
+
 def normalize(result: object, duration: float) -> list[_Phrase]:
     parsed = _Response.model_validate(result)
     reported = (
@@ -296,7 +331,7 @@ def normalize(result: object, duration: float) -> list[_Phrase]:
         raise ShortenWindow("Provider duration does not match the audio")
     group = bool(parsed.words)
     segments: list[_Phrase] = []
-    for index, item in enumerate(parsed.words or parsed.segments or []):
+    for index, item in _timed_items(parsed, duration):
         a, b = item.start, item.end
         text = item.word if isinstance(item, _Word) else item.text
         if not text.strip():

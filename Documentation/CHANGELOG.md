@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve zero-duration words at the start of a transcription slice when adjacent speech supplies valid timestamps.
+
 - Update the CSS build parser and the HTML parser used by browser tests after dependency audit findings.
 
 - Recover from invalid provider timestamps by retrying only the affected audio in smaller overlapping slices. Record the timing rule and location without logging transcript text.

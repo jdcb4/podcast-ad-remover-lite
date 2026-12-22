@@ -283,6 +283,29 @@ def test_zero_duration_word_kept_with_phrase() -> None:
     assert rows == [{"start": 0, "end": 1, "text": "Hello there"}]
 
 
+def test_leading_instant_words_use_first_timed_words_bounds() -> None:
+    words = [
+        {"start": 8.48, "end": 8.48, "word": "Well"},
+        {"start": 8.48, "end": 8.48, "word": "I"},
+        {"start": 8.5, "end": 9, "word": "agree."},
+        {"start": 10, "end": 11, "word": "Next."},
+    ]
+    assert stt.normalize({"words": words}, 12) == [
+        {"start": 8.5, "end": 9, "text": "Well I agree."},
+        {"start": 10, "end": 11, "text": "Next."},
+    ]
+
+
+@pytest.mark.parametrize("next_start", [7, 12])
+def test_leading_instant_word_requires_adjacent_ordered_speech(next_start: float) -> None:
+    words = [
+        {"start": 8.48, "end": 8.48, "word": "I"},
+        {"start": next_start, "end": next_start + 1, "word": "agree."},
+    ]
+    with pytest.raises(stt.ShortenWindow, match="nonpositive"):
+        stt.normalize({"words": words}, 15)
+
+
 @pytest.mark.parametrize(
     ("start", "end", "rule"),
     [(4, 3, "nonpositive"), (3, 12, "outside"), (10, 10.5, "outside"), (1, 3, "backwards")],
