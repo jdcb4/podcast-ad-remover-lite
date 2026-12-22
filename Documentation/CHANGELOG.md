@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the unpatched Pillow 13.0.0 ImageMath advisory visible as a scoped verification warning. All other Python findings continue to block verification.
+
 - Preserve zero-duration words at the start of a transcription slice when adjacent speech supplies valid timestamps. Exclude leading point timestamps that belong to the preceding slice's overlap.
 
 - Update the CSS build parser and the HTML parser used by browser tests after dependency audit findings.

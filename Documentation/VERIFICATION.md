@@ -12,7 +12,7 @@ npm ci
 npm run verify:full
 ```
 
-- `npm run verify` runs quality and syntax checks, pytest, the Tailwind comparison and dependency audits.
+- `npm run verify` runs quality and syntax checks, pytest, the Tailwind comparison and dependency audits. Review warnings against the [scoped audit exceptions](../SECURITY.md#pillow-imagemath-audit-exception-2026-12-23). Run `python -m pip_audit --strict` to see the raw Python findings.
 - `npm run verify:docker` adds the local image build and offline smoke test.
 - `npm run verify:full` requires FFmpeg and includes both sets of checks plus `python scripts/rehearse_lite.py`.
 

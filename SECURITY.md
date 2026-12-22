@@ -115,6 +115,24 @@ Report security issues privately to the repository owner using the repository's 
 contact or security-reporting channel. Include affected revision, reproduction steps and impact;
 do not post working secrets, private feed URLs, production databases or user transcripts publicly.
 
+## Pillow ImageMath audit exception (2026-12-23)
+
+[CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) affects integer
+division and modulo in Pillow ImageMath. Lite decodes, converts, resizes, composites
+and encodes artwork in `app/core/artwork.py` and `app/core/feed_artwork.py`. The
+review found no use of ImageMath in these paths or by installed runtime dependencies.
+
+`scripts/audit_python.py` keeps this finding visible as a warning only for
+`pillow==13.0.0` while pip-audit lists no fixed versions and application Python
+sources contain no `ImageMath` or `_imagingmath` references. This source check is a
+review trigger. It cannot detect every dynamic import or dependency change.
+Other findings, skipped packages, malformed reports and scan failures block verification.
+Run `python -m pip_audit --strict` for the unfiltered result.
+
+The project maintainer should reassess this exception when changing artwork handling
+or its dependencies. Once a fix is available, update the pin, rerun the artwork tests
+and full verification, and retire the exception. The installed library remains unpatched.
+
 ## Approved build-only audit exception (2026-10-03)
 
 The development toolchain pins `postcss-selector-parser` to 7.2.1 and

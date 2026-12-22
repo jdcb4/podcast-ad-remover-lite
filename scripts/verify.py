@@ -86,7 +86,7 @@ def verify(*, docker: bool, image: str | None, rehearse: bool) -> None:
         if css.read_bytes() != (ROOT / "app/web/static/css/output.css").read_bytes():
             sys.exit("Stale CSS. Run npm run build:css and review the difference.")
     run([sys.executable, "scripts/audit_frontend.py"], "Frontend dependency audit")
-    run([sys.executable, "-m", "pip_audit", "--progress-spinner", "off"], "Python dependency audit")
+    run([sys.executable, "scripts/audit_python.py"], "Python dependency audit")
 
     if docker and not image:
         run(
