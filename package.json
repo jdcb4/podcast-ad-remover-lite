@@ -49,7 +49,7 @@
     "typescript": "6.0.3"
   },
   "overrides": {
-    "postcss-selector-parser": "7.1.6",
+    "postcss-selector-parser": "7.2.1",
     "source-map-js": "1.2.2"
   }
 }

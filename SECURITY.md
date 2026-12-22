@@ -117,7 +117,7 @@ do not post working secrets, private feed URLs, production databases or user tra
 
 ## Approved build-only audit exception (2026-10-03)
 
-The October 8 Dev dependency refresh pins `postcss-selector-parser` to 7.1.6 and
+The development toolchain pins `postcss-selector-parser` to 7.2.1 and
 `source-map-js` to 1.2.2 through npm overrides, addressing
 [GHSA-rj75-hqrm-r3gf](https://github.com/advisories/GHSA-rj75-hqrm-r3gf) and
 [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q).
