@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover from invalid provider timestamps by retrying only the affected audio in smaller overlapping slices. Record the timing rule and location without logging transcript text.
+
 - Show ad report times to at most one decimal place, including saved timeline reports with their original JSON. Audio edits and exported timing data retain full precision.
 
 - Keep public ART19, PodQuiz and numeric post identifiers stable across upgrades. Preserve playback of legacy Libsyn paths tied to a matching public episode ID.

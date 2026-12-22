@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -280,3 +281,71 @@ def test_zero_duration_word_kept_with_phrase() -> None:
         2,
     )
     assert rows == [{"start": 0, "end": 1, "text": "Hello there"}]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "rule"),
+    [(4, 3, "nonpositive"), (3, 12, "outside"), (10, 10.5, "outside"), (1, 3, "backwards")],
+)
+def test_invalid_timings_request_shorter_slice(start: float, end: float, rule: str) -> None:
+    rows = [{"start": 2, "end": 3, "text": "ok"}, {"start": start, "end": end, "text": "bad"}]
+    with pytest.raises(stt.ShortenWindow, match=rule):
+        stt.normalize({"segments": rows}, 10)
+
+
+def test_bad_word_retries_only_affected_slice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    audio = fixture(tmp_path / "source.mp3", 6000)
+    calls: list[float] = []
+
+    def send(client: httpx.Client, clip: Path, key: str, meta: stt.Identity) -> dict[str, object]:
+        duration = MP3(clip).duration
+        calls.append(duration)
+        if len(calls) == 2:
+            return {"words": [{"word": "private-content", "start": 3.25, "end": 2}]}
+        return {
+            "segments": [
+                {"start": 0, "end": 2, "text": "first"},
+                {"start": duration - 2, "end": duration, "text": "last"},
+            ]
+        }
+
+    def windows(self: MP3) -> Iterator[tuple[int, int]]:
+        yield 0, 3000
+        yield 2400, self.count
+
+    monkeypatch.setattr(stt, "request", send)
+    monkeypatch.setattr(MP3, "windows", windows)
+    out = stt.transcribe(audio.path, {"openrouter_api_key": "fake-secret"}, fingerprint="test")
+    assert len(calls) == 4
+    assert max(calls[2:]) < calls[1] < 120
+    assert out["segments"][0]["start"] == 0
+    assert out["segments"][-1]["end"] == pytest.approx(audio.duration)
+    cache = json.loads((tmp_path / "stt-cache.json").read_text())
+    assert len(cache["slices"]) == 3
+    assert "private-content" not in str(cache) + caplog.text
+    assert "fake-secret" not in caplog.text
+    assert "nonpositive" in caplog.text
+    assert "start=3.25" in caplog.text
+    assert "end=2" in caplog.text
+    assert "word[0]" in caplog.text
+    assert "frames=2400..6000" in caplog.text
+
+
+def test_persistently_invalid_timing_stops_at_minimum_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    audio = fixture(tmp_path / "source.mp3")
+    calls: list[float] = []
+
+    def send(client: httpx.Client, clip: Path, key: str, meta: stt.Identity) -> dict[str, object]:
+        calls.append(MP3(clip).duration)
+        return {"words": [{"word": "bad", "start": 0, "end": 0}]}
+
+    monkeypatch.setattr(stt, "request", send)
+    with pytest.raises(stt.PermanentProviderError, match="Invalid transcription timestamps"):
+        stt.transcribe(audio.path, {"openrouter_api_key": "placeholder"}, fingerprint="test")
+    assert len(calls) == 2
+    assert calls[-1] < 40
+    assert not (tmp_path / "stt-cache.json").exists()

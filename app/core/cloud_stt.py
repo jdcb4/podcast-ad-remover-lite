@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -19,6 +20,8 @@ from app.core.provider_budget import provider_request
 from app.core.provider_errors import PermanentProviderError, RateLimitError
 from app.core.provider_settings import credential
 from app.core.transcript_segments import merge_chunk_segments
+
+logger = logging.getLogger(__name__)
 
 TURBO = "openai/whisper-large-v3-turbo"
 ENDPOINTS = {
@@ -176,6 +179,26 @@ class ShortenWindow(ValueError):
     pass
 
 
+class _InvalidTiming(ShortenWindow):
+    """Numeric diagnostics only. Provider text must stay out of logs and job errors."""
+
+
+def _check_timing(item: _Word | _PhraseWire, index: int, duration: float, previous: float) -> None:
+    if item.end <= item.start:
+        rule = "nonpositive duration"
+    elif item.start >= duration or item.end > duration + 1:
+        rule = "outside slice"
+    elif item.start < previous:
+        rule = "backwards start"
+    else:
+        return
+    kind = "word" if isinstance(item, _Word) else "segment"
+    raise _InvalidTiming(
+        f"Invalid transcription timestamps ({rule}) {kind}[{index}] "
+        f"start={item.start} end={item.end} previous_start={previous} duration={duration}"
+    )
+
+
 def checked(response: httpx.Response, provider: str) -> object:
     status = response.status_code
     if status in (408, 413, 504):
@@ -273,7 +296,7 @@ def normalize(result: object, duration: float) -> list[_Phrase]:
         raise ShortenWindow("Provider duration does not match the audio")
     group = bool(parsed.words)
     segments: list[_Phrase] = []
-    for item in parsed.words or parsed.segments or []:
+    for index, item in enumerate(parsed.words or parsed.segments or []):
         a, b = item.start, item.end
         text = item.word if isinstance(item, _Word) else item.text
         if not text.strip():
@@ -283,12 +306,7 @@ def normalize(result: object, duration: float) -> list[_Phrase]:
         if group and a == b and segments and segments[-1]["start"] <= a <= duration + 1:
             segments[-1]["text"] += " " + text.strip()
             continue
-        if (
-            not 0 <= a < b <= duration + 1
-            or a >= duration
-            or (segments and a < segments[-1]["start"])
-        ):
-            raise ValueError("Invalid transcription timestamps")
+        _check_timing(item, index, duration, segments[-1]["start"] if segments else 0.0)
         if (
             group
             and segments
@@ -334,6 +352,26 @@ def _repair_candidates(
             probes += 1
             if probes == 3:
                 return
+
+
+def _split_window(
+    audio: MP3, start: int, stop: int, error: httpx.TimeoutException | ShortenWindow
+) -> list[tuple[int, int]]:
+    seconds = (stop - start) * audio.frame_time
+    if isinstance(error, _InvalidTiming):
+        bounds = (
+            f"frames={start}..{stop} source={start * audio.frame_time:.3f}"
+            f"..{stop * audio.frame_time:.3f}s"
+        )
+        logger.warning("%s %s", error, bounds)
+        if seconds < 40:
+            raise PermanentProviderError(f"{error} {bounds}. Review before retrying.") from error
+    elif seconds < 120:
+        raise error
+    middle = (start + stop) // 2
+    # Limit overlap on short tail slices so that each subdivision makes progress.
+    half = min(round(10 / audio.frame_time), (stop - start) // 10)
+    return [(start, middle + half), (middle - half, stop)]
 
 
 def transcribe(
@@ -408,12 +446,8 @@ def transcribe(
                 progress(start * audio.frame_time, audio.duration)
             try:
                 entry = fetch(start, stop)
-            except (httpx.TimeoutException, ShortenWindow):
-                if (stop - start) * audio.frame_time < 120:
-                    raise
-                middle = (start + stop) // 2
-                half = round(10 / audio.frame_time)
-                pending[:0] = [(start, middle + half), (middle - half, stop)]
+            except (httpx.TimeoutException, ShortenWindow) as error:
+                pending[:0] = _split_window(audio, start, stop, error)
                 continue
             left = (previous + start) / 2 * audio.frame_time
             right = (stop + pending[0][0]) / 2 * audio.frame_time if pending else audio.duration

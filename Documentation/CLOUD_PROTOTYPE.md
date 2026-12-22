@@ -24,6 +24,12 @@ Before a real change, take an online backup using the [recovery guide](RECOVERY.
 - Upload multipart slices bounded by 22 MB and 20 minutes with 20 seconds of shared context. Direct Gemini uses smaller inline slices. Validate provider duration and timed output, bisect long timed-out or truncated windows and checkpoint successful slices by source hash and settings. Group words into short phrases and use exact frame offsets. For DeepInfra Turbo, retry up to three internal gaps of 12–35 seconds with three seconds of surrounding context. Insert only timed words inside the gap. Long silences or music can still produce false speech. Count retries against the 48-call limit separately from analysis and voice. This limit is not a monetary cap.
 - Preserve the Complete Timeline schema, original precise timestamps and deterministic cut rules. Send compact numbered arrays and a reminder to check editorial boundaries. Cloud transcription settings are resolved per attempted job. An explicit request to reuse a transcript can override its original transcription model.
 
+### Invalid timestamps
+
+If a timed word or phrase runs backwards, has no positive duration or falls outside the accepted slice bounds, Lite retries that slice as two overlapping sections. The existing exception for zero-duration words attached to a preceding phrase still applies. The warning identifies the rule, zero-based word or segment index, slice-relative times, source frame range and source seconds. The rejected result is never cached.
+
+This fallback also covers short final slices. Below 40 seconds a repeated timing violation stops the job for review instead of scheduling another identical upload. Timeouts and incomplete responses retain their two-minute split threshold. The 48-call job limit applies across retries. Cached results and malformed response schemas still undergo their separate strict checks.
+
 ## Full-episode trials · 17 December 2026
 
 Two complete public RSS enclosures were fetched separately from [The Indicator](https://feeds.npr.org/510325/podcast.xml) and [Planet Money](https://feeds.npr.org/510289/podcast.xml). Test inputs were served over loopback to the real downloader inside disposable Docker containers. Timing starts with a queued job, excludes the internet download from the publisher and includes API calls, editing, warning tones and publication. Dynamic insertions can change the recording on a subsequent download.
