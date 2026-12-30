@@ -33,8 +33,40 @@ def acast_tag() -> bytes:
 
 @pytest.mark.parametrize(
     "tail",
-    [ape(), acast_tag(), ape(header=False), ape() + ID3V1, FRAME[:-26], SMALL_FRAME[:-10]],
-    ids=["ape", "acast", "footer_only", "ape_and_id3", "short_cbr", "short_vbr"],
+    [
+        ape(),
+        acast_tag(),
+        ape(header=False),
+        ape() + ID3V1,
+        FRAME[:-26],
+        SMALL_FRAME[:-10],
+        FRAME[:-33],
+        SMALL_FRAME[:-11],
+        FRAME[:4],
+        FRAME[:149],
+        b"\xff\xfb\x92\x64" + bytes(145),
+        b"0" * 149,
+        b"junk",
+        bytes(2048),
+        b"\xff",
+    ],
+    ids=[
+        "ape",
+        "acast",
+        "footer_only",
+        "ape_and_id3",
+        "short_cbr",
+        "short_vbr",
+        "short",
+        "small",
+        "header",
+        "fragment",
+        "padded_frame",
+        "ascii",
+        "unknown",
+        "limit",
+        "byte",
+    ],
 )
 def test_upload_and_render_exclude_tail(tmp_path: Path, tail: bytes) -> None:
     src = tmp_path / "source.mp3"
@@ -52,9 +84,7 @@ def test_upload_and_render_exclude_tail(tmp_path: Path, tail: bytes) -> None:
     assert src.read_bytes() == payload + tail
 
 
-def test_only_drop_matching_nearly_complete_frame_at_eof(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_log_partial_frame_at_eof(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     src = tmp_path / "source.mp3"
     src.write_bytes(FRAME * 8 + FRAME[:-32])
     with caplog.at_level(logging.WARNING):
@@ -67,12 +97,14 @@ def test_only_drop_matching_nearly_complete_frame_at_eof(
     "bad",
     [
         FRAME[:-26],
-        FRAME * 8 + FRAME[:-33],
-        FRAME * 8 + SMALL_FRAME[:-11],
+        FRAME + FRAME[:149],
+        FRAME + b"junk",
         FRAME * 8 + FRAME[:-26] + ID3V1,
         FRAME * 8 + FRAME[:-26] + FRAME * 3,
         FRAME * 8 + b"bad" + FRAME * 3,
-        FRAME * 8 + b"junk",
+        FRAME * 8 + bytes(2049),
+        FRAME * 8 + b"junk" + SMALL_FRAME,
+        FRAME * 8 + b"\xff\xfa\x90\x64" + bytes(413),
         FRAME * 8 + b"\xff\xfb\x90\xc4" + bytes(387),
         FRAME * 8 + b"\xff\xfb\x00\x64",
         FRAME * 8 + ape(size=0xFFFFFFFF),
@@ -86,12 +118,14 @@ def test_only_drop_matching_nearly_complete_frame_at_eof(
     ],
     ids=[
         "no_complete_frame",
-        "too_short",
-        "over_ten_percent",
+        "one_frame_fragment",
+        "one_frame_junk",
         "short_before_tag",
         "internal_truncation",
         "internal_junk",
-        "trailing_junk",
+        "oversized_tail",
+        "later_frame",
+        "unsupported_crc",
         "channel_change",
         "free_format",
         "oversized_tag",

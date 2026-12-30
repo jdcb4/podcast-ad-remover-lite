@@ -20,7 +20,30 @@ logger = logging.getLogger(__name__)
 # Footer flags -> required header flags. Accept only the observed Acast
 # pair alongside standard APEv2, without masking unknown flag bits.
 _APE_HEADER_FLAGS = {0x80000000: 0xA0000000, 0xD0000000: 0xE0000000}
-_MAX_SHORTFALL = 32
+_MAX_TAIL_BYTES = 2048
+
+
+def _valid_header(h: bytes) -> bool:
+    return (
+        len(h) == 4 and h[0] == 255 and h[1] & 0xE7 == 0xE3 and h[1] & 24 != 8 and (h[2] & 12) != 12
+    )
+
+
+def _discard_tail(stream: BinaryIO, pos: int, end: int, frames: int, size: int = 0) -> bool:
+    """Only ignore a small physical suffix. Never resume decoding after a gap."""
+    remaining = end - pos
+    if frames < 2 or remaining > _MAX_TAIL_BYTES or stream.seek(0, 2) != end:
+        return False
+    if size:
+        logger.warning("Dropping incomplete final MP3 frame (%d bytes short)", size - remaining)
+    else:
+        stream.seek(pos)
+        tail = stream.read(remaining)
+        # An unsupported frame or more audio after junk is not padding.
+        if any(tail[i] == 255 and tail[i + 1] >= 224 for i in range(len(tail) - 3)):
+            return False
+        logger.warning("Ignoring %d trailing bytes after the last MP3 frame", remaining)
+    return True
 
 
 def _check_ape_items(stream: BinaryIO, start: int, end: int, count: int) -> None:
@@ -93,13 +116,9 @@ class MP3:
             f.seek(pos)
             while pos < length:
                 h = f.read(4)
-                if (
-                    len(h) != 4
-                    or h[0] != 255
-                    or h[1] & 0xE7 != 0xE3
-                    or h[1] & 24 == 8
-                    or (h[2] & 12) == 12
-                ):
+                if not _valid_header(h):
+                    if _discard_tail(f, pos, length, len(self.offsets)):
+                        break
                     raise ValueError(
                         f"Unsupported MP3 frame at byte {pos}. Cloud audio requires a continuous MP3 stream without CRC."
                     )
@@ -114,17 +133,9 @@ class MP3:
                 if self.offsets and (rate, mono) != (self.rate, self.mono):
                     raise ValueError("MP3 format changes midstream")
                 if pos + size > length:
-                    # Only tolerate a near-complete final frame at physical EOF. Leave
-                    # the source untouched and point the sentinel at the last good byte boundary.
-                    missing = pos + size - length
-                    if (
-                        length != file_size
-                        or len(self.offsets) < 2
-                        or missing > min(_MAX_SHORTFALL, size // 10)
-                    ):
-                        raise ValueError("Invalid or truncated MP3 frame")
-                    logger.warning("Dropping incomplete final MP3 frame (%d bytes short)", missing)
-                    break
+                    if _discard_tail(f, pos, length, len(self.offsets), size):
+                        break
+                    raise ValueError("Invalid or truncated MP3 frame")
                 if not self.offsets:
                     self.rate, self.mono, self.full = rate, mono, full
                     self.frame_time = (1152 if full else 576) / rate

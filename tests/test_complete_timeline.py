@@ -309,6 +309,32 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[OpenAIProvider]:
     instance.client.close()
 
 
+def test_custom_timeline_deadline_and_correlation(
+    provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+    from uuid import UUID
+
+    from app.core.config import settings
+
+    calls: list[tuple[int, str]] = []
+
+    def create(*, timeout: int, extra_headers: dict[str, str], **kwargs: object) -> SimpleNamespace:
+        calls.append((timeout, extra_headers["x-litellm-call-id"]))
+        return fake_completion()
+
+    monkeypatch.setattr(settings, "ANALYSIS_TIMEOUT_SECONDS", 1720)
+    monkeypatch.setattr(provider, "rate_limit_provider", "custom")
+    monkeypatch.setattr(provider.client.chat.completions, "create", create)
+    with caplog.at_level(logging.INFO):
+        for schema in (timeline.SCHEMA, timeline.SUMMARY_SCHEMA):
+            provider.generate_structured([{"role": "user", "content": "Private fixture"}], schema)
+    assert [timeout for timeout, _ in calls] == [1720, settings.PROVIDER_TIMEOUT_SECONDS]
+    assert len({UUID(value) for _, value in calls}) == 2
+    assert all(value in caplog.text for _, value in calls)
+    assert "Private fixture" not in caplog.text
+
+
 def test_schema_routing_requires_compatible_endpoint_without_tuning_defaults(
     provider: OpenAIProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:

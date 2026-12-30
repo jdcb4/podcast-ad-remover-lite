@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep complete MP3 frames when a small trailing fragment or padding follows the audio. Check for additional frame headers before dropping unknown data.
+- Allow 30 minutes for timeline analysis by default, preserve explicit provider timeouts and correlate custom provider requests with LiteLLM call IDs.
+
 - Keep the unpatched Pillow 13.0.0 ImageMath advisory visible as a scoped verification warning. All other Python findings continue to block verification.
 
 - Preserve zero-duration words at the start of a transcription slice when adjacent speech supplies valid timestamps. Exclude leading point timestamps that belong to the preceding slice's overlap.

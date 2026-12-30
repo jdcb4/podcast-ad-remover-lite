@@ -58,6 +58,16 @@ class Settings(BaseSettings):
     MAX_PROVIDER_CALLS_PER_JOB: int = Field(default=12, ge=1, le=100)
     PROVIDER_TIMEOUT_SECONDS: int = Field(default=300, ge=5, le=600)
 
+    ANALYSIS_TIMEOUT_SECONDS: int | None = Field(default=None, ge=5, le=3600)
+
+    @property
+    def analysis_timeout_seconds(self) -> int:
+        if self.ANALYSIS_TIMEOUT_SECONDS is not None:
+            return self.ANALYSIS_TIMEOUT_SECONDS
+        if "PROVIDER_TIMEOUT_SECONDS" in self.model_fields_set:
+            return self.PROVIDER_TIMEOUT_SECONDS
+        return 1800
+
     # Keep the uppercase property names used by existing clients and tests.
     @property
     def db_path(self) -> str:

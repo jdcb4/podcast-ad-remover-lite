@@ -37,7 +37,8 @@ If an old Gemini environment variable contains comma-separated keys, only its fi
 | `MIN_FREE_SPACE_BYTES` | Minimum free disk space to preserve before/during downloads. | `1073741824` |
 | `ALLOW_PRIVATE_FEEDS` | Permit administrators to use private feeds. Scheduled downloads, archive previews and artwork also need explicit approval on each podcast. Non-admin requests stay restricted. Set `false` to prohibit private addresses globally. | `true` |
 | `MAX_PROVIDER_CALLS_PER_JOB` | Shared analysis/speech request budget per processing job, retained across retries | `12` |
-| `PROVIDER_TIMEOUT_SECONDS` | Per-provider request timeout for LLM analysis, summary repair and remote speech, seconds (5–600) | `300` |
+| `PROVIDER_TIMEOUT_SECONDS` | Provider timeout for summary repair, remote speech and other calls in seconds (5–600). An explicit value also applies to timeline classification unless overridden below. | 300 |
+| `ANALYSIS_TIMEOUT_SECONDS` | Timeline classification timeout in seconds (5–3600). Takes precedence over an explicit provider timeout. | 1800 when neither is set |
 | `LOG_MAX_BYTES` | Rotating log size | `10485760` |
 | `LOG_BACKUP_COUNT` | Rotating log backups | `5` |
 | `ENVIRONMENT` | Runtime environment label | `production` |

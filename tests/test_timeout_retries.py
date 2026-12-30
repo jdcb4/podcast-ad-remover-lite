@@ -134,6 +134,17 @@ def test_timeout_default_and_explicit_override(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PROVIDER_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("ANALYSIS_TIMEOUT_SECONDS", raising=False)
     assert Settings().PROVIDER_TIMEOUT_SECONDS == 300
+    assert Settings().analysis_timeout_seconds == 1800
     monkeypatch.setenv("PROVIDER_TIMEOUT_SECONDS", "480")
     assert Settings().PROVIDER_TIMEOUT_SECONDS == 480
+    assert Settings().analysis_timeout_seconds == 480
+    monkeypatch.setenv("ANALYSIS_TIMEOUT_SECONDS", "1200")
+    assert Settings().analysis_timeout_seconds == 1200
+    assert Settings().PROVIDER_TIMEOUT_SECONDS == 480
+    from pydantic import ValidationError
+
+    monkeypatch.setenv("ANALYSIS_TIMEOUT_SECONDS", "3601")
+    with pytest.raises(ValidationError, match="ANALYSIS_TIMEOUT_SECONDS"):
+        Settings()

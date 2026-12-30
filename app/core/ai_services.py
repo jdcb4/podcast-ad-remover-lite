@@ -4,6 +4,7 @@ import copy
 import gc
 import logging
 import os
+import uuid
 from collections.abc import Mapping
 from datetime import UTC
 from functools import cached_property
@@ -26,7 +27,7 @@ from app.core.processing_contracts import (
     Transcript,
     validated_transcript,
 )
-from app.core.provider_budget import provider_request
+from app.core.provider_budget import current_claim, provider_request
 from app.core.provider_errors import PermanentProviderError as PermanentProviderError
 from app.core.provider_errors import RateLimitError as RateLimitError
 from app.core.provider_errors import (
@@ -476,6 +477,21 @@ class LLMProvider:
             }
 
 
+def _structured_timeout(schema: dict[str, object]) -> int:
+    from app.core.timeline import SCHEMA
+
+    return (
+        settings.analysis_timeout_seconds if schema == SCHEMA else settings.PROVIDER_TIMEOUT_SECONDS
+    )
+
+
+def _custom_headers() -> dict[str, str]:
+    call_id = str(uuid.uuid4())
+    claim = current_claim.get()
+    logger.info("Custom analysis request job=%s call_id=%s", claim[0] if claim else None, call_id)
+    return {"x-litellm-call-id": call_id}
+
+
 class OpenAIProvider(LLMProvider):
     # Successful real requests also serve as capability checks. No extra paid probe.
     RATE_LIMIT_PATTERNS = (
@@ -551,6 +567,8 @@ class OpenAIProvider(LLMProvider):
         class Options(TypedDict):
             model: str
             messages: list[ChatCompletionMessageParam]
+            extra_headers: NotRequired[dict[str, str]]
+            timeout: NotRequired[int]
             response_format: NotRequired[ResponseFormatJSONSchema]
             extra_body: NotRequired[dict[str, object]]
 
@@ -564,6 +582,7 @@ class OpenAIProvider(LLMProvider):
                 params.append({"role": "user", "content": m["content"]})
         kwargs: Options = {"model": model, "messages": params}
         if schema is not None:
+            kwargs["timeout"] = _structured_timeout(schema)
             kwargs["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": "podcast_classification", "strict": True, "schema": schema},
@@ -579,6 +598,8 @@ class OpenAIProvider(LLMProvider):
                 gemini_free_tier=self.gemini_free_tier,
                 input_tokens=estimate_input_tokens(kwargs) if self.gemini_free_tier else 0,
             ) as metrics:
+                if self.rate_limit_provider == "custom":
+                    kwargs["extra_headers"] = _custom_headers()
                 response = self.client.chat.completions.create(**kwargs)
                 record_usage(metrics, response)
                 choice = _Completion.model_validate(response).choices[0]
@@ -664,6 +685,7 @@ class AnthropicProvider(LLMProvider):
             model: str
             max_tokens: int
             messages: list[MessageParam]
+            timeout: NotRequired[int]
             system: NotRequired[str]
             extra_body: NotRequired[dict[str, object]]
 
@@ -680,6 +702,7 @@ class AnthropicProvider(LLMProvider):
         if system:
             kwargs["system"] = system
         if schema:
+            kwargs["timeout"] = _structured_timeout(schema)
             kwargs["extra_body"] = {
                 "output_config": {"format": {"type": "json_schema", "schema": schema}}
             }
